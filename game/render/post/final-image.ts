@@ -55,6 +55,14 @@ export function eyeExposure(metered: number, g: Pick<Grade, 'anchor' | 'response
 }
 
 export const TONE_MAPPERS = { aces: 0, agx: 1, neutral: 2 } as const;
+/**
+ * The brightest a pixel may feed the bloom, in multiples of white once exposed. A lamp's glass is physically a thousand times the
+ * moonlit room around it, and the bloom (a blur of the whole image, mixed back in) spread that into a white blob the size of the room:
+ * the cabin's lantern was a ball of fog with no lantern in it, the street lamps glowing balls on poles. At six times white a lamp
+ * still glows round its glass and burns white in its core, and the glow stays the size of a lens's, not the room's. Exposure is set,
+ * not metered (grade.ts indoorEye), so the ceiling is exact.
+ */
+export const BLOOM_CEILING = 6;
 export type ToneMapper = keyof typeof TONE_MAPPERS;
 
 const vertexShader = 'varying vec2 vUv;void main(){vUv=uv;gl_Position=vec4(position.xy,0.,1.);}';
@@ -68,10 +76,11 @@ export function createFinalImage(renderer: THREE.WebGLRenderer) {
   let current = 0, reset = true;
 
   const downMaterial = new THREE.ShaderMaterial({
-    uniforms: { tSrc: { value: null as THREE.Texture | null }, texel: { value: new THREE.Vector2() }, karis: { value: 0 } },
+    uniforms: { tSrc: { value: null as THREE.Texture | null }, texel: { value: new THREE.Vector2() }, karis: { value: 0 }, ceiling: { value: 1e9 } },
     vertexShader, depthTest: false, depthWrite: false,
-    fragmentShader: `precision highp float;uniform sampler2D tSrc;uniform vec2 texel;uniform float karis;varying vec2 vUv;
-      vec3 t(vec2 o){return texture2D(tSrc,vUv+o*texel).rgb;}
+    fragmentShader: `precision highp float;uniform sampler2D tSrc;uniform vec2 texel;uniform float karis,ceiling;varying vec2 vUv;
+      // Nothing feeds the bloom brighter than the ceiling (scene light; BLOOM_CEILING times white once exposed): see BLOOM_CEILING.
+      vec3 t(vec2 o){vec3 c=texture2D(tSrc,vUv+o*texel).rgb;float l=dot(c,vec3(.2126,.7152,.0722));return l>ceiling?c*(ceiling/l):c;}
       float w(vec3 c){return karis>.5?1./(1.+dot(c,vec3(.2126,.7152,.0722))):1.;}
       void main(){
         vec3 a=t(vec2(-2,2)),b=t(vec2(0,2)),c=t(vec2(2,2)),d=t(vec2(-2,0)),e=t(vec2(0)),f=t(vec2(2,0)),g=t(vec2(-2,-2)),h=t(vec2(0,-2)),i=t(vec2(2,-2));
@@ -224,6 +233,7 @@ export function createFinalImage(renderer: THREE.WebGLRenderer) {
       let source = hdr, sw = width, sh = height;
       for (let i = 0; i < LEVELS; i++) {
         downMaterial.uniforms.tSrc.value = source; downMaterial.uniforms.texel.value.set(1 / sw, 1 / sh); downMaterial.uniforms.karis.value = i === 0 ? 1 : 0;
+        downMaterial.uniforms.ceiling.value = i === 0 ? BLOOM_CEILING / Math.max(1e-6, Math.min(grade.maxExposure, Math.max(grade.minExposure, grade.anchor)) * 2 ** (grade.bias + LIGHT_TUNING.exposure)) : 1e9;
         draw(downMaterial, chain[i]);
         source = chain[i].texture; sw = chain[i].width; sh = chain[i].height;
       }

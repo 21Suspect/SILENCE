@@ -8,8 +8,10 @@
 const dev = typeof import.meta !== 'undefined' && !!(import.meta as unknown as { env?: { DEV?: boolean } }).env?.DEV;
 /** True in the dev server and false in a production build (the same test the switches use). */
 export const devBuild = dev;
-const baseline = dev && typeof location !== 'undefined' && new URLSearchParams(location.search).has('perf-baseline');
-const off = new Set<string>();
+const search = dev && typeof location !== 'undefined' ? new URLSearchParams(location.search) : undefined;
+const baseline = !!search?.has('perf-baseline');
+/** `?perf-off=a,b` starts with just those switched off: for switches read once while the world is built, which flipping later cannot reach. */
+const off = new Set<string>(search?.get('perf-off')?.split(',').filter(Boolean) ?? []);
 
 export const perfOn = (name: string) => !dev || (!baseline && !off.has(name));
 export const perfSwitches = {

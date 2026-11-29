@@ -9,6 +9,7 @@ import os
 import numpy as np
 
 from kit import Model, poster_material, ROOT
+import parts_hq as hq
 
 ART = os.path.join(ROOT, "assets/world-v2/art")
 
@@ -131,7 +132,7 @@ def outhouse():
 
 
 def picnic_table():
-    m = Model("picnic_table", tex=1024, seed=202)
+    m = Model("picnic_table", tex=1024, seed=202, tiled=True)
     L, TOP, SEAT = .92, .76, .46
     for i in range(5):
         z = (i - 2) * .145
@@ -156,7 +157,7 @@ def picnic_table():
 
 
 def sawhorse():
-    m = Model("sawhorse", tex=1024, seed=203)
+    m = Model("sawhorse", tex=1024, seed=203, tiled=True)
     H, L = .92, .65
     for x in (-L, L):
         for s in (-1, 1):
@@ -179,7 +180,7 @@ def sawhorse():
 
 
 def pallet():
-    m = Model("pallet", tex=1024, seed=204)
+    m = Model("pallet", tex=1024, seed=204, tiled=True)
     S = .6
     for x in (-S + .06, 0, S - .06):
         m.beam((x, .075, -S), (x, .075, S), .09, .095, "wood_clean", chamfer=.006)
@@ -199,7 +200,7 @@ def pallet():
 
 
 def wheelbarrow():
-    m = Model("wheelbarrow", tex=1024, seed=205)
+    m = Model("wheelbarrow", tex=1024, seed=205, tiled=True)
     # Hardwood handles carry everything: the wheel at one end, the tray bolted on top, the legs below.
     for s in (-1, 1):
         m.beam((s * .3, .56, -.85), (s * .16, .33, .62), .05, .05, "wood_dark", chamfer=.012)
@@ -214,11 +215,15 @@ def wheelbarrow():
         R = .19 + .03 * math.cos(ph)
         return np.array((.03 * math.sin(ph), ax[1] + math.sin(th) * R, ax[2] + math.cos(th) * R))
     m.surface("tyre", tyre, 24, 6, (2.4, .4))
+    # The axle runs through the hub and both stays (it stopped short of them, and the stays floated).
+    m.cyl((-.085, ax[1], ax[2]), (.085, ax[1], ax[2]), .014, "steel_bare", 10)
     m.cyl((-.045, ax[1], ax[2]), (.045, ax[1], ax[2]), .022, "steel_bare", 10)
     for a in np.arange(0, 6.28, 1.047):
         m.tube([(0, ax[1], ax[2]), (0, ax[1] + math.sin(a) * .16, ax[2] + math.cos(a) * .16)], .007, "steel_bare", 5)
     for s in (-1, 1):
-        m.beam((s * .07, ax[1], ax[2]), (s * .16, .33, .36), .012, .03, "steel_bare", chamfer=.003)
+        # Each stay from the axle up into the underside of its handle (where the handle passes z .36).
+        hz_ = .36; ht = (hz_ + .85) / 1.47
+        m.beam((s * .07, ax[1], ax[2]), (s * (.3 - .14 * ht), .56 - .23 * ht - .02, hz_), .012, .03, "steel_bare", chamfer=.003)
     # Pressed tin tray, rolled at the rim, full of rainwater stain and leaves.
     def tray(u, v):
         th = u * 6.283
@@ -254,7 +259,7 @@ def wheelbarrow():
 
 def shovel():
     """A round-point digging shovel, about chest height stood on end."""
-    m = Model("shovel", tex=1024, seed=206)
+    m = Model("shovel", tex=1024, seed=206, tiled=True)
     Y = .045
     a = np.array((0, Y, -.62))     # top of the shaft
     b = np.array((0, Y + .004, .38))
@@ -282,8 +287,11 @@ def shovel():
         dish = -.034 * (1 - (2 * u - 1) ** 2) * (1 - .55 * t)
         curl = .022 * t ** 2
         return np.array((x, Y + .03 + dish + curl + lift, Z0 + t * LEN + .006 * (1 - (2 * u - 1) ** 2) * t))
-    m.surface("steel_bare", blade, 14, 14, (.5, .6), wear=lambda u, v: .28 + .3 * (1 - v) ** 2 * (1 - abs(2 * u - 1)))
-    m.surface("steel_bare", lambda u, v: blade(u, v, -.0035), 14, 14, (.5, .6), flip=True, wear=lambda u, v: .45)
+    # Worn bright steel (tiled "chrome"): on the dark rusty-iron scan the blade read as black from standing height.
+    # The face that lies uppermost is the offset one: with the flip on the other the shovel showed the underside of its blade from
+    # above (normals down), which draws black whatever the material.
+    m.surface("chrome", blade, 14, 14, (.5, .6), flip=True, wear=lambda u, v: .28 + .3 * (1 - v) ** 2 * (1 - abs(2 * u - 1)))
+    m.surface("chrome", lambda u, v: blade(u, v, -.0035), 14, 14, (.5, .6), wear=lambda u, v: .45)
     # Turned-over tread, across the top of the blade.
     for sx in (-1, 1):
         m.beam((sx * .022, Y + .021, Z0 + .002), (sx * HALF, Y + .03, Z0 + .002), .024, .007, "steel_bare", up=(0, 1, 0), chamfer=.002)
@@ -294,7 +302,7 @@ def shovel():
 
 
 def bucket():
-    m = Model("bucket", tex=1024, seed=207)
+    m = Model("bucket", tex=1024, seed=207, tiled=True)
     R0, R1, H = .13, .165, .27
     m.lathe([(0, 0), (R0 - .01, 0), (R0, .02), (R1 - .002, .94), (R1 + .004, .97), (R1 + .004, 1), (R1 - .005, 1), (R0 + .002, .05), (0, .05)], (0, 0, 0), (0, H, 0), "galv", 28, wear=.1)
     for y_ in (.7,):
@@ -373,7 +381,7 @@ def bottles():
 
 def canline():
     """A trip line strung with tins: somebody out here was trying to hear it coming."""
-    m = Model("canline", tex=1024, seed=210)
+    m = Model("canline", tex=1024, seed=210, tiled=True)
     L, H = 3.4, 1.05
     for s in (-1, 1):
         m.log((s * L, -.1, 0), (s * L + s * .03, H + .16, 0), .036, "logwood", sides=7, segs=1, caps=(False, True))
@@ -400,7 +408,7 @@ def canline():
 
 def totem():
     """Bound sticks, hung at head height on a crossbar, turning slowly. Nobody says who made them."""
-    m = Model("totem", tex=1024, seed=211)
+    m = Model("totem", tex=1024, seed=211, tiled=True)
     H = 2.75
     for s in (-1, 1):
         m.log((s * .9, -.1, 0), (s * .72, H + .15, 0), .06, "logwood", sides=8, segs=2)
@@ -453,7 +461,7 @@ def totem():
 
 def trailmarker():
     poster_material("sign_trail", os.path.join(ART, "sign_trail.png"))
-    m = Model("trailmarker", tex=512, seed=212)
+    m = Model("trailmarker", tex=512, seed=212, tiled=True)
     m.log((.0, -.15, 0), (.035, 1.32, 0), .05, "logwood", sides=13, segs=3, noise=.05, taper=.18)
     m.poster("sign_trail", (.015, 1.08, .0525), (1, 0, 0), (0, 1, 0), .085, .17, density=5)
     m.collide_post(0, 0, 0, 0, .06, 0, 1.3, "waymark")
@@ -463,7 +471,7 @@ def trailmarker():
 
 def cairn():
     """Flat stones piled by someone wanting to find the way back. Each sits on the one below."""
-    m = Model("cairn", tex=1024, seed=213)
+    m = Model("cairn", tex=1024, seed=213, tiled=True)
     rng = m.rng
     y = .0
     width = .62
@@ -488,7 +496,7 @@ def cairn():
 
 
 def mailbox():
-    m = Model("mailbox", tex=512, seed=214)
+    m = Model("mailbox", tex=512, seed=214, tiled=True)
     m.beam((0, -.15, 0), (0, 1.02, 0), .09, .09, "wood_dark", chamfer=.012)
     m.beam((-.03, 1.03, -.26), (-.03, 1.03, .28), .1, .03, "wood", chamfer=.006)
     # The arched box in one rolled sheet, its door hanging down.
@@ -506,7 +514,7 @@ def mailbox():
     m.box((-.03, 1.09, -.22), (2 * W, .14, .004), "olive", chamfer=.001)
     m.box((-.03, 1.03, .285), (2 * W - .01, .15, .004), "olive", chamfer=.001)
     m.cyl((-.03, 1.05, .25), (-.03, 1.05, .29), .003, "steel_bare", 5)
-    m.box((W - .03 + .01, 1.16, -.05), (.003, .12, .035), "red", chamfer=.0008)
+    m.box((W - .03 + .0035, 1.16, -.05), (.003, .12, .035), "red", chamfer=.0008)   # against the side, on its pivot
     m.collide_post(0, 0, 0, 0, .07, 0, 1.2, "mailbox")
     m.radius = .7
     return m
@@ -592,7 +600,7 @@ def guardrail_endr():
 
 
 def fence():
-    m = Model("fence", tex=1024, seed=216)
+    m = Model("fence", tex=1024, seed=216, tiled=True)
     L = 2.0
     rng = m.rng
     for x in (-L, L):
@@ -612,7 +620,7 @@ def fence():
 
 def chair():
     """A kitchen chair knocked on its back. Its frame is mortised, one rung is out."""
-    m = Model("chair", tex=1024, seed=217)
+    m = Model("chair", tex=1024, seed=217, tiled=True)
     # Authored lying on its back: seat vertical, back legs on the ground.
     W = .19
     def p(x, y, z):
@@ -640,41 +648,69 @@ def chair():
 
 
 def toolbox():
-    m = Model("toolbox", tex=512, seed=218)
+    """A hip-roof steel toolbox (the 52 x 22 x 22 cm kind every shed has): pressed body with stiffening ribs and a rolled rim,
+    the hipped lid on a piano hinge, two draw latches and a padlock hasp at the front, the folding handle lying down on the lid.
+    Red enamel chipped to steel and rusting at the seams and the foot (baked_hq.py's enamel). A wrench left on the lid."""
+    import baked_hq
+    baked_hq.define("toolbox_red", kind="enamel", colour=(.22, .018, .011), chip=.8, rust=.9, dust=.25, rough=.45, streak=.3)
+    baked_hq.define("toolbox_steel", kind="metal", colour=(.42, .42, .4), tarnish=(.12, .07, .04), rough=.4, metal=.65)
+    m = Model("toolbox", tex=1024, seed=218)
+    R, S = "toolbox_red", "toolbox_steel"
     L, W, H = .26, .11, .17
-    m.box((0, H / 2 + .005, 0), (2 * L, H, 2 * W), "red", chamfer=.008)
-    # A folded tray lid on a piano hinge, two latches and a handle on stirrups.
-    m.box((0, H + .022, 0), (2 * L + .008, .034, 2 * W + .008), "red", chamfer=.007)
-    m.box((0, H + .046, 0), (2 * L - .05, .016, 2 * W - .05), "red", chamfer=.006)
-    m.beam((-L, H + .01, -W - .002), (L, H + .01, -W - .002), .012, .01, "steel_bare", up=(0, 1, 0), chamfer=.002)
+    m.box((0, H / 2 + .004, 0), (2 * L, H, 2 * W), R, chamfer=.008)
+    for y in (.06, .12):
+        for s in (-1, 1):
+            m.beam((-L + .03, y, s * (W + .001)), (L - .03, y, s * (W + .001)), .008, .004, R, up=(0, 1, 0), chamfer=.0015)
+    m.tube([(-L, H + .002, -W), (L, H + .002, -W), (L, H + .002, W), (-L, H + .002, W), (-L, H + .002, -W)], .004, R, 6)
+    # The hipped lid: a skirt, then four faces rising to a flat crown.
+    m.box((0, H + .018, 0), (2 * L + .008, .026, 2 * W + .008), R, chamfer=.005)
+
+    def roof(u, v):
+        x, z = (u - .5) * (2 * L - .004), (v - .5) * (2 * W - .004)
+        rise = min(1.0, min(L - .002 - abs(x), W - .002 - abs(z)) / .035)
+        return np.array((x, H + .029 + .03 * rise, z))
+    m.surface(R, roof, 16, 8, (2 * L, 2 * W), flip=True)
+    # Piano hinge along the back, draw latches and the hasp at the front.
+    m.cyl((-L + .01, H + .006, -W - .006), (L - .01, H + .006, -W - .006), .005, S, 8)
     for s in (-1, 1):
-        m.box((s * .14, H - .01, W + .003), (.03, .05, .006), "steel_bare", chamfer=.002)
-        m.tube([(s * .08, H + .05, 0), (s * .08, H + .11, 0)], .005, "steel_bare", 5)
-    m.tube([(-.08, H + .11, 0), (.08, H + .11, 0)], .011, "rubber", 8)
-    # A wrench left on the lid, a screwdriver by it.
-    m.beam((-.16, H + .067, -.02), (.0, H + .067, .03), .014, .005, "steel_bare", up=(0, 1, 0), chamfer=.0012)
+        x = s * .17
+        m.box((x, H - .02, W + .0025), (.032, .04, .005), S, chamfer=.0015)
+        m.box((x, H + .022, W + .0065), (.026, .016, .005), S, chamfer=.0015)
+        m.tube([(x - .011, H - .004, W + .006), (x, H + .018, W + .009), (x + .011, H - .004, W + .006)], .0022, S, 5)
+    m.box((0, H - .012, W + .0025), (.026, .03, .005), S, chamfer=.0015)
+    m.box((0, H + .022, W + .0065), (.02, .03, .004), S, chamfer=.0012)
+    # The folding handle down on the lid, in its two lugs.
+    for s in (-1, 1):
+        m.box((s * .09, H + .062, 0), (.012, .012, .03), S, chamfer=.002)
+    m.tube([(-.09, H + .066, -.004), (-.075, H + .064, .03), (.075, H + .064, .03), (.09, H + .066, -.004)], .0045, S, 6)
+    m.lathe([(.009, 0), (.011, .1), (.011, .9), (.009, 1)], (-.06, H + .064, .03), (.06, H + .064, .03), "rubber", 10)
+    # A wrench left on the lid's crown.
+    m.beam((-.2, H + .062, -.03), (-.04, H + .062, .0), .014, .005, S, up=(0, 1, 0), chamfer=.0012)
+    for end, r in (((-.2, H + .062, -.03), .016), ((-.04, H + .062, .0), .013)):
+        m.lathe([(0, 0), (r, 0), (r, 1), (0, 1)], np.array(end) - (0, .0025, 0), np.array(end) + (0, .0025, 0), S, 10)
     m.collide_box(0, 0, L + .01, W + .01, 0, H + .1, tag="toolbox")
+    m.radius = .4
     return m
 
 
+def toolbox_built():
+    import baked_hq
+    return baked_hq.build(toolbox(), [((.55, .55, .75), (0, .12, 0), 40), ((-.7, .5, -.5), (0, .12, 0), 40)])
+
+
 def firewood():
-    m = Model("firewood", tex=1024, seed=219)
+    m = Model("firewood", tex=1024, seed=219, tiled=True)
     rng = m.rng
-    # Split rounds racked between two end stakes, a sheet of rusted tin laid over the top.
-    for layer in range(5):
-        for i in range(10 - layer):
-            x = -.85 + (i + .5 * layer) * .18
-            y = .08 + layer * .135
-            r = rng.uniform(.062, .1)
-            z0 = rng.uniform(-.31, -.2)
-            m.log((x, y, z0), (x + rng.uniform(-.02, .02), y, z0 + rng.uniform(.42, .58)), r, "bark", "endgrain", sides=9, segs=1, noise=.13)
+    # Split rounds racked between two end stakes, a sheet of rusted tin laid over the top. Settled, not placed in rows: rows at
+    # fixed heights with random girths left the thinner rounds hanging a centimetre or more over the ones below.
+    hq.settle_split_pile(m, "z", "x", 0.0, -.86, .86, 5, -.02, (.062, .1), (.42, .58), max_height=.71)
     for s in (-1, 1):
         m.log((s * .98, -.1, 0), (s * 1.0, .85, 0), .04, "logwood", sides=7, segs=1)
     def cover(u, v):
         return np.array(((u - .5) * 2.1, .735 + .05 * math.sin(u * 3.14) + .012 * math.sin(v * 6.283 * 9), (v - .5) * .78))
     m.surface("tin", cover, 8, 28, (3.6, 1.3), wear=lambda u, v: .25 + .5 * (2 * abs(u - .5)) ** 3)
     for x_ in (-.98, 1.0):
-        m.bolt((x_, .755, 0), (0, 1, 0), .012, "steel")
+        m.bolt((x_, .743, 0), (0, 1, 0), .012, "steel")
     for x in (-.55, .4):
         m.lathe([(.0, 1), (.08, .95), (.1, .3), (.08, 0)], (x, .76, .0), (x, .9, 0), "stone", 7, density=.5)
     m.collide_box(0, 0, 1.05, .32, 0, .9, tag="firewood")
@@ -684,7 +720,7 @@ def firewood():
 
 def stump_axe():
     """A felling axe left sunk in the chopping stump: forged wedge head, hung on a curved ash haft."""
-    m = Model("stump_axe", tex=1024, seed=220)
+    m = Model("stump_axe", tex=1024, seed=220, tiled=True)
     h = .62
     def smooth(x, lo, hi):
         t = min(1.0, max(0.0, (x - lo) / (hi - lo)))
@@ -802,7 +838,7 @@ def stump_axe():
 
 
 def antler_post():
-    m = Model("antler_post", tex=1024, seed=221)
+    m = Model("antler_post", tex=1024, seed=221, tiled=True)
     H = 1.9
     m.log((0, -.2, 0), (.03, H, 0), .08, "logwood", sides=9, segs=2, noise=.05, taper=.12)
     def beam(side):
@@ -826,5 +862,5 @@ def antler_post():
 ASSETS = {n: (f, None) for n, f in dict(
     outhouse=outhouse, door_privy=door_privy, picnic_table=picnic_table, sawhorse=sawhorse, pallet=pallet, wheelbarrow=wheelbarrow, shovel=shovel,
     bucket=bucket, cans=cans, bottles=bottles, canline=canline, totem=totem, trailmarker=trailmarker, cairn=cairn, mailbox=mailbox,
-    guardrail=guardrail, guardrail_end=guardrail_end, guardrail_endr=guardrail_endr, fence=fence, chair=chair, toolbox=toolbox, firewood=firewood, stump_axe=stump_axe, antler_post=antler_post,
+    guardrail=guardrail, guardrail_end=guardrail_end, guardrail_endr=guardrail_endr, fence=fence, chair=chair, toolbox=toolbox_built, firewood=firewood, stump_axe=stump_axe, antler_post=antler_post,
 ).items()}

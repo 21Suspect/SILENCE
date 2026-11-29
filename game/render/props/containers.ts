@@ -42,14 +42,16 @@ export function createContainers(o: ContainersOptions) {
   for (const bank of BANKS) {
     const site = o.sites[bank]; if (!site) continue;
     disposers.push(o.interaction.register({
-      id: `bank:${bank}:put`, position: site.lid, range: 2.4,
+      // Both prompts aim at the container itself (its lid; its middle, for taking), which its own collider hides: the take prompt could
+      // never be aimed at (the escape bot). Seen through, as the helicopter's doors are; the 2.4 m reach keeps it honest.
+      id: `bank:${bank}:put`, position: site.lid, range: 2.4, seeThrough: true,
       label: () => { const d = depositable(o.state(), o.me); return d ? `Left click to put the ${lower(d.kind)} in ${BANK_NAME[bank]}` : ''; },
       enabled: () => depositable(o.state(), o.me) !== undefined,
       activate: () => { const d = depositable(o.state(), o.me); if (d) o.dispatch({ type: 'deposit', player: o.me, bank, slot: d.slot }); },
     }));
     const next = () => { const s = o.state(), id = bankedIn(s, bank)[0]; return id ? { id, kind: s.items[id].kind, count: bankedIn(s, bank).length } : undefined; };
     disposers.push(o.interaction.register({
-      id: `bank:${bank}:take`, position: site.front, range: 2.4,
+      id: `bank:${bank}:take`, position: site.front, range: 2.4, seeThrough: true,
       label: () => {
         const n = next(), s = o.state(); if (!n) return '';
         const room = s.carrying[o.me] === undefined || (n.kind !== 'jerry' && (s.packs?.[o.me] ?? []).includes(null));

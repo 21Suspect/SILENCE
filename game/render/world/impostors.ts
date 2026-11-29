@@ -338,28 +338,118 @@ export type ImpostorInstance = { x: number; y: number; z: number; yaw: number; h
 /**
  * Instances in by chunks (`chunk` metres) culled with the view, on the distant land's layers (2 the main view, 3 the water's far
  * reflection), drawn before the ground so its pixels behind them are spared. `horizons` (eight bytes each, terrain-horizon.ts) or
- * none (lit as on open ground). With `caster`, each chunk also casts into the island-wide shadow.
+ * none (lit as on open ground). With `caster`, each chunk also casts into the island-wide shadow. Merged (buildMergedImpostors), the
+ * chunks are one draw; a single chunk (`chunk` 1e6, far-plants.ts builds its own) is left as it is.
  */
 export function buildImpostors(scene: THREE.Scene, items: ImpostorInstance[], horizons: Uint8Array | undefined, material: THREE.Material, name: string,
+  options: { chunk?: number; tall?: number; caster?: THREE.Material; farShadow?: FarShadow } = {}) {
+  return perfOn('impostorMerge') && options.chunk !== 1e6 ? buildMergedImpostors(scene, items, horizons, material, name, options) : buildChunkedImpostors(scene, items, horizons, material, name, options);
+}
+
+/** The per-instance attributes of a set of impostors, in arrays of `n` instances. */
+function impostorArrays(n: number) {
+  return { iPos: new Float32Array(n * 3), iShape: new Float32Array(n * 4), iTint: new Float32Array(n * 3), iFade: new Float32Array(n * 4), horizonA: new Uint8Array(n * 4), horizonB: new Uint8Array(n * 4) };
+}
+type ImpostorArrays = ReturnType<typeof impostorArrays>;
+const IMPOSTOR_ITEM_SIZE: Record<keyof ImpostorArrays, number> = { iPos: 3, iShape: 4, iTint: 3, iFade: 4, horizonA: 4, horizonB: 4 };
+
+/** Writes item `n` of `items` as instance `i` of `arrays`. */
+function writeImpostor(arrays: ImpostorArrays, i: number, items: ImpostorInstance[], n: number, horizons: Uint8Array | undefined) {
+  const q = items[n], t = q.tint ?? 1;
+  arrays.iPos.set([q.x, q.y, q.z], i * 3); arrays.iShape.set([q.yaw, q.height, q.width, q.model], i * 4); arrays.iTint.set(typeof t === 'number' ? [t, t, t] : t, i * 3); arrays.iFade.set(q.fade ?? [0, 0, 1e5, 1e5], i * 4);
+  if (horizons) for (let k = 0; k < 4; k++) { arrays.horizonA[i * 4 + k] = horizons[n * 8 + k]; arrays.horizonB[i * 4 + k] = horizons[n * 8 + 4 + k]; }
+}
+
+/** An instanced quad over `arrays` (shared, not copied), `count` instances drawn. */
+function impostorGeometry(arrays: ImpostorArrays, count: number, usage: THREE.Usage = THREE.StaticDrawUsage) {
+  const quad = new THREE.PlaneGeometry(1, 1), geometry = new THREE.InstancedBufferGeometry();
+  geometry.index = quad.index; geometry.setAttribute('position', quad.getAttribute('position')); geometry.setAttribute('uv', quad.getAttribute('uv')); geometry.setAttribute('normal', quad.getAttribute('normal'));
+  for (const key of Object.keys(arrays) as (keyof ImpostorArrays)[]) geometry.setAttribute(key, new THREE.InstancedBufferAttribute(arrays[key], IMPOSTOR_ITEM_SIZE[key], key.startsWith('horizon')).setUsage(usage));
+  geometry.instanceCount = count;
+  return geometry;
+}
+
+/**
+ * Every chunk of a set in one draw (dev switch 'impostorMerge'): it was a draw per 128 m chunk, 50 to 80 of the main view's draws,
+ * most a few dozen quads. The chunks' instances are kept in one store, chunk after chunk; each frame `cull` picks the chunks that can show (the
+ * same test as below) and, when that set changes or the eye has moved ORDER_STEP since, copies them nearest chunk first into the
+ * drawn buffer: the order the chunks were drawn in as meshes (orderImpostor), so the nearer trees still cover the farther ones'
+ * pixels before those are lit. The chunks out of view are not left out as three.js left out their meshes: four vertices an instance,
+ * the whole island's far forest is some 50,000 vertices. The island-wide shadow takes every instance in one static draw.
+ */
+const ORDER_STEP = 24;
+function buildMergedImpostors(scene: THREE.Scene, items: ImpostorInstance[], horizons: Uint8Array | undefined, material: THREE.Material, name: string,
+  { chunk = 128, tall = 36, caster, farShadow }: { chunk?: number; tall?: number; caster?: THREE.Material; farShadow?: FarShadow } = {}) {
+  const groups = new Map<string, number[]>();
+  items.forEach((q, i) => { const k = `${Math.floor(q.x / chunk)},${Math.floor(q.z / chunk)}`; let g = groups.get(k); if (!g) groups.set(k, g = []); g.push(i); });
+  const store = impostorArrays(items.length), chunks: { start: number; count: number; sphere: THREE.Sphere; d: number; shown: boolean }[] = [];
+  const box = new THREE.Box3(), v = new THREE.Vector3();
+  let at = 0;
+  for (const list of groups.values()) {
+    box.makeEmpty();
+    for (const n of list) { writeImpostor(store, at++, items, n, horizons); const q = items[n]; box.expandByPoint(v.set(q.x, q.y, q.z)).expandByPoint(v.set(q.x, q.y + tall * q.height, q.z)); }
+    const sphere = box.getBoundingSphere(new THREE.Sphere()); sphere.radius += Math.max(4, tall * .6);
+    chunks.push({ start: at - list.length, count: list.length, sphere, d: 0, shown: false });
+  }
+  const drawn = impostorArrays(items.length), geometry = impostorGeometry(drawn, 0, THREE.DynamicDrawUsage);
+  geometry.boundingSphere = new THREE.Sphere();
+  const mesh = new THREE.Mesh(geometry, material);
+  mesh.name = name; mesh.matrixAutoUpdate = false; mesh.visible = false;
+  mesh.layers.set(2); mesh.layers.enable(3); mesh.renderOrder = 1;
+  scene.add(mesh);
+  const casters: THREE.Mesh[] = [];
+  let casterGeometry: THREE.InstancedBufferGeometry | undefined;
+  if (caster && farShadow) {
+    casterGeometry = impostorGeometry(store, items.length);
+    const c = new THREE.Mesh(casterGeometry, caster); c.name = `${name} (shadow caster)`; c.matrixAutoUpdate = false; c.frustumCulled = false; farShadow.casters.add(c); casters.push(c);
+    farShadow.invalidate();
+  }
+  const ordered = new THREE.Vector3(Infinity, 0, Infinity);
+  let order: typeof chunks = [];
+  return {
+    meshes: [mesh], casters,
+    /** The chunks that can show (not wholly inside `near`, where the streamed models stand in, nor wholly past `far`), nearest first. */
+    cull(eye: THREE.Vector3, near: number, far = Infinity) {
+      const culled = perfOn('impostorCull');
+      let changed = Math.hypot(eye.x - ordered.x, eye.z - ordered.z) > ORDER_STEP;
+      for (const c of chunks) {
+        c.d = Math.hypot(c.sphere.center.x - eye.x, c.sphere.center.z - eye.z);
+        const shown = !culled || (c.d + c.sphere.radius > near && c.d - c.sphere.radius < far);
+        if (shown !== c.shown) { c.shown = shown; changed = true; }
+      }
+      if (changed) {
+        ordered.copy(eye);
+        order = chunks.filter(c => c.shown).sort((a, b) => a.d - b.d);
+        let n = 0;
+        for (const c of order) {
+          for (const key of Object.keys(store) as (keyof ImpostorArrays)[]) { const k = IMPOSTOR_ITEM_SIZE[key]; drawn[key].set(store[key].subarray(c.start * k, (c.start + c.count) * k), n * k); }
+          n += c.count;
+        }
+        geometry.instanceCount = n;
+        for (const key of Object.keys(drawn) as (keyof ImpostorArrays)[]) {
+          const attribute = geometry.getAttribute(key) as THREE.InstancedBufferAttribute;
+          attribute.clearUpdateRanges(); attribute.addUpdateRange(0, n * IMPOSTOR_ITEM_SIZE[key]); attribute.needsUpdate = true;
+        }
+        if (order.length) { geometry.boundingSphere!.copy(order[0].sphere); for (const c of order) geometry.boundingSphere!.union(c.sphere); }
+        mesh.visible = n > 0;
+      }
+      orderImpostor(mesh, order.length ? order[0].d : 0);
+    },
+    dispose() { scene.remove(mesh); geometry.dispose(); casterGeometry?.dispose(); for (const c of casters) c.removeFromParent(); },
+  };
+}
+
+function buildChunkedImpostors(scene: THREE.Scene, items: ImpostorInstance[], horizons: Uint8Array | undefined, material: THREE.Material, name: string,
   { chunk = 128, tall = 36, caster, farShadow }: { chunk?: number; tall?: number; caster?: THREE.Material; farShadow?: FarShadow } = {}) {
   const groups = new Map<string, number[]>(), meshes: THREE.Mesh[] = [], casters: THREE.Mesh[] = [];
   items.forEach((q, i) => { const k = `${Math.floor(q.x / chunk)},${Math.floor(q.z / chunk)}`; let g = groups.get(k); if (!g) groups.set(k, g = []); g.push(i); });
-  const quad = new THREE.PlaneGeometry(1, 1);
   for (const list of groups.values()) {
-    const geometry = new THREE.InstancedBufferGeometry();
-    geometry.index = quad.index; geometry.setAttribute('position', quad.getAttribute('position')); geometry.setAttribute('uv', quad.getAttribute('uv')); geometry.setAttribute('normal', quad.getAttribute('normal'));
-    const pos = new Float32Array(list.length * 3), shape = new Float32Array(list.length * 4), tint = new Float32Array(list.length * 3), fade = new Float32Array(list.length * 4), a = new Uint8Array(list.length * 4), b = new Uint8Array(list.length * 4);
-    const box = new THREE.Box3(), v = new THREE.Vector3();
+    const arrays = impostorArrays(list.length), box = new THREE.Box3(), v = new THREE.Vector3();
     list.forEach((n, i) => {
-      const q = items[n], t = q.tint ?? 1;
-      pos.set([q.x, q.y, q.z], i * 3); shape.set([q.yaw, q.height, q.width, q.model], i * 4); tint.set(typeof t === 'number' ? [t, t, t] : t, i * 3); fade.set(q.fade ?? [0, 0, 1e5, 1e5], i * 4);
-      if (horizons) for (let k = 0; k < 4; k++) { a[i * 4 + k] = horizons[n * 8 + k]; b[i * 4 + k] = horizons[n * 8 + 4 + k]; }
-      box.expandByPoint(v.set(q.x, q.y, q.z)).expandByPoint(v.set(q.x, q.y + tall * q.height, q.z));
+      writeImpostor(arrays, i, items, n, horizons);
+      const q = items[n]; box.expandByPoint(v.set(q.x, q.y, q.z)).expandByPoint(v.set(q.x, q.y + tall * q.height, q.z));
     });
-    geometry.setAttribute('iPos', new THREE.InstancedBufferAttribute(pos, 3)); geometry.setAttribute('iShape', new THREE.InstancedBufferAttribute(shape, 4));
-    geometry.setAttribute('iTint', new THREE.InstancedBufferAttribute(tint, 3)); geometry.setAttribute('iFade', new THREE.InstancedBufferAttribute(fade, 4));
-    geometry.setAttribute('horizonA', new THREE.InstancedBufferAttribute(a, 4, true)); geometry.setAttribute('horizonB', new THREE.InstancedBufferAttribute(b, 4, true));
-    geometry.instanceCount = list.length;
+    const geometry = impostorGeometry(arrays, list.length);
     geometry.boundingSphere = box.getBoundingSphere(new THREE.Sphere()); geometry.boundingSphere.radius += Math.max(4, tall * .6);
     const mesh = new THREE.Mesh(geometry, material);
     mesh.name = name; mesh.matrixAutoUpdate = false;
@@ -367,7 +457,6 @@ export function buildImpostors(scene: THREE.Scene, items: ImpostorInstance[], ho
     scene.add(mesh); meshes.push(mesh);
     if (caster && farShadow) { const c = new THREE.Mesh(geometry, caster); c.name = `${name} (shadow caster)`; c.matrixAutoUpdate = false; c.frustumCulled = false; farShadow.casters.add(c); casters.push(c); }
   }
-  quad.dispose();
   if (caster && farShadow) farShadow.invalidate();
   return {
     meshes, casters,

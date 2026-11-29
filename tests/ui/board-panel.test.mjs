@@ -67,6 +67,26 @@ test('a "# " line is a group heading, drawn without the part\'s name and colon',
   panel.open();
   assert.match(panel.text, /For the call \(relay hut\)/); assert.doesNotMatch(panel.text, /# /);
   assert.match(panel.text, /Fuse 1:\s+around the mine/); assert.match(panel.text, /For the landing pad/);
-  const items = container.children[0].children[0].children[1].children[1].children;
+  const items = container.children[0].children[0].children[1].children[2].children;
   assert.equal(items.length, 4); assert.match(items[0].style.cssText, /text-transform:uppercase/); assert.doesNotMatch(items[1].style.cssText, /uppercase/);
+});
+
+test('the how-to sits above the parts, numbered, and opening the board tells the run it has been read', () => {
+  const { container } = fakeDom(), opened = [];
+  const how = { heading: 'How to get off the island', steps: ['Find the fuses.', 'Start the generator.', 'Board the helicopter.'], note: 'Parts lie around the island.' };
+  const panel = createBoardPanel(container, { lines: () => ['# For the landing pad', 'Bulbs: around the chapel'], how: () => how, onOpen: () => opened.push(1) });
+  assert.deepEqual(opened, [], 'nothing is read before it is opened');
+  panel.open();
+  assert.equal(opened.length, 1);
+  const text = panel.text;
+  assert.equal(text, panel.text);
+  // The panel's own text is the list; the how-to is its own block, found by walking the tree.
+  const walk = (el, out = []) => { out.push(el); for (const c of el.children ?? []) walk(c, out); return out; };
+  const all = walk(container).map(e => e._text).filter(Boolean);
+  assert.ok(all.includes('How to get off the island'));
+  assert.deepEqual(all.filter(t => /^\d\. $/.test(t)), ['1. ', '2. ', '3. ']);
+  const order = ['How to get off the island', 'Find the fuses.', 'Board the helicopter.', 'Parts lie around the island.', 'Needed to get off the island', 'Bulbs:'].map(t => all.findIndex(x => x === t || x.startsWith(t)));
+  assert.ok(order.every(i => i >= 0), JSON.stringify(order));
+  assert.deepEqual(order, [...order].sort((a, b) => a - b), 'the how-to, then its note, then the list of parts');
+  panel.close(); panel.open(); assert.equal(opened.length, 2, 'each reading is told (the run keeps the first)');
 });

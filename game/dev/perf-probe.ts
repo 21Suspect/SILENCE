@@ -132,7 +132,8 @@ export function drawList(scene: THREE.Scene, camera: THREE.Camera, shadowCamera?
     const visible = parentVisible && o.visible;
     if (!visible) return;
     const mesh = o as THREE.Mesh;
-    if (mesh.isMesh && o.layers.test(camera.layers) && (!shadowCamera || o.castShadow)) {
+    // A shadow-only mesh (vegetation-batches.ts, merged) is hidden from every render but the shadow pass's.
+    if (mesh.isMesh && o.layers.test(camera.layers) && (shadowCamera ? o.castShadow : !o.userData.shadowOnly)) {
       let inside = true;
       if (mesh.frustumCulled) {
         const g = mesh.geometry;

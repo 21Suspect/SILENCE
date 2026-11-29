@@ -4,21 +4,22 @@ import assert from 'node:assert/strict';
 const { gradeFor, fogDensityFor, indoorEye, INDOOR_EYE, NOON, NIGHT } = await import('../../../game/render/post/grade.ts');
 const { eyeExposure } = await import('../../../game/render/post/final-image.ts');
 
-test('indoors the eye opens further and barely closes, eased by how far in, and outdoors nothing changes', () => {
+test('the eye does not adapt: exposure is the hour\'s anchor whatever is in view, lifted a fixed amount indoors', () => {
   const day = gradeFor(.6), night = gradeFor(-.3);
+  assert.equal(day.response, 0); assert.equal(day.bright, 0);
+  // A dark room, a bright beach, a lantern filling the view: the same exposure.
+  for (const metered of [day.anchor * 64, day.anchor, day.anchor / 4]) assert.equal(eyeExposure(metered, day), day.anchor);
   assert.deepEqual(indoorEye(gradeFor(.6), 0), day, 'outdoors: untouched');
-  const inDay = indoorEye(gradeFor(.6), 1), inNight = indoorEye(gradeFor(-.3), 1);
-  assert.equal(inDay.open, INDOOR_EYE.open); assert.equal(inDay.response, INDOOR_EYE.response);
-  assert.equal(inNight.close, INDOOR_EYE.close, 'a lantern-lit room closes the eye one stop at most, not four');
-  const half = indoorEye(gradeFor(.6), .5);
-  assert.ok(half.open > day.open && half.open < inDay.open);
-  // A room by day, metered six stops darker than the wood: the eye now opens 3 stops instead of 1.25.
-  const room = day.anchor * 2 ** 6;
-  assert.ok(Math.log2(eyeExposure(room, inDay) / day.anchor) > 2.9);
-  assert.ok(Math.log2(eyeExposure(room, day) / day.anchor) <= 1.25 + 1e-9);
-  // At night a lantern filling the view (metered four stops brighter): one stop down, not four.
-  const lantern = night.anchor * 2 ** -4;
-  assert.ok(Math.log2(eyeExposure(lantern, inNight) / night.anchor) >= -1 - 1e-9);
+  const inDay = indoorEye(gradeFor(.6), 1, 1), inNight = indoorEye(gradeFor(-.3), 1, 0);
+  assert.ok(Math.abs(Math.log2(inDay.anchor / day.anchor) - INDOOR_EYE.cabin.day) < 1e-9, 'by day a room is lifted by the day stops');
+  assert.ok(Math.abs(Math.log2(inNight.anchor / night.anchor) - INDOOR_EYE.cabin.night) < 1e-9, 'by night, lit by its lamp, less');
+  assert.ok(eyeExposure(inDay.anchor / 16, inDay) === inDay.anchor, 'and a lamp switching on in it changes nothing');
+  // Each building by its own light: the bright chapel is lifted far less than the dark cabin.
+  const chapel = indoorEye(gradeFor(.6), 1, 1, 'chapel');
+  assert.ok(chapel.anchor < inDay.anchor && Math.abs(Math.log2(chapel.anchor / day.anchor) - INDOOR_EYE.chapel.day) < 1e-9);
+  assert.ok(Math.abs(Math.log2(indoorEye(gradeFor(.6), 1, 1, 'pumphouse').anchor / day.anchor) - INDOOR_EYE.default.day) < 1e-9, 'others take the default');
+  const half = indoorEye(gradeFor(.6), .5, 1);
+  assert.ok(half.anchor > day.anchor && half.anchor < inDay.anchor, 'eased through the doorway');
 });
 
 test('the night grade comes in only after sunset, and the eye may open further as it gets darker', () => {
@@ -58,12 +59,11 @@ test('the eye rests at the hour\'s anchor: a lamp overhead or the sky above bare
   assert.ok(stops(eyeExposure(24, night), night.maxExposure) <= 1.25 + 1e-9, 'whatever fills the view, the eye closes by at most a stop and a quarter');
   assert.equal(eyeExposure(237, night), night.maxExposure, 'a lamp overhead (the meter reading after the lamps were dimmed) leaves it at rest');
   assert.ok(stops(eyeExposure(7.06, noon), eyeExposure(5.23, noon)) < .2, 'looking from the floor to the sky swings well under a fifth of a stop');
-  // Out of the wood onto an open beach by day the view is about two stops brighter: the eye follows it by more than a stop.
-  assert.ok(stops(eyeExposure(noon.anchor / 4, noon), noon.anchor) > 1.2, 'a beach two stops brighter than the wood closes the eye by over a stop');
-  // A lantern in a dark room lifts the floored meter as much, but the view as a whole (the plain average) is dark: no extra closing.
-  assert.ok(stops(eyeExposure(noon.anchor / 4, noon, noon.anchor * 2), noon.anchor) < .5, 'a bright lamp in a dark room does not close the eye like a beach');
+  // No adaptation any more (grade.ts indoorEye): an open beach and a lamp in a dark room leave it exactly at the anchor.
+  assert.equal(eyeExposure(noon.anchor / 4, noon), noon.anchor, 'a beach two stops brighter than the wood: no change');
+  assert.equal(eyeExposure(noon.anchor / 4, noon, noon.anchor * 2), noon.anchor, 'a bright lamp in a dark room: no change');
   for (const e of [.9, .2, .05, -.05, -.5]) {
     const g = gradeFor(e);
-    assert.ok(g.anchor >= g.minExposure && g.anchor <= g.maxExposure && g.response > 0 && g.response < 1, `grade at ${e}`);
+    assert.ok(g.anchor >= g.minExposure && g.anchor <= g.maxExposure && g.response === 0 && g.bright === 0, `grade at ${e}`);
   }
 });

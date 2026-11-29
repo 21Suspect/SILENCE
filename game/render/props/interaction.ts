@@ -103,6 +103,8 @@ export function createInteraction(container: HTMLElement, camera: THREE.Perspect
     },
     get focused() { return focused; },
     get text() { return el.textContent ?? ''; },
+    /** Every registered item (id, where, its words, whether it is offered now): for the scripted playthrough and the dev tools. */
+    entries() { return list.map(i => ({ id: i.id, position: i.position.clone(), label: typeof i.label === 'function' ? i.label() : i.label, enabled: i.enabled() })); },
     get touch() { return touch; },
     dispose() { items.clear(); list = []; el.remove(); },
   };

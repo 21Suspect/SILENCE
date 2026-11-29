@@ -24,7 +24,10 @@ function entry(id: string): Entry {
     const t = new THREE.Texture();
     t.flipY = false; t.wrapS = t.wrapT = THREE.RepeatWrapping; t.colorSpace = srgb ? THREE.SRGBColorSpace : THREE.NoColorSpace;
     t.name = `${id} ${name}`;
-    const ready = loader.loadAsync(`${ROOT}${id}/${name}.jpg`).then(image => { t.image = image.image; t.needsUpdate = true; image.dispose(); });
+    // A map that cannot load (offline, or the world built under node for tests and the playtest bot, where there is no document to
+    // decode an image into) leaves the material on its plain colour: never an unhandled rejection from inside a prop's load.
+    const ready = loader.loadAsync(`${ROOT}${id}/${name}.jpg`).then(image => { t.image = image.image; t.needsUpdate = true; image.dispose(); },
+      error => { if (typeof document !== 'undefined') console.warn(`SILENCE: library map ${id}/${name} could not load.`, error); });
     return { t, ready };
   };
   const c = load('color', true), n = load('normal', false), o = load('orm', false);

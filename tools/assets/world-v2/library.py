@@ -46,6 +46,13 @@ LIBRARY = {
     "concrete": dict(scan="concrete", width=4.0, metres=3.2, color=2048, normal=2048, orm=1024, saturation=.7),
     # A second, dirtier pour for the deck's slab and edge beams, so no two big faces of a bridge show one repeat.
     "canvas": dict(scan="book_pattern", width=.3, metres=.45, color=1024, normal=1024, orm=1024, diffuse="col1", saturation=.08),
+    # Painted steel: army-green enamel over pressed sheet, scuffed and chipped, rust in the scratches (a tank's or a canister's).
+    # The run's machines and tins: the generator, the switch box, drums, the trunk's fittings. Taken to grey and tinted (`grey`
+    # in tiled.py) it is any colour of paint; at a 1 m repeat its chips are the size of real ones.
+    "paint": dict(scan="green_metal_rust", width=1.0, metres=1.0, color=2048, normal=2048, orm=1024),
+    # A trowelled outdoor slab, stained and mossed in its pores: the landing pad. The 'concrete' scan's board marks read as a
+    # plank deck on a flat slab.
+    "slab": dict(scan="concrete_floor_02", width=2.0, metres=2.6, color=2048, normal=2048, orm=1024, saturation=.7),
 }
 
 
@@ -55,8 +62,10 @@ def _get(url):
         return response.read()
 
 
-def fetch():
-    for entry in LIBRARY.values():
+def fetch(only=()):
+    for lib, entry in LIBRARY.items():
+        if only and lib not in only:
+            continue
         scan = entry["scan"]
         files = json.loads(_get(f"https://api.polyhaven.com/files/{scan}"))
         info = json.loads(_get(f"https://api.polyhaven.com/info/{scan}"))
@@ -77,7 +86,8 @@ def fetch():
         print(scan, "ok")
 
 
-def pack():
+def pack(only=()):
+    """`only`: entries to (re)write; the rest keep their shipped maps, and the credits and means still cover every entry."""
     from PIL import Image
     credits = []
     for lib, entry in LIBRARY.items():
@@ -85,7 +95,7 @@ def pack():
         source = json.load(open(os.path.join(folder, "source.json")))
         out = os.path.join(OUT, lib)
         os.makedirs(out, exist_ok=True)
-        for name in ("color", "normal", "orm"):
+        for name in ("color", "normal", "orm") if not only or lib in only else ():
             image = Image.open(os.path.join(folder, f"{name}.jpg")).convert("RGB")
             size = entry[name]
             if image.size[0] != size:
@@ -96,8 +106,9 @@ def pack():
             image.save(os.path.join(out, f"{name}.jpg"), quality=92 if name != "normal" else 95, subsampling=0)
         credits.append(dict(library=lib, asset=entry["scan"], authors=source["authors"], source=f"https://polyhaven.com/a/{entry['scan']}",
                             license="CC0-1.0", license_url="https://polyhaven.com/license", width_m=entry["width"], maps=source["maps"]))
-        print(lib, entry["scan"], "packed")
-    endgrain()
+        print(lib, entry["scan"], "packed" if not only or lib in only else "kept")
+    if not only or "endgrain" in only:
+        endgrain()
     # Mean linear albedo of each entry: the lamp bake (tiled.py) bounces light off surfaces of this colour times their tint.
     import numpy as np
     means = {}
@@ -213,4 +224,5 @@ def height_path(lib):
 
 
 if __name__ == "__main__":
-    {"fetch": fetch, "pack": pack}[sys.argv[1]]()
+    # Entry names after the command limit it to those: `library.py fetch paint`, `library.py pack paint`.
+    {"fetch": fetch, "pack": pack}[sys.argv[1]](tuple(sys.argv[2:]))

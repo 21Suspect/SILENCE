@@ -96,7 +96,9 @@ const HALO_VERTEX = `
     vec3 view=centre.xyz+vec3(position.xy*size*2.,0.)-normalize(centre.xyz)*.5;
     gl_Position=projectionMatrix*vec4(view,1.);
     vUv=position.xy*2.;vDistance=dist;
-    vColour=aColour*(1.-smoothstep(230.,310.,dist));
+    // Near, the lamp is seen as itself (its lens, the light on the ground, the bloom round the lens); the halo is the mist's glow round a
+    // lamp seen from afar, so it comes in only past about 20 m (it was a glowing ball round the head at any distance).
+    vColour=aColour*smoothstep(14.,40.,dist)*(1.-smoothstep(230.,310.,dist));
   }`;
 const HALO_FRAGMENT = `
   varying vec2 vUv;varying vec3 vColour;varying float vDistance;
@@ -127,7 +129,9 @@ export function createStreetLights(o: StreetLightOptions) {
   let bulbs: THREE.InstancedMesh | undefined, halos: THREE.InstancedMesh | undefined, colourAttribute: THREE.InstancedBufferAttribute | undefined;
   if (working.length) {
     const n = working.length, m = new THREE.Matrix4();
-    const bulbGeometry = new THREE.SphereGeometry(.15, 12, 8), bulbMaterial = new THREE.MeshBasicMaterial({ color: 0xffffff, toneMapped: false });
+    // The lamp's lens, not a bulb: a shallow glowing dish across the head's opening (a cobra head's refractor is about 30 cm across and
+    // a few deep). The first was a 30 cm white ball hanging under the head, which read as a ball of light on a pole.
+    const bulbGeometry = new THREE.SphereGeometry(.14, 16, 8, 0, Math.PI * 2, Math.PI / 2, Math.PI / 2).scale(1, .28, 1), bulbMaterial = new THREE.MeshBasicMaterial({ color: 0xffffff, toneMapped: false, side: THREE.DoubleSide });
     bulbs = new THREE.InstancedMesh(bulbGeometry, bulbMaterial, n); bulbs.name = 'Street lamp bulbs'; bulbs.frustumCulled = false;
     const haloGeometry = new THREE.PlaneGeometry(1, 1);
     colourAttribute = new THREE.InstancedBufferAttribute(new Float32Array(n * 3), 3); colourAttribute.setUsage(THREE.DynamicDrawUsage);
@@ -138,7 +142,7 @@ export function createStreetLights(o: StreetLightOptions) {
     });
     halos = new THREE.InstancedMesh(haloGeometry, haloMaterial, n); halos.name = 'Street lamp halos'; halos.frustumCulled = false; halos.renderOrder = 5;
     working.forEach((l, i) => {
-      m.makeTranslation(l.at.x, l.at.y - .04, l.at.z); bulbs!.setMatrixAt(i, m); halos!.setMatrixAt(i, m); bulbs!.setColorAt(i, new THREE.Color(0, 0, 0));
+      m.makeTranslation(l.at.x, l.at.y - .005, l.at.z); bulbs!.setMatrixAt(i, m); halos!.setMatrixAt(i, m); bulbs!.setColorAt(i, new THREE.Color(0, 0, 0));
     });
     bulbs.instanceMatrix.needsUpdate = true; halos.instanceMatrix.needsUpdate = true;
     group.add(bulbs, halos);

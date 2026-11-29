@@ -31,6 +31,11 @@ for name in chosen:
         table[name] = tiled.build(made, shots)
     else:
         table[name] = kit.build(made, shots)
-    with open(path, "w") as f:
-        json.dump(table, f, indent=1)
+    # Read it again just before writing and change only this asset: two builds run side by side (two people, or two agents on
+    # different props) would otherwise each write back the table as it was when they started, losing the other's entry.
+    fresh = json.load(open(path)) if os.path.exists(path) else {}
+    fresh[name] = table[name]
+    with open(path + ".tmp", "w") as f:
+        json.dump(fresh, f, indent=1)
+    os.replace(path + ".tmp", path)
 kit.log("WORLD_V2_DONE", chosen)

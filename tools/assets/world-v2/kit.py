@@ -232,6 +232,13 @@ class Model:
         x, y, z = frame_along(a, b)
         L = float(np.linalg.norm(b - a))
         P = [(float(r), float(t)) for r, t in profile]
+        # A profile traced top to bottom comes out inside out: its normals face the axis and it draws black from outside (the
+        # cabin's plate, the firewood's stones, tin cans). Closed back through the axis, a profile traced the right way round
+        # encloses positive area; reverse one that does not. A deliberate inner wall inside a closed profile (a cup) is unaffected.
+        Q = P + [(0.0, P[-1][1]), (0.0, P[0][1])]
+        if sum(Q[i][0] * Q[(i + 1) % len(Q)][1] - Q[(i + 1) % len(Q)][0] * Q[i][1] for i in range(len(Q))) < -1e-12:
+            P.reverse()
+            log("LATHE_REVERSED", self.name, mat)
         verts, normals, uvs, faces = [], [], [], []
         arclen = [0.0]
         for i in range(1, len(P)):

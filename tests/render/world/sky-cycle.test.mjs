@@ -130,6 +130,23 @@ test('two sun maps: a changed caster, a moving creature and the night',()=>{
   const jump=solarDirection(20);assert.equal(shadows.frame({position,direction:jump,casters:false,animated:false,active:true,now:now+16}),true,'the clock was set: one map for the new sun');
 });
 
+test('two sun maps: with the creature near and the sun turning, the blend goes on and its redraws reuse the map\'s own sun and place',()=>{
+  const sun=new THREE.DirectionalLight(),probe=new THREE.LightProbe(),shadows=createStableSunShadow(sun,16384,()=>true,probe),weightOf=()=>{const c=probe.sh.coefficients[4];return c.y>0?1-c.x:c.x;};
+  const position=new THREE.Vector3(4,0,-3),weights=new Set();let hours=14,now=0,redraws=0,moved=0;
+  const pose=k=>sun.shadow.poses[k].matrixWorld.clone();
+  shadows.frame({position,direction:solarDirection(hours),casters:false,animated:false,active:true,now});
+  for(let k=0;k<240;k++){
+    now+=16.7;hours+=16.7/60000;   // a game hour a minute: the sun turns all the while
+    const before=[pose(0),pose(1)];
+    const flagged=shadows.frame({position,direction:solarDirection(hours),casters:false,animated:true,active:true,now});
+    weights.add(weightOf().toFixed(2));
+    if(flagged){const s=sun.shadow.slot;if(before[s].equals(pose(s)))redraws++;else moved++;}
+  }
+  assert.ok(redraws>=100,`${redraws} redraws in four seconds landed exactly where their map was (only the creature's shadow updates)`);
+  assert.ok(moved>0,'maps ahead are still drawn as the sun turns');
+  assert.ok(weights.size>5,`the blend goes on while it is near (${weights.size} weights)`);
+});
+
 test('two sun maps: the probe carries the matrix from the sun\'s slot to the other, and each slot lies in its half of the texture',()=>{
   const sun=new THREE.DirectionalLight(),probe=new THREE.LightProbe(),shadows=createStableSunShadow(sun,16384,()=>true,probe);
   const position=new THREE.Vector3(12,3,-9);let hours=15,now=0,checked=0;

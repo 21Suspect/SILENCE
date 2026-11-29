@@ -5,6 +5,7 @@ import { coastDistance, SEA_LEVEL } from '../sim/world/coastal-geography';
 import { WORLD_V2 } from '../sim/world/world-flags';
 import { volumeGain, type Settings } from '../core/settings';
 import { synthesizeEngine, engineHearing, engineRate, engineFlutter, type EngineKind } from './engines';
+import { pullPlan, buildPull } from './generator-audio';
 import { footfallPlan, creakPlan, createVoicePool, buildFootfall, buildCreak, buildScratch, buildCrash, createBrush, type Brush, type FootSurface, type Voice } from './creature-steps';
 
 type Surface = 'dirt' | 'road' | 'water' | 'wood';
@@ -79,6 +80,8 @@ export class ForestAudio {
   // Running engines (generator, pump): one looping voice each while it is on and within earshot. The loops are synthesized once per kind.
   private engines = new Map<string, { kind: EngineKind; position: Point; voice?: { source: AudioBufferSourceNode; gain: GainNode; filter: BiquadFilterNode; pan: PannerNode } }>();
   private engineBuffers = new Map<EngineKind, AudioBuffer>();
+  // A generator that just caught: its running hum is held back until the last chuffs, so the start is one sound (generatorPull).
+  private humHold: { x: number; y: number; z: number; until: number } | null = null;
   // The Listener's feet: at most a few voices at once (creature-steps.ts).
   // The claws lifting off have their own few voices: at a charge (some 70 a second with the landings) they must never take a landing's.
   private stepPool = createVoicePool(); private liftPool = createVoicePool(6);
@@ -425,6 +428,9 @@ export class ForestAudio {
     for (const [id, e] of this.engines) {
       const h = engineHearing(e.kind, Math.hypot(e.position.x - this.position.x, e.position.y - this.position.y, e.position.z - this.position.z));
       if (!h.audible) { if (e.voice) this.stopEngine(e); continue; }
+      const hold = this.humHold;
+      if (hold && now >= hold.until) this.humHold = null;
+      else if (hold && !e.voice && e.kind === 'generator' && Math.hypot(e.position.x - hold.x, e.position.z - hold.z) < 4) continue;
       if (!e.voice) {
         const buffer = this.engineBuffer(e.kind), source = context.createBufferSource(), gain = context.createGain(), filter = context.createBiquadFilter(), pan = context.createPanner();
         source.buffer = buffer; source.loop = true; gain.gain.value = 0;
@@ -443,6 +449,23 @@ export class ForestAudio {
     }
   }
 
+  /**
+   * One pull of a generator's cord, from the generator at `position` (generator-audio.ts): the rope's zip and the engine turning over,
+   * dying out when it does not catch, running up into the engine when it does. A caught pull holds the running hum (engine()) back and
+   * lets it in under the last chuffs. Positional, falling with distance like the engine; false if nothing played (audio not running, too far).
+   */
+  generatorPull(position: Point, caught: boolean, pull = 1): boolean {
+    const c = this.context;
+    if (!c || c.state !== 'running' || !this.ambienceGroup || !this.noise) return false;
+    const distance = Math.hypot(position.x - this.position.x, position.y - this.position.y, position.z - this.position.z);
+    if (distance > 160) return false;
+    const plan = pullPlan(caught, pull), pan = c.createPanner(), when = c.currentTime + .02;
+    pan.panningModel = 'HRTF'; pan.distanceModel = 'inverse'; pan.refDistance = 5; pan.maxDistance = 200; pan.rolloffFactor = .9;
+    pan.positionX.value = position.x; pan.positionY.value = position.y; pan.positionZ.value = position.z; pan.connect(this.ambienceGroup);
+    this.playVoice(buildPull(c, plan, pan, this.noise, when), pan);
+    this.humHold = caught && plan.humAt !== undefined ? { x: position.x, y: position.y, z: position.z, until: when + plan.humAt } : null;
+    return true;
+  }
   /** A positional panner for one of the creature's own sounds, at `position`, into the creature group. */
   private creaturePanner(position: Point): PannerNode {
     const pan = this.context!.createPanner();

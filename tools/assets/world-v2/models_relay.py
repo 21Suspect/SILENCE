@@ -232,89 +232,169 @@ def hut():
     return m
 
 
+# The run's machines: painted steel from the library's 'paint' scan (army-green enamel, chipped), a near-black enamel for the
+# skid and the frame. Registered here, at build time, beside tiled.py's own recipes.
+MACHINE_PAINT = dict(
+    gen_paint=dict(lib="paint", tint=(1.25, 1.12, 1.1), metal=.15, moss=.12, grime=.75, vary=.06, normal=1.0),
+    gen_dark=dict(lib="paint", tint=(.95, .92, .88), grey=.95, metal=.2, moss=.08, grime=.7, vary=.05, normal=1.0),
+    # Signal red enamel (the fuel tap's lever, the run lamp's lens), the same chipped paint taken to grey and reddened.
+    red=dict(lib="paint", tint=(2.6, .32, .2), grey=1.0, metal=.1, moss=0, grime=.5, vary=.05, normal=.8),
+)
+
+
 def generator():
-    """A skid-mounted diesel set. Everything is cast with, bolted to, or piped into something."""
-    m = Model("generator", tex=1024, seed=41)
-    L, W_ = .98, .4
-    for z in (-W_, W_):
-        m.beam((-L - .05, .08, z), (L + .05, .08, z), .08, .15, "steel")
-    for x in (-L + .08, -.2, .55, L - .08):
-        m.beam((x, .1, -W_), (x, .1, W_), .08, .1, "steel")
-    # Fuel tank is the base between the rails.
-    m.box((.1, .28, 0), (1.6, .26, .72), "steel", chamfer=.025)
-    m.cyl((.62, .41, .18), (.62, .47, .18), .05, "steel_bare", 12)
-    # Crankcase and cylinder are one casting: fins are ribs on a solid core.
-    m.box((-.3, .62, 0), (.74, .46, .5), "olive", chamfer=.03)
-    m.box((-.3, 1.0, 0), (.58, .34, .34), "olive", chamfer=.02)
-    for y in np.arange(.86, 1.15, .04):
-        m.box((-.3, y, 0), (.68, .016, .46), "olive", chamfer=.003)
-    m.box((-.3, 1.2, 0), (.62, .09, .38), "olive", chamfer=.018)
-    for x in (-.5, -.1):
-        for z in (-.12, .12):
-            m.bolt((x, 1.246, z), (0, 1, 0), .014)
-    # Flywheel bell, spoked hand-crank wheel on the shaft, then the alternator.
-    m.lathe([(.26, 0), (.31, .4), (.31, 1)], (.07, .68, 0), (.22, .68, 0), "olive", 22)
-    m.lathe([(0, 0), (.25, .02), (.27, .12), (.27, .86), (.22, 1), (0, 1)], (.22, .68, 0), (.88, .68, 0), "olive", 24)
-    for a in np.arange(0, 2 * math.pi, math.pi / 4):
-        p0 = np.array((.34, .68 + math.sin(a) * .262, math.cos(a) * .262))
-        p1 = np.array((.76, .68 + math.sin(a) * .262, math.cos(a) * .262))
-        m.tube([p0, p1], .012, "steel", 5)
-    for z in (-.2, .2):
-        m.box((.55, .385, z), (.5, .12, .1), "steel", chamfer=.01)
-    # Radiator stands on the skid: finned core, top tank with its cap, shroud back to the block, two hoses.
-    m.box((-.88, .69, 0), (.09, .66, .66), "steel", chamfer=.012)
-    m.box((-.88, 1.07, 0), (.12, .12, .68), "olive", chamfer=.02)
-    m.cyl((-.88, 1.13, .2), (-.88, 1.17, .2), .035, "steel_bare", 10)
-    for z_ in np.arange(-.3, .31, .022):
-        m.box((-.931, .69, z_), (.014, .6, .012), "galv", chamfer=.002)
-    m.box((-.78, .72, 0), (.2, .62, .55), "steel", chamfer=.02)
-    for s_ in (-1, 1):
-        m.beam((-.88, .08, s_ * .3), (-.88, .4, s_ * .3), .08, .06, "steel")
-        m.beam((-.88, 1.06, s_ * .28), (-.54, 1.06, s_ * .2), .03, .03, "steel")
-    m.tube([(-.82, 1.04, .14), (-.72, 1.16, .14), (-.6, 1.16, .14)], .03, "rubber", 8)
-    m.tube([(-.82, .42, -.14), (-.72, .36, -.14), (-.66, .42, -.14)], .03, "rubber", 8)
-    for x_ in (-.74, -.66):
-        m.lathe([(.033, 0), (.036, .5), (.033, 1)], (x_, 1.16, .125), (x_, 1.16, .155), "steel_bare", 8, density=.4)
-    # Air cleaner on a bracket, ducted to the head.
-    m.lathe([(0, 0), (.1, .03), (.11, .15), (.11, .85), (.1, .97), (0, 1)], (-.3, 1.3, .34), (-.3, 1.55, .34), "steel", 16)
-    # An L-bracket bolted to the head carries the canister.
-    m.beam((-.3, 1.27, .34), (-.3, 1.27, .16), .1, .014, "steel", up=(0, 1, 0))
-    m.beam((-.3, 1.28, .19), (-.3, 1.15, .19), .1, .014, "steel", up=(0, 0, 1))
-    m.bolt((-.3, 1.2, .2), (0, 0, 1), .012)
-    m.tube([(-.3, 1.28, .2), (-.3, 1.32, .3)], .03, "rubber", 8)
-    # Exhaust: flanged at the head, across to the muffler, up through a rain flap.
-    m.cyl((-.3, 1.0, -.15), (-.3, 1.0, -.26), .06, "steel", 12)
-    m.tube([(-.3, 1.0, -.26), (-.3, 1.06, -.42), (.0, 1.3, -.42), (.12, 1.32, -.42)], .024, "steel_bare", 10)
-    m.lathe([(.03, 0), (.08, .08), (.08, .92), (.03, 1)], (.1, 1.32, -.42), (.76, 1.32, -.42), "steel_bare", 14)
-    # Short stack, cut at an angle, under a hinged rain flap.
-    m.tube([(.76, 1.32, -.42), (.9, 1.32, -.42), (.9, 1.62, -.42)], .026, "steel_bare", 10)
-    for x_ in (.3, .6):
-        m.beam((x_, .94, -.37), (x_, 1.26, -.42), .04, .012, "steel", up=(1, 0, 0))
-    m.beam((.87, 1.635, -.42), (.95, 1.665, -.42), .07, .006, "steel", up=(-.35, 1, 0), chamfer=.002)
-    m.cyl((.87, 1.635, -.45), (.87, 1.635, -.39), .006, "steel_bare", 6)
-    # Control box on one solid bracket, cabled to the alternator.
-    m.box((.58, 1.2, 0), (.46, .34, .16), "steel", chamfer=.012)
-    m.box((.58, .98, 0), (.3, .12, .12), "steel", chamfer=.01)
-    m.cyl((.46, 1.26, .08), (.46, 1.26, .092), .05, "ceramic", 14)
-    for i, x in enumerate((.6, .68, .76)):
-        m.cyl((x, 1.13, .08), (x, 1.13, .1), .012, "red" if i == 0 else "steel_bare", 8)
-    m.box((.68, 1.27, .082), (.16, .05, .004), "yellow", chamfer=.001)
-    m.tube([(.36, 1.08, .05), (.32, .98, .1), (.34, .92, .12)], .013, "rubber", 6)
-    # Hand-start: crank wheel on the shaft, with the pull cord and its handle hanging ready.
-    # Recoil starter: a domed, slotted cowl bolted to the crankcase, the cord led out to a T-handle.
-    m.lathe([(0, 1), (.09, .98), (.15, .8), (.17, .4), (.17, 0)], (-.5, .62, -.33), (-.5, .62, -.25), "olive", 22)
-    for a_ in np.arange(0, 6.28, 1.047):
-        m.bolt((-.5 + math.cos(a_) * .15, .62 + math.sin(a_) * .15, -.32), (0, 0, -1), .008)
-    m.tube([(-.5, .47, -.31), (-.5, .42, -.36), (-.5, .36, -.4)], .004, "steel_bare", 4)
-    m.tube([(-.56, .34, -.4), (-.44, .34, -.4)], .016, "rubber", 8)
-    m.hook("pullcord", (-.5, .36, -.42))
-    m.hook("exhaust", (.9, 1.9, -.42))
-    m.collide_box(0, 0, L + .1, W_ + .1, 0, 1.45, tag="generator")
-    m.radius = 2
+    """A skid-mounted single-cylinder diesel set, the Lister-Petter and Hatz kind that stands by a relay hut: an air-cooled engine
+    (cast crankcase, finned barrel, the flywheel fan in a sheet cowling with the recoil starter on its face) coupled through a
+    bell housing to the alternator, on rubber mounts on a steel skid; a day tank on a tube frame over the alternator with its fuel
+    gauge, and the control panel under it, both on the operator's side (-z); the exhaust and its muffler on the far side.
+    Hooks: pullcord (the starter's T-handle, at the -x end), gauge (the fuel dial's centre, facing -z, 1.5 mm proud of its face;
+    the needle is the game's), exhaust (above the tailpipe), cable_out (the output socket on the panel's +x end, where the pad's
+    cable plugs in)."""
+    import tiled
+    tiled.TILED.update(MACHINE_PAINT)
+    for n in ("plate_generator", "dial_fuel", "decal_diesel", "dial_volts"):
+        poster_material(n, os.path.join(ART, n + ".png"))
+    m = Model("generator", tex=2048, seed=41, tiled=True)
+    P, D = "gen_paint", "gen_dark"
+    # Skid: two channel rails on the ground, cross members, a lifting lug at each corner.
+    for z in (-.29, .29):
+        m.beam((-.82, .05, z), (.82, .05, z), .05, .1, D, chamfer=.006)
+        for x in (-.76, .76):
+            m.tube([(x - .035, .098, z), (x - .03, .135, z), (x, .148, z), (x + .03, .135, z), (x + .035, .098, z)], .009, D, 6)
+    for x in (-.7, -.25, .3, .7):
+        m.beam((x, .07, -.265), (x, .07, .265), .06, .06, D, chamfer=.005)
+    # Rubber mounts under the engine's and the alternator's feet, each on a plate across to its rail.
+    for x, z in ((-.6, -.17), (-.6, .17), (-.3, -.17), (-.3, .17), (.08, -.15), (.08, .15), (.44, -.15), (.44, .15)):
+        zz = -.29 if z < 0 else .29
+        m.box((x, .102, (z + zz) / 2), (.07, .006, abs(zz - z) + .05), D, chamfer=.002)
+        m.cyl((x, .104, z), (x, .14, z), .026, "rubber", 10)
+        m.cyl((x, .139, z), (x, .146, z), .032, "steel_bare", 10)
+    # Crankcase: one casting with its feet, an inspection cover and its bolts, the oil filler, the dipstick.
+    m.box((-.45, .155, 0), (.42, .02, .42), P, chamfer=.006)
+    m.box((-.45, .34, 0), (.4, .36, .38), P, chamfer=.035)
+    m.box((-.45, .33, -.192), (.22, .16, .012), P, chamfer=.007)
+    for x in (-.54, -.45, -.36):
+        for y in (.268, .392):
+            m.bolt((x, y, -.197), (0, 0, -1), .008)
+    m.cyl((-.3, .51, .13), (-.3, .55, .13), .024, "rubber", 10)
+    m.tube([(-.58, .5, .15), (-.58, .58, .15)], .004, "steel_bare", 4)
+    m.lathe([(.006, 0), (.016, .2), (.016, .8), (.006, 1)], (-.58, .58, .15), (-.58, .6, .15), "steel_bare", 8)
+    # The finned barrel and the head, the rocker cover bolted on top.
+    m.cyl((-.45, .5, 0), (-.45, .83, 0), .085, P, 14)
+    for y in np.arange(.545, .79, .024):
+        m.box((-.45, y, 0), (.25, .007, .25), P, chamfer=.003)
+    m.box((-.45, .86, 0), (.27, .08, .27), P, chamfer=.014)
+    m.box((-.45, .93, 0), (.2, .07, .21), P, chamfer=.028)
+    for x in (-.52, -.38):
+        for z in (-.07, .07):
+            m.bolt((x, .963, z), (0, 1, 0), .009)
+    # Injection pump on the crankcase's operator side, its steel pipe up to the injector.
+    m.box((-.34, .47, -.205), (.08, .1, .05), P, chamfer=.008)
+    m.tube([(-.34, .52, -.215), (-.34, .6, -.23), (-.4, .8, -.22), (-.42, .86, -.13)], .004, "steel_bare", 5)
+    # The flywheel fan's cowling at the -x end, ducted over the barrel; a guard of rings and spokes over the intake.
+    fan = np.array((-.7, .4, 0))
+    m.lathe([(0, 0), (.28, .0), (.3, .15), (.3, .85), (.28, 1), (0, 1)], fan + (.04, 0, 0), fan - (.1, 0, 0), D, 24)
+    m.box((-.66, .64, 0), (.16, .44, .32), D, chamfer=.03)
+    m.box((-.6, .835, 0), (.28, .07, .3), D, chamfer=.025)
+    face = fan - (.1, 0, 0)
+    for r in (.09, .15, .21, .26):
+        m.tube([face + (-.003, math.sin(a) * r, math.cos(a) * r) for a in np.linspace(0, 2 * math.pi, 25)], .004, "steel_bare", 5)
+    for a in np.arange(8) * math.pi / 4:
+        m.tube([face + (-.003, math.sin(a) * .05, math.cos(a) * .05), face + (-.003, math.sin(a) * .27, math.cos(a) * .27)], .004, "steel_bare", 5)
+    # Recoil starter: a domed cup on the fan's face, its cord out of a guide at the bottom to the T-handle, hanging ready.
+    m.lathe([(.075, 0), (.08, .25), (.072, .7), (.04, .95), (0, 1)], face + (.004, 0, 0), face - (.075, 0, 0), P, 18)
+    for a in np.arange(3) * 2 * math.pi / 3 + .4:
+        m.bolt(face - (.022, 0, 0) + (0, math.sin(a) * .07, math.cos(a) * .07), (-1, 0, 0), .006)
+    guide = face + (-.05, -.075, 0)
+    m.cyl(guide + (.03, 0, 0), guide - (.012, 0, 0), .012, "steel_bare", 8)
+    handle = guide + (-.04, -.045, 0)
+    m.tube([guide - (.01, 0, 0), handle + (.004, .013, 0)], .0025, "rubber", 4)
+    m.lathe([(.012, 0), (.015, .15), (.015, .85), (.012, 1)], handle + (0, 0, -.06), handle + (0, 0, .06), "rubber", 10)
+    m.hook("pullcord", handle - (.01, 0, 0))
+    # Air cleaner: an oil-bath canister on the operator's side of the head, on a bracket, hosed in.
+    m.lathe([(0, 0), (.07, .02), (.075, .1), (.075, .8), (.07, .95), (0, 1)], (-.4, .79, -.25), (-.4, 1.0, -.25), P, 18)
+    m.lathe([(.02, 0), (.035, .3), (.035, 1)], (-.4, .995, -.25), (-.4, 1.03, -.25), "steel_bare", 10)
+    m.beam((-.4, .81, -.13), (-.4, .81, -.2), .06, .012, P, up=(0, 1, 0), chamfer=.003)
+    m.tube([(-.4, .9, -.18), (-.42, .9, -.15), (-.45, .88, -.13)], .025, "rubber", 8)
+    # Bell housing and the alternator: a drum with a vent band at each end and a grilled end cover, on two feet.
+    m.lathe([(.16, 0), (.2, .55), (.205, 1)], (-.26, .36, 0), (-.08, .36, 0), P, 22)
+    m.lathe([(.205, 0), (.2, .02), (.2, .98), (.205, 1)], (-.08, .36, 0), (.46, .36, 0), P, 24)
+    for x0 in (-.05, .38):
+        for a in np.arange(14) * 2 * math.pi / 14:
+            c = np.array((x0 + .025, .36 + math.sin(a) * .199, math.cos(a) * .199))
+            m.beam(c - (.022, 0, 0), c + (.022, 0, 0), .014, .004, "void", up=(0, math.sin(a), math.cos(a)), chamfer=.001)
+    m.lathe([(.2, 0), (.19, .4), (.14, .8), (0, 1)], (.459, .36, 0), (.54, .36, 0), P, 22)
+    for k in range(6):
+        m.tube([(.522, .36 + .03 * (k - 2.5), -.09), (.522, .36 + .03 * (k - 2.5), .09)], .005, "steel_bare", 5)
+    for x in (.08, .44):
+        m.box((x, .2, 0), (.06, .12, .36), P, chamfer=.008)
+    # Day tank frame: two inverted U's of square tube on the skid, cross bars under the tank and the panel.
+    for x in (.02, .5):
+        for z in (-.245, .245):
+            m.beam((x, .1, z), (x, .87, z), .03, .03, D, chamfer=.003)
+        m.beam((x, .855, -.26), (x, .855, .26), .03, .03, D, chamfer=.003)
+    for z in (-.245, .245):
+        m.beam((.005, .855, z), (.515, .855, z), .03, .03, D, chamfer=.003)
+    m.beam((.005, .58, -.245), (.515, .58, -.245), .03, .03, D, chamfer=.003)
+    # The tank: strapped down on the frame; filler and its decal on top, the gauge on the operator's face.
+    T0, T1 = .87, 1.07
+    m.box((.26, (T0 + T1) / 2, 0), (.54, T1 - T0, .5), P, chamfer=.03)
+    for x in (.08, .44):
+        m.beam((x, T1 + .003, -.256), (x, T1 + .003, .256), .035, .006, D, up=(0, 1, 0), chamfer=.002)
+        for z in (-.253, .253):
+            m.beam((x, T1 + .003, z), (x, T0 - .01, z), .035, .006, D, up=(0, 0, 1 if z > 0 else -1), chamfer=.002)
+    filler = np.array((.42, T1, .12))
+    m.lathe([(.04, 0), (.04, .6), (.034, .7), (.034, 1)], filler - (0, .005, 0), filler + (0, .03, 0), "steel_bare", 16)
+    m.lathe([(.046, 0), (.048, .3), (.046, .8), (.03, 1)], filler + (0, .028, 0), filler + (0, .05, 0), D, 16)
+    m.tube([filler + (.03, .045, 0), filler + (.06, .045, 0), filler + (.07, .028, 0), filler + (.07, .002, 0)], .003, "steel_bare", 4)
+    m.poster("decal_diesel", (.2, T1 + .0012, .12), (-1, 0, 0), (0, 0, 1), .14, .053, density=2)
+    # The fuel gauge: a 70 mm dial in a bright bezel on the tank's operator face; the game hangs the needle at the hook.
+    g = np.array((.15, .97, -.25))
+    m.lathe([(.0, 0), (.044, 0), (.046, .3), (.044, .8), (.038, 1)], g + (0, 0, .004), g - (0, 0, .014), "chrome", 24)
+    m.poster("dial_fuel", g - (0, 0, .009), (-1, 0, 0), (0, 1, 0), .062, .062, density=3)
+    m.hook("gauge", g - (0, 0, .0105))
+    # Fuel line: a tap under the tank, a hose down to the injection pump.
+    tap = np.array((.04, T0, -.18))
+    m.cyl(tap + (0, .006, 0), tap - (0, .03, 0), .009, "steel_bare", 8)
+    m.beam(tap - (0, .012, 0), tap - (.04, .012, 0), .012, .006, "red", chamfer=.002)
+    m.tube([tap - (0, .028, 0), tap + (-.08, -.2, -.02), (-.2, .6, -.21), (-.33, .5, -.225)], .007, "rubber", 6)
+    # Control panel under the tank, facing the operator: data plate, voltmeter, breaker, run lamp, sockets; the output on its end.
+    pc = np.array((.26, .72, -.165))
+    m.box(pc, (.42, .25, .13), P, chamfer=.012)
+    m.box(pc - (0, 0, .066), (.39, .22, .006), P, chamfer=.003)
+    fz = pc[2] - .069
+    m.poster("plate_generator", (pc[0] - .1, pc[1] + .04, fz - .0008), (-1, 0, 0), (0, 1, 0), .11, .06, density=3)
+    vm = np.array((pc[0] + .09, pc[1] + .05, fz))
+    m.lathe([(0, 0), (.032, 0), (.033, .4), (.03, 1)], vm + (0, 0, .001), vm - (0, 0, .01), "chrome", 18)
+    m.poster("dial_volts", vm - (0, 0, .006), (-1, 0, 0), (0, 1, 0), .042, .042, density=3)
+    m.box((pc[0] - .13, pc[1] - .07, fz - .009), (.04, .05, .02), "rubber", chamfer=.004)
+    m.beam((pc[0] - .13, pc[1] - .07, fz - .018), (pc[0] - .13, pc[1] - .05, fz - .032), .008, .008, "steel_bare", chamfer=.002)
+    m.lathe([(0, 0), (.012, 0), (.012, .5), (.008, 1)], (pc[0] - .06, pc[1] - .07, fz + .001), (pc[0] - .06, pc[1] - .07, fz - .015), "red", 10)
+    for x in (pc[0] + .03, pc[0] + .12):
+        so = np.array((x, pc[1] - .065, fz + .001))
+        m.lathe([(0, 0), (.03, 0), (.032, .5), (.03, 1)], so, so - (0, 0, .025), "rubber", 14)
+        m.cyl(so - (0, 0, .0235), so - (0, 0, .0255), .0298, "void", 14)
+    out = np.array((pc[0] + .21, pc[1] - .02, pc[2]))
+    m.lathe([(.03, 0), (.032, .3), (.028, .7), (.022, 1)], out - (.002, 0, 0), out + (.05, 0, 0), "rubber", 14)
+    m.hook("cable_out", out + (.06, 0, 0))
+    m.tube([(pc[0] - .12, pc[1] - .12, pc[2] + .02), (pc[0] - .12, .59, .0), (.2, .555, .0)], .012, "rubber", 6)
+    # Exhaust on the far side: out of the head, down to a muffler slung off the frame, a tailpipe up with its rain flap.
+    m.box((-.45, .86, .145), (.08, .06, .02), "soot_iron", chamfer=.004)
+    m.tube([(-.45, .86, .145), (-.45, .84, .25), (-.3, .7, .33), (-.24, .68, .36)], .022, "steel_bare", 10)
+    mu = np.array((-.24, .68, .36))
+    m.lathe([(.02, 0), (.065, .08), (.068, .2), (.068, .8), (.065, .92), (.02, 1)], mu, mu + (.46, 0, 0), "soot_iron", 16)
+    m.beam((.02, .749, .36), (.02, .749, .235), .03, .006, "steel_bare", up=(0, 1, 0), chamfer=.002)
+    m.beam((.02, .752, .36), (.02, .62, .36), .03, .006, "steel_bare", up=(0, 0, 1), chamfer=.002)
+    tail = mu + (.46, 0, 0)
+    m.tube([tail, tail + (.06, 0, 0), tail + (.08, .06, 0), tail + (.08, .44, 0)], .02, "steel_bare", 10)
+    m.beam(tail + (.08, .44, .0), tail + (.08, .455, -.045), .045, .004, "steel_bare", up=(1, 0, 0), chamfer=.001)
+    m.hook("exhaust", tail + (.08, .7, 0))
+    m.collide_box(0, 0, .84, .4, 0, 1.12, tag="generator")
+    m.radius = 1.8
     return m
 
 
 SHOT_M = [((22, 1.7, 18), (0, 12, 0), 26), ((5, 1.7, 7), (0, 7, 0), 30)]
 SHOT_H = [((4.2, 1.7, 7.5), (0, 1.3, 0), 34), ((-4.5, 1.7, 5.5), (-.5, 1.3, 1), 36)]
-SHOT_G = [((2.3, 1.2, 2.6), (0, .8, 0), 40), ((-2.4, 1.3, -1.8), (0, .8, 0), 40)]
+SHOT_G = [((1.4, 1.5, -2.2), (0, .6, 0), 40), ((-2.4, 1.3, 1.8), (0, .6, 0), 40)]
 ASSETS = {"mast": (mast, SHOT_M), "hut": (hut, SHOT_H), "generator": (generator, SHOT_G)}

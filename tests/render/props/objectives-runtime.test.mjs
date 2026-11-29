@@ -18,7 +18,7 @@ const setup = (over = {}) => {
   const scene = new THREE.Scene(), camera = new THREE.PerspectiveCamera(69, 1.6, .075, 100), registered = new Map();
   camera.position.set(0, 1.7, 0); camera.updateMatrixWorld(true);
   const rt = createObjectivesRuntime({
-    scene, camera, heightAt: () => 0, placements, pois: fakePois(over.table), load: () => new Promise(() => {}),
+    scene, camera, heightAt: () => 0, placements, pois: fakePois(over.table), random: over.random ?? (() => 0), load: () => new Promise(() => {}),
     interaction: { register: item => { registered.set(item.id, item); return () => registered.delete(item.id); } },
   });
   return { rt, scene, camera, registered, label: id => { const l = registered.get(id).label; return typeof l === 'function' ? l() : l; }, ok: id => registered.get(id).enabled(), use: id => registered.get(id).activate() };
@@ -46,8 +46,8 @@ test('missing hooks are reported once, in one line, and the rest still works', (
 test('the whole loop plays through the prompts, with the right words at each step', () => {
   const { rt, label, ok, use } = setup();
   assert.equal(label('pickup:jerry-camp'), 'Left click to pick up');
-  assert.deepEqual(['generator:cord', 'hut:fusebox', 'hut:radio'].map(ok), [true, false, false], 'only the cord can be tried with empty hands');
-  assert.equal(label('generator:cord'), 'Left click to pull the cord');
+  assert.deepEqual(['generator:cord', 'hut:fusebox', 'hut:radio'].map(ok), [true, false, true], 'the cord can be tried with empty hands, and the dead radio says what it wants');
+  assert.equal(label('generator:cord'), 'Out of fuel: bring a jerry can');
   use('generator:cord');
   assert.equal(rt.state.generator.running, false, 'a dry pull goes nowhere');
 
@@ -55,20 +55,20 @@ test('the whole loop plays through the prompts, with the right words at each ste
   assert.equal(rt.state.carrying.local, 'jerry-camp');
   assert.equal(label('pickup:fuse-mine'), 'Hands full'); assert.equal(ok('pickup:jerry-camp'), false, 'what you hold is not offered again');
   use('pickup:fuse-mine'); assert.equal(rt.state.items['fuse-mine'].status, 'world', 'refused, nothing dropped for you');
-  assert.equal(label('generator:cord'), 'Left click to refuel');
+  assert.equal(label('generator:cord'), 'Left click to refuel the generator');
   use('generator:cord'); assert.equal(rt.state.phase, 'fueled');
-  assert.equal(label('generator:cord'), 'Left click to pull the cord');
-  use('generator:cord'); assert.equal(rt.state.phase, 'running'); assert.equal(label('generator:cord'), 'Left click to switch off the generator'); assert.equal(ok('generator:cord'), true, 'a running generator can be switched off');
+  assert.equal(label('generator:cord'), 'Left click to pull the cord (fuel 4.0 h)');
+  use('generator:cord'); assert.equal(rt.state.phase, 'running'); assert.equal(label('generator:cord'), 'Left click to switch off the generator (4.0 h left)'); assert.equal(ok('generator:cord'), true, 'a running generator can be switched off');
 
   use('pickup:fuse-mine');
-  assert.equal(ok('hut:fusebox'), true); assert.equal(label('hut:fusebox'), 'Left click to insert fuse');
+  assert.equal(ok('hut:fusebox'), true); assert.equal(label('hut:fusebox'), 'Left click to fit the fuse (1/3)');
   use('hut:fusebox'); assert.deepEqual(rt.state.fuseBox, ['fuse-mine', null, null]);
   assert.equal(ok('hut:fusebox'), false);
   use('pickup:fuse-lookout'); use('hut:fusebox'); use('pickup:fuse-logstack');
-  assert.equal(ok('hut:radio'), false, 'the box is not full yet');
+  assert.equal(label('hut:radio'), 'The radio is dead: it needs one more fuse and the generator running', 'the box is not full yet');
   use('hut:fusebox');
   assert.deepEqual(rt.state.fuseBox, ['fuse-mine', 'fuse-lookout', 'fuse-logstack']);
-  assert.equal(rt.state.phase, 'powered'); assert.equal(ok('hut:radio'), true); assert.equal(label('hut:radio'), 'Left click to transmit');
+  assert.equal(rt.state.phase, 'powered'); assert.equal(ok('hut:radio'), true); assert.equal(label('hut:radio'), 'Left click to call the helicopter on the radio');
   use('hut:radio');
   assert.equal(rt.state.phase, 'signalSent');
   assert.deepEqual(['generator:cord', 'hut:fusebox', 'hut:radio', 'pickup:jerry-camp', 'pickup:fuse-mine'].map(ok), [true, false, false, false, false], 'after the call only the cord is left: it switches the still running generator off');
@@ -77,17 +77,18 @@ test('the whole loop plays through the prompts, with the right words at each ste
 test('the fuse box takes a fuse with the generator off; the radio waits for the generator', () => {
   const { rt, label, ok, use } = setup();
   use('pickup:fuse-mine');
-  assert.equal(ok('hut:fusebox'), true); assert.equal(label('hut:fusebox'), 'Left click to insert fuse');
+  assert.equal(ok('hut:fusebox'), true); assert.equal(label('hut:fusebox'), 'Left click to fit the fuse (1/3)');
   use('hut:fusebox'); assert.equal(rt.state.fuseBox[0], 'fuse-mine');
-  assert.equal(ok('hut:radio'), false);
+  assert.equal(label('hut:radio'), 'The radio is dead: it needs two more fuses and the generator running');
 });
 
 test('the cord switches a running generator off, keeps its fuel, and starts it again', () => {
   const { rt, label, use } = setup();
   use('pickup:jerry-camp'); use('generator:cord'); use('generator:cord');
-  assert.equal(rt.state.generator.running, true); assert.equal(label('generator:cord'), 'Left click to switch off the generator');
+  assert.equal(rt.state.generator.running, true); assert.equal(label('generator:cord'), 'Left click to switch off the generator (4.0 h left)');
   use('generator:cord');
-  assert.equal(rt.state.generator.running, false); assert.equal(rt.state.generator.hours, 4); assert.equal(label('generator:cord'), 'Left click to pull the cord');
+  assert.equal(rt.state.generator.running, false); assert.equal(rt.state.generator.hours, 4); assert.equal(label('generator:cord'), 'Left click to pull the cord (fuel 4.0 h)');
+  rt.update(5);
   use('generator:cord'); assert.equal(rt.state.generator.running, true);
 });
 
@@ -96,11 +97,12 @@ test('noise events reach subscribers with a world position, which is what the cr
   const off = rt.subscribe(e => heard.push(e));
   use('pickup:jerry-camp'); use('generator:cord'); use('generator:cord');
   const noise = heard.filter(e => e.type === 'noise');
-  assert.deepEqual(noise.map(n => n.source), ['pickup', 'refuel', 'generator-start']);
-  const start = noise.at(-1);
+  assert.deepEqual(noise.map(n => n.source), ['pickup', 'refuel', 'generator-pull', 'generator-start']);
+  const start = noise.at(-1), pull = noise.find(n => n.source === 'generator-pull');
+  assert.ok(pull.loudness === .75 && pull.x === 200 && pull.z === 10, JSON.stringify(pull));
   assert.ok(start.loudness >= .9 && start.x === 200 && start.z === 10, JSON.stringify(start));
   assert.deepEqual([noise[0].x, noise[0].z], [150, 10], 'picking the can up is heard at the camp');
-  off(); use('pickup:fuse-mine'); assert.equal(heard.filter(e => e.type === 'noise').length, 3, 'unsubscribed');
+  off(); use('pickup:fuse-mine'); assert.equal(heard.filter(e => e.type === 'noise').length, 4, 'unsubscribed');
 });
 
 test('dispatch takes plain JSON, so a remote player can drive it too; setState adopts a snapshot', () => {
@@ -171,7 +173,7 @@ test('a hut material called "glow" is switched on with the generator, and reset 
   const hut = new THREE.Group(); hut.add(new THREE.Mesh(new THREE.BoxGeometry(), lamp), new THREE.Mesh(new THREE.BoxGeometry(), wall));
   let loaded = false;
   const pois = { hook: fakePois().hook, object: id => loaded && id === 'p-hut' ? hut : undefined };
-  const rt = createObjectivesRuntime({ scene, camera, heightAt: () => 0, placements, pois, load: () => new Promise(() => {}), interaction: { register: i => { registered.set(i.id, i); return () => {}; } } });
+  const rt = createObjectivesRuntime({ scene, camera, heightAt: () => 0, placements, pois, random: () => 0, load: () => new Promise(() => {}), interaction: { register: i => { registered.set(i.id, i); return () => {}; } } });
   registered.get('pickup:jerry-camp').activate(); registered.get('generator:cord').activate(); registered.get('generator:cord').activate();
   rt.update(0); assert.equal(lamp.emissiveIntensity, 0, 'the hut has not streamed in yet');
   loaded = true; rt.update(1);
@@ -197,4 +199,29 @@ test('dispose removes everything it added', () => {
   const { rt, scene, registered } = setup();
   assert.ok(scene.children.length > 0 && registered.size > 0);
   rt.dispose(); assert.equal(scene.children.length, 0); assert.equal(registered.size, 0);
+});
+
+test('a pull of the cord is luck: a bad roll does not catch, the cord waits a second, and the sixth always catches', () => {
+  const rolls = [.99, .99, .99, .99, .99, .99], pulls = [];
+  const { rt, use, label } = setup({ random: () => rolls.shift() ?? .99 });
+  rt.subscribe(e => { if (e.type === 'generator-pull') pulls.push(e); });
+  use('pickup:jerry-camp'); use('generator:cord');
+  rt.update(10); use('generator:cord');
+  assert.deepEqual(pulls.map(p => [p.caught, p.pull]), [[false, 1]]);
+  assert.equal(rt.state.generator.running, false);
+  rt.update(10.5); use('generator:cord'); assert.equal(pulls.length, 1, 'half a second on, the cord has not wound back');
+  rt.update(11); use('generator:cord'); assert.equal(pulls.length, 2);
+  for (let t = 12; pulls.length < 6; t++) { rt.update(t); use('generator:cord'); }
+  assert.deepEqual(pulls.map(p => p.caught), [false, false, false, false, false, true], 'the sixth catches whatever is rolled');
+  assert.equal(rt.state.generator.running, true);
+  assert.equal(label('generator:cord'), 'Left click to switch off the generator (4.0 h left)');
+});
+
+test('a refused pull (no fuel) does not start the wait, and the radio is shown dead until the call, then goes', () => {
+  const { rt, use, ok, label } = setup();
+  use('generator:cord'); use('pickup:jerry-camp'); use('generator:cord'); use('generator:cord');
+  assert.equal(rt.state.generator.running, true, 'the pull right after the empty one was not held back');
+  for (const id of ['fuse-mine', 'fuse-lookout', 'fuse-logstack']) { use(`pickup:${id}`); use('hut:fusebox'); }
+  assert.equal(label('hut:radio'), 'Left click to call the helicopter on the radio');
+  use('hut:radio'); assert.equal(rt.state.phase, 'signalSent'); assert.equal(ok('hut:radio'), false);
 });

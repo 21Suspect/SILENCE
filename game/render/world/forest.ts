@@ -321,7 +321,12 @@ export function createForest(scene: THREE.Scene, heightAt: (x: number, z: number
   // (game/core/time-slice.ts), and they swap once it is whole, so nothing on screen is ever missing or half placed. Rebuilt in one go,
   // the forest cost 5 to 10 ms every 6 m of walking (and up to 100 ms while it still recomputed terrain heights).
   const buffers=[new THREE.Group(),new THREE.Group()];buffers[1].visible=false;group.add(buffers[0],buffers[1]);
-  const batchers=[createVegetationBatcher(buffers[0],96),createVegetationBatcher(buffers[1],96)];
+  // Merged (dev switch 'vegetationMerge', vegetation-batches.ts): each model's crowns and light crowns are two draws (the trees within
+  // 40 m and the rest), filled before every render with the sectors its camera sees, its stand-in casters one draw in the shadow pass
+  // alone and its trunks one, instead of a draw per sector: 200 of the main view's 516 draws at a forest station were these, four or
+  // five trees a draw; merged they are 75.
+  const mergeSwitch={merge:()=>perfOn('vegetationMerge')};
+  const batchers=[createVegetationBatcher(buffers[0],96,mergeSwitch),createVegetationBatcher(buffers[1],96,mergeSwitch)];
   let shown=0,vegetation=batchers[0],job:Generator<void,void,void>|undefined,jobVisuals=false;
   const slice=createSlice(2);
   let definitionSerial = 0;
@@ -415,8 +420,24 @@ export function createForest(scene: THREE.Scene, heightAt: (x: number, z: number
   // its material empties its draw range just before each draw of a view (material.onBeforeRender, which the shadow pass does not
   // call), and every render starts by restoring it (scene.onBeforeRender), so the shadow pass, which three runs first, draws it whole.
   const castNothing=(_r:THREE.WebGLRenderer,_s:THREE.Scene,_c:THREE.Camera,geometry:THREE.BufferGeometry)=>{if(perfOn('casterRange'))geometry.drawRange.count=0;};
-  const renderStart=scene.onBeforeRender;
-  scene.onBeforeRender=function(...args){renderStart.apply(this,args);for(const g of casterGeometries)g.drawRange.count=Infinity;};
+  const renderStart=scene.onBeforeRender,renderEnd=scene.onAfterRender;
+  // Merged batches are filled for each render's camera before three.js culls and sorts (prepare), the stand-ins for the shadow
+  // cameras as the shadow maps are about to be drawn (watchShadows), and the stand-ins are kept out of every other pass.
+  scene.onBeforeRender=function(...args){
+    renderStart.apply(this,args);for(const g of casterGeometries)g.drawRange.count=Infinity;
+    watchShadows(args[0]);for(const b of batchers)b.prepare(args[2]);
+  };
+  scene.onAfterRender=function(...args){renderEnd.apply(this,args);for(const b of batchers)b.restore();};
+  type ShadowMapRender=(lights:THREE.Light[],scene:THREE.Scene,camera:THREE.Camera)=>void;
+  let shadowMap:(THREE.WebGLShadowMap&{render:ShadowMapRender})|undefined,shadowRender:ShadowMapRender|undefined,watching:ShadowMapRender|undefined;
+  function watchShadows(renderer:THREE.WebGLRenderer){
+    if(shadowMap)return;
+    const map=shadowMap=renderer.shadowMap as THREE.WebGLShadowMap&{render:ShadowMapRender},render=shadowRender=map.render;
+    map.render=watching=function(lights,s,camera){
+      if(s===scene&&map.enabled&&(map.autoUpdate||map.needsUpdate)&&lights.length)for(const b of batchers)b.prepareShadow(lights);
+      render.call(map,lights,s,camera);
+    };
+  }
   const crownShadows=farCrowns.map((far,m)=>{
     const visible=crownMaterial(kindOfModel(m)) as THREE.MeshStandardMaterial;
     let caster=crownCasters.get(visible);
@@ -431,7 +452,7 @@ export function createForest(scene: THREE.Scene, heightAt: (x: number, z: number
     for(const [name,attribute] of Object.entries(source.attributes))only.setAttribute(name,attribute);
     only.setIndex(source.index);only.boundingBox=source.boundingBox;only.boundingSphere=source.boundingSphere;casterGeometries.push(only);
     const definition=instances(only,caster,512,true,`${far.definition.name} shadow`);
-    definition.sectorSize=56;
+    definition.sectorSize=56;definition.shadowOnly=true;
     return definition;
   });
   const stones = Array.from({length:9},(_,i)=>{
@@ -641,14 +662,19 @@ export function createForest(scene: THREE.Scene, heightAt: (x: number, z: number
       if(sliced&&slice.over())yield;
     }
     for(const [key] of cells){const [x,z]=key.split(',').map(Number);if(Math.abs(x-cx0)>5||Math.abs(z-cz0)>5)cells.delete(key);}
-    for(const cell of nearby)for (const tree of cell.trees) {
+    // Merged batches (vegetation-batches.ts) draw each model's trunks in one draw, in the order the trees are placed: placed nearest
+    // cell first, so that each draw runs front to back and a near trunk's pixels are not shaded over a far one already drawn there.
+    // The colliders keep the layout's order (the collision world's buckets keep the order they were filled in).
+    const nearFirst=rendering&&perfOn('vegetationMerge');
+    const placing=nearFirst?nearby.map((cell,i)=>({cell,d:Math.hypot((nearbyAt[i][0]+.5)*CELL-player.x,(nearbyAt[i][1]+.5)*CELL-player.z)})).sort((a,b)=>a.d-b.d).map(o=>o.cell):nearby;
+    for(const pass of nearFirst&&updateColliders?['colliders','trees']:['both'])for(const cell of pass==='colliders'?nearby:placing)for (const tree of cell.trees) {
       const distance2 = (tree.x - player.x) ** 2 + (tree.z - player.z) ** 2;
       if(pause())yield;
-      if(updateColliders&&distance2<=TREE_COLLISION_RANGE**2){
+      if(updateColliders&&pass!=='trees'&&distance2<=TREE_COLLISION_RANGE**2){
         const radius=models[modelOf(tree)].boleRadius*girth(tree)+.08;nextColliders.push({x:tree.x,z:tree.z,radius});
         nextSolid.push({kind:'capsule',ax:tree.x,az:tree.z,bx:tree.x,bz:tree.z,radius,minY:tree.y-.15,maxY:tree.y+31*tree.height,tag:'tree',barkContact:barkContactFor(tree),crownBase:tree.y+models[modelOf(tree)].crownBase*tree.height});
       }
-      if (!rendering||distance2>(TREE_RANGE+FOREST_BUFFER)**2) continue;
+      if (pass==='colliders'||!rendering||distance2>(TREE_RANGE+FOREST_BUFFER)**2) continue;
       dummy.position.set(tree.x, tree.y, tree.z); dummy.rotation.set(0, tree.yaw, 0); dummy.scale.set(girth(tree), tree.height, girth(tree));
       dummy.updateMatrix();
       const model=modelOf(tree);
@@ -845,7 +871,8 @@ export function createForest(scene: THREE.Scene, heightAt: (x: number, z: number
       return swapped;
     },
     dispose() {
-      if (disposed) return; disposed = true; job = undefined; undergrowth.dispose(); scene.remove(group); for (const b of batchers) b.dispose(); geometries.forEach(g => g.dispose()); textures.forEach(t => t.dispose());
+      if (disposed) return; disposed = true; job = undefined; undergrowth.dispose(); scene.remove(group);
+      scene.onBeforeRender=renderStart;scene.onAfterRender=renderEnd;if(shadowMap&&shadowMap.render===watching)shadowMap.render=shadowRender!; for (const b of batchers) b.dispose(); geometries.forEach(g => g.dispose()); textures.forEach(t => t.dispose());
       for (const map of [stonesMaterial.map, stonesMaterial.normalMap, stonesMaterial.roughnessMap]) map?.dispose();
       [bark, birchBark, oakBark, logBark, pineBark, spruceBark, pineNeedles, spruceNeedles, oakLeaves, birchLeaves, ...crownCasters.values(), ...stoneMaterials, leafMaterial, woodMaterial, rootDepth, rootDistance, ...natureMaterials].forEach(m => m.dispose());cells.clear();
     },

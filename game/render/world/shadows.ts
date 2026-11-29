@@ -152,7 +152,7 @@ export function createStableSunShadow(sun: THREE.DirectionalLight, maxTextureSiz
   // the sun a short turn ahead, and the weight of that one rises from 0 to 1 as the sun gets there.
   type Slot={direction:THREE.Vector3,anchor:THREE.Vector3,valid:boolean};
   const slots:Slot[]=[0,1].map(()=>({direction:new THREE.Vector3(),anchor:new THREE.Vector3(Infinity,Infinity,Infinity),valid:false}));
-  let current=0,blending=false,weight=0,lastDraw=-Infinity,stillFor=0;
+  let current=0,blending=false,weight=0,lastDraw=-Infinity,stillFor=0,lastAnimated=-Infinity;
   /** What the fog and the ambient occlusion read: the texture, the map's own [0,1] matrix and where in the texture it lies. */
   const info={map:null as THREE.Texture|null,matrix:new THREE.Matrix4(),offset:0};
   sun.userData.shadowSlot=info;
@@ -258,7 +258,8 @@ export function createStableSunShadow(sun: THREE.DirectionalLight, maxTextureSiz
     /**
      * One frame of the blended path (needs the probe). Positions the sun's light exactly, decides whether a map is drawn this frame (at most
      * one: it is flagged on the sun's shadow) and sets the weights the lighting chunk reads. `casters`: something that casts changed (a
-     * streamed tree, a door); `animated`: something that moves casts (the creature), which takes one map at 30 a second, unblended;
+     * streamed tree, a door); `animated`: something that moves casts (the creature): the map that counts most is redrawn 30 times a
+     * second for the very sun and anchor it was drawn for, and the blend goes on;
      * `active`: the sun is up; `minGap`: the fewest milliseconds between two draws (the Shadow updates setting). Returns whether a map was flagged.
      */
     frame({position,direction,casters,animated,active,now,minGap=0,spread=1}:{position:THREE.Vector3,direction:THREE.Vector3,casters:boolean,animated:boolean,active:boolean,now:number,minGap?:number,/** Frames to draw the map ahead over (1: all at once). */spread?:number}){
@@ -273,17 +274,12 @@ export function createStableSunShadow(sun: THREE.DirectionalLight, maxTextureSiz
       stillFor=moved<1e-9?stillFor+1:0;
       // A whole map at once, for the sun as it is; a map ahead that was still being dealt out is dropped.
       const fresh=()=>{part=-1;draw(current,backward,position,now);blending=false;weight=0;publish();return true;};
-      // A new sun (the clock was set), a changed caster, a moving one, a map the player has left behind while the sun stands still.
+      // A new sun (the clock was set) or a changed caster: one whole map now. (A map the player has left behind is redrawn below.)
       if(!cur.valid||casters||moved>.02)return fresh();
-      if(animated){if(now-lastDraw>=1000/30-1)return fresh();weight=0;blending=false;part=-1;publish();return false;}
       if(part>=0){
         // The map ahead is still coming in: its next share, without clearing what is there; until the last it counts for nothing.
         if(++part<parts){slotShadow!.slot=1-current;clearSlot=-2;sun.shadow.needsUpdate=true;sun.userData.shadowPart=part;lastDraw=now;weight=0;publish();return true;}
         part=-1;
-      }
-      if(!blending&&stillFor>2){
-        if(position.distanceToSquared(cur.anchor)>=4)return fresh();
-        weight=0;publish();return false;
       }
       if(blending){
         chord.copy(to.direction).sub(cur.direction);along.copy(backward).sub(cur.direction);
@@ -291,6 +287,18 @@ export function createStableSunShadow(sun: THREE.DirectionalLight, maxTextureSiz
         // The sun stopped between the two maps, or turned back: neither is the sun now.
         if(along.dot(chord)<-.25*length2||(stillFor>6&&weight<1))return fresh();
         if(weight>=1){current=1-current;blending=false;weight=0;}
+      }
+      // The creature moves and casts. It used to take a fresh map 30 times a second for the sun as it was each time, unblended: every
+      // edge in view (branches, trunks, eaves) landed on a new texel phase at each redraw and stepped and crept back and forth while it
+      // was anywhere near (the user saw it). Now the map that counts most is redrawn for the very sun and anchor it was drawn for, so
+      // everything that stands still lands on the same texels, only the creature's shadow moves, and the blend goes on.
+      if(animated&&part<0&&now-lastAnimated>=1000/30-1){
+        const k=blending&&weight>=.5?1-current:current,slot=slots[k];
+        lastAnimated=now;draw(k,slot.direction,slot.anchor,now);publish();return true;
+      }
+      if(!blending&&stillFor>2){
+        if(position.distanceToSquared(cur.anchor)>=4)return fresh();
+        weight=0;publish();return false;
       }
       if(!blending&&moved>0){
         if(minGap>0&&now-lastDraw<minGap){publish();return false;}

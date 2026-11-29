@@ -347,3 +347,61 @@ test('an old save with fuel: true and no hours is a full can, and survives the n
   assert.ok(Math.abs(later.generator.hours - 3) < 1e-9);
   assert.deepEqual(JSON.parse(JSON.stringify(later)), later);
 });
+
+// --- pulling the cord: luck with a cap --------------------------------------------------------------------------------------
+const { PULL_CATCH, pullChance, PULL_COOLDOWN_SECONDS, pullReady } = GEN;
+const { NOISE, heardWithin, noiseGrade } = await import('../../../game/sim/noise/noise-scale.ts');
+const pull = roll => ({ type: 'pull-start', player: me, roll });
+const fueledState = () => run(initialState(), ...fuelUp).state;
+
+test('the catch table rises with every pull, and the sixth always catches', () => {
+  assert.deepEqual(PULL_CATCH, [.2, .3, .45, .6, .8, 1]);
+  assert.ok(PULL_CATCH.every((p, i) => i === 0 || p > PULL_CATCH[i - 1]), 'each pull is likelier than the last');
+  assert.equal(pullChance(0), .2); assert.equal(pullChance(5), 1); assert.equal(pullChance(40), 1, 'past the table it stays certain');
+});
+
+test('a roll under the chance catches, one over does not, and the pulls count since the last start', () => {
+  const s0 = fueledState();
+  const miss = applyAction(s0, pull(.2));
+  assert.equal(miss.state.generator.running, false); assert.equal(miss.state.generator.pulls, 1);
+  assert.deepEqual(miss.events.filter(e => e.type === 'generator-pull'), [{ type: 'generator-pull', player: me, caught: false, pull: 1 }]);
+  assert.equal(miss.events.some(e => e.type === 'generator-started'), false);
+  // The same roll now catches: the second pull is at 30 per cent.
+  const hit = applyAction(miss.state, pull(.2));
+  assert.equal(hit.state.generator.running, true); assert.equal(hit.state.generator.pulls, 0, 'a start clears the count');
+  assert.deepEqual(hit.events.filter(e => e.type === 'generator-pull'), [{ type: 'generator-pull', player: me, caught: true, pull: 2 }]);
+  assert.equal(hit.state.phase, 'running');
+  assert.equal(applyAction(s0, pull(.1999)).state.generator.running, true);
+});
+
+test('whatever is rolled, the sixth pull catches', () => {
+  let s = fueledState();
+  for (let i = 1; i <= 5; i++) { const r = applyAction(s, pull(.999999)); assert.equal(r.state.generator.running, false, `pull ${i} missed`); s = r.state; }
+  assert.equal(s.generator.pulls, 5);
+  const last = applyAction(s, pull(.999999));
+  assert.equal(last.state.generator.running, true); assert.equal(last.events.find(e => e.type === 'generator-pull').pull, 6);
+  // Switched off and pulled again, the count starts over.
+  const again = applyAction(applyAction(last.state, { type: 'stop-generator', player: me }).state, pull(.999999));
+  assert.equal(again.state.generator.running, false); assert.equal(again.state.generator.pulls, 1);
+});
+
+test('a pull without a roll catches (a host that does not play the luck); a malformed roll is refused; no fuel, no pull', () => {
+  assert.equal(applyAction(fueledState(), { type: 'pull-start', player: me }).state.generator.running, true);
+  for (const roll of ['x', NaN, null]) { const r = applyAction(fueledState(), pull(roll)); assert.equal(r.events[0].reason, 'unknown-action'); }
+  const dry = applyAction(initialState(), pull(0));
+  assert.equal(dry.events[0].reason, 'no-fuel'); assert.equal(dry.events.some(e => e.type === 'noise'), false, 'a dry pull is not counted');
+});
+
+test('every pull, caught or not, is a loud noise from the generator; a caught one adds the running hum', () => {
+  assert.equal(NOISE.pullCord, .75); assert.equal(heardWithin(NOISE.pullCord), 75); assert.equal(noiseGrade(NOISE.pullCord), 'loud');
+  const miss = applyAction(fueledState(), pull(.9)).events.filter(e => e.type === 'noise');
+  assert.deepEqual(miss, [{ type: 'noise', loudness: NOISE.pullCord, source: 'generator-pull', poi: 'generator' }]);
+  const hit = applyAction(fueledState(), pull(0)).events.filter(e => e.type === 'noise');
+  assert.deepEqual(hit.map(e => [e.source, e.loudness]), [['generator-pull', NOISE.pullCord], ['generator-start', NOISE.generator]]);
+});
+
+test('the cord winds back for a second between pulls', () => {
+  assert.equal(PULL_COOLDOWN_SECONDS, 1);
+  assert.equal(pullReady(undefined, 0), true, 'the first pull is free');
+  assert.equal(pullReady(10, 10.4), false); assert.equal(pullReady(10, 10.99), false); assert.equal(pullReady(10, 11), true);
+});

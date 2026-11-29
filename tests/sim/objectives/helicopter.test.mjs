@@ -59,7 +59,8 @@ test('every noise sits on the scale', () => {
   assert.equal(noise(run(s0, pick('jerry-camp')), { type: 'drop', player: me }).loudness, NOISE.dropHeavy);
   const fueled = run(s0, pick('jerry-camp'), { type: 'refuel', player: me });
   assert.equal(events(s0, pick('jerry-camp'), { type: 'refuel', player: me }).at(-1).loudness, NOISE.refuel);
-  assert.equal(noise(fueled, { type: 'pull-start', player: me }).loudness, NOISE.generator);
+  assert.equal(noise(fueled, { type: 'pull-start', player: me }).loudness, NOISE.pullCord, 'every pull is loud');
+  assert.equal(events(fueled, { type: 'pull-start', player: me }).filter(e => e.type === 'noise').at(-1).loudness, NOISE.generator, 'and a caught one is the generator');
   const running = run(fueled, { type: 'pull-start', player: me });
   assert.equal(noise(run(running, pick('fuse-mine')), { type: 'insert-fuse', player: me, slot: 0 }).loudness, NOISE.fuseInsert);
   const justPowered = (() => { let s = running; for (const [slot, item] of ['fuse-mine', 'fuse-lookout', 'fuse-logstack'].entries()) s = run(s, pick(item), { type: 'insert-fuse', player: me, slot }); return s; })();
@@ -232,6 +233,11 @@ test('boarding needs the helicopter on the pad', () => {
   assert.equal(applyAction(initialState(world()), { type: 'board', player: me }).events[0].reason, 'no-helicopter');
 });
 
+test('a lit pad: the wait outlasts the drawn landing (16.4 s from the orbit) with time to board', () => {
+  const LANDING_SECONDS = 16.4, BOARDING_SECONDS = 10;
+  assert.ok(HELI_WAIT_HOURS * 60 >= LANDING_SECONDS + BOARDING_SECONDS, `${HELI_WAIT_HOURS * 60} s of waiting`);
+});
+
 test('a dark pad: it circles for fifteen minutes and lands as soon as the lights come on', () => {
   let s = padReady(callAt(0));
   assert.equal(HELI_CIRCLE_HOURS, .25);
@@ -261,9 +267,9 @@ test('a pad left dark: it leaves, and the call has to be made again', () => {
   // The cost: a day and a second radio call. The fuses stay fitted and the can has fuel left, so it is a restart and one loud transmit.
   assert.equal(s.phase, 'fueled');
   assert.equal(s.signalBy, null);
-  assert.equal(objectiveText(s).title, 'Start the generator at the relay hut');
+  assert.equal(objectiveText({ ...s, boardRead: true }).title, "Start the generator: the relay hut's radio needs power");
   s = run(s, { type: 'pull-start', player: me });
-  assert.equal(objectiveText(s).title, 'Send the signal again', 'a running generator and a full box: the radio only');
+  assert.equal(objectiveText({ ...s, boardRead: true }).title, "Call the helicopter again on the relay hut's radio", 'a running generator and a full box: the radio only');
   const again = applyAction(s, { type: 'transmit', player: me, hours: 7 });
   assert.equal(again.state.helicopter.status, 'inbound');
   assert.equal(again.state.helicopter.arrives, 30, 'a missed dawn costs a whole day');

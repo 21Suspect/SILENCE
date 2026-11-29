@@ -15,6 +15,7 @@ kit.build() bakes a whole prop into one atlas, so a 9 m cabin gets 123 texels pe
 import math
 import os
 import random
+import shutil
 import subprocess
 import tempfile
 
@@ -70,8 +71,43 @@ TILED = {
 TILED["lamp_glow"] = dict(lib=None, glow=True, tint=(1.0, .86, .62), moss=0, grime=0, vary=0)
 # The baked recipes' names, so a model written for kit.build() can be built tiled unchanged.
 TILED.update(concrete=TILED["mortar"], steel=TILED["iron_black"], steel_bare=TILED["iron"], soot_iron=TILED["iron_black"])
+# The rest of the clutter's recipe names (chair, bucket, wheelbarrow, shovel): planed, cleaner wood; tyre and handle rubber as a dark,
+# matte grain (there is no rubber scan: the concrete's fine pitting, near black, reads as worn rubber at arm's length); bright worn
+# steel kept mostly dielectric (no environment map indoors or in the wood would light a true metal); and a bucket's dark inside.
+TILED.update(
+    wood_clean=dict(lib="timber", tint=(1.42, 1.26, 1.04), moss=.05, grime=.35, vary=.12, normal=.8),
+    rubber=dict(lib="concrete", tint=(.075, .072, .07), grey=.9, rough=.92, moss=0, grime=.25, vary=.05, normal=.7),
+    tyre=dict(lib="concrete", tint=(.06, .058, .056), grey=.9, rough=.95, moss=.1, grime=.5, vary=.05, normal=1.1),
+    chrome=dict(lib="sheet", tint=(1.35, 1.37, 1.42), grey=.6, metal=.08, rough=.5, moss=0, grime=.35, vary=.06, normal=.6),
+    void=dict(lib="iron", tint=(.05, .045, .04), metal=0, rough=.95, moss=0, grime=.6, vary=.05, normal=.6),
+    # Glazed ceramic (pole insulators): the plaster scan's fine grain under a pale glaze. Old paint (a mailbox's olive body, its red
+    # flag) on the sheet scan, greyed so the rust shows through as chips rather than a tint.
+    ceramic=dict(lib="mortar", tint=(1.18, 1.12, 1.0), rough=.35, moss=0, grime=.4, vary=.06, normal=.4),
+    olive=dict(lib="sheet", tint=(.62, .7, .42), grey=.7, metal=.1, rough=.7, moss=.15, grime=.6, vary=.1, normal=.8),
+    red=dict(lib="sheet", tint=(1.25, .32, .24), grey=.75, metal=.1, rough=.65, moss=.05, grime=.55, vary=.08, normal=.8),
+)
 AO_DISTANCE = .5
 INDOOR_AMBIENT = .16         # share of the sky's light left where no sky is seen (a closed room)
+
+
+def _webp(png, webp, quality, alpha):
+    """PNG to lossy WebP: cwebp when it is on the PATH, else Pillow in a system Python with the same settings (method 5, alpha
+    at full quality, RGB kept under transparent texels). Blender's own Python has no Pillow, and a Windows machine without
+    libwebp's tools would otherwise fail after the whole bake."""
+    if shutil.which("cwebp"):
+        args = ["cwebp", "-quiet", "-q", str(quality)] + (["-alpha_q", "100", "-exact"] if alpha else []) + ["-m", "5", png, "-o", webp]
+        subprocess.run(args, check=True)
+        return
+    script = ("import sys; from PIL import Image; im = Image.open(sys.argv[1]); "
+              "im = im.convert('RGBA' if sys.argv[4] == '1' else 'RGB'); "
+              "im.save(sys.argv[2], 'WEBP', quality=int(sys.argv[3]), method=5, alpha_quality=100, exact=sys.argv[4] == '1')")
+    for exe in filter(None, (os.environ.get("SILENCE_PYTHON"), shutil.which("python"), shutil.which("python3"), shutil.which("py"))):
+        try:
+            subprocess.run([exe, "-c", script, png, webp, str(quality), "1" if alpha else "0"], check=True, capture_output=True)
+            return
+        except (subprocess.CalledProcessError, OSError):
+            continue
+    raise RuntimeError("no cwebp on the PATH and no Python with Pillow (set SILENCE_PYTHON) to write " + webp)
 
 
 def tile_uvs(obj, model):
@@ -265,7 +301,7 @@ def attach_macro(path, macro, name, quality=88):
         img.filepath_raw = png
         img.file_format = "PNG"
         img.save()
-        subprocess.run(["cwebp", "-quiet", "-q", str(quality), "-alpha_q", "100", "-exact", "-m", "5", png, "-o", webp], check=True)
+        _webp(png, webp, quality, alpha=True)
         data = open(webp, "rb").read()
     doc["bufferViews"].append(dict(buffer=0, byteLength=len(data)))
     views.append(data)
@@ -375,7 +411,7 @@ def attach_lamp(path, lit, name, quality=90):
         img.filepath_raw = png
         img.file_format = "PNG"
         img.save()
-        subprocess.run(["cwebp", "-quiet", "-q", str(quality), "-m", "5", png, "-o", webp], check=True)
+        _webp(png, webp, quality, alpha=False)
         data = open(webp, "rb").read()
     doc["bufferViews"].append(dict(buffer=0, byteLength=len(data)))
     views.append(data)

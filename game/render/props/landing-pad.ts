@@ -11,10 +11,12 @@ import { GENERATOR_CABLE_END, PAD_GENERATOR_ID, PAD_ID } from './run-sites';
 /**
  * The landing pad at work: what each of its four steps does to the world (objectives.ts: bulbs, cable, fuel, lights on), and the
  * prompts that take them.
- *   - fit the bulbs: at the junction box or at any lamp post; eight bulbs (a brass base and a glass globe) appear in the sockets;
+ *   - fit the bulbs: at the switch box or at any lamp; eight pearl lamps (the carton's, models_pad.py lamp()) appear in the sockets
+ *     of the edge lights, under their globes;
  *   - lay the cable: at the junction box; a black cable lies on the ground from the pad's generator to the box;
  *   - fuel the generator: a can in hand, at the generator's pull cord;
- *   - switch on: the lever on the junction box swings, the generator runs (a hum), and the lamps come up warm, an eight-lamp ring.
+ *   - switch on: the isolator's handle on the switch box swings up, the generator runs (a hum), and the lamps come up warm, an
+ *     eight-lamp ring: each lamp glows, its prismatic globe (the pad model's glass, restyled here) lights round it, a soft halo.
  * The lamps cost one draw each. Of real light there are TWO point lights, which always exist (a light that comes and goes changes the
  * scene's light count and recompiles every lit material in the frame it changes; street-lights.ts and the torch work the same way)
  * and are skipped for nothing by game/render/gpu/light-guards.ts while dark: one over the middle, one that stands at the lamp nearest
@@ -26,7 +28,8 @@ const WARM = new THREE.Color(1, .66, .32);
 export type LandingPadOptions = {
   scene: THREE.Scene;
   heightAt: (x: number, z: number) => number;
-  pois: Pick<Pois, 'hook' | 'seats'>;
+  /** objectOf (the pad's drawn copy, for its globes' glass) is optional: without it the globes keep the model's own glass. */
+  pois: Pick<Pois, 'hook' | 'seats'> & Partial<Pick<Pois, 'objectOf'>>;
   interaction: Pick<Interaction, 'register'>;
   state: () => ObjectiveState;
   dispatch: (action: ObjectiveAction) => unknown;
@@ -38,7 +41,7 @@ export function createLandingPad(o: LandingPadOptions) {
   const disposers: (() => void)[] = [], geometries: THREE.BufferGeometry[] = [], materials: THREE.Material[] = [];
   const root = new THREE.Group(); root.name = 'Landing pad'; o.scene.add(root);
   const lamps = Array.from({ length: 8 }, (_, k) => o.pois.hook(PAD_ID, `light${k}`)).filter((v): v is THREE.Vector3 => !!v);
-  const lever = o.pois.hook(PAD_ID, 'switch'), box = o.pois.hook(PAD_ID, 'cable_in'), cord = o.pois.hook(PAD_GENERATOR_ID, 'pullcord');
+  const lever = o.pois.hook(PAD_ID, 'switch'), box = o.pois.hook(PAD_ID, 'cable_in'), cord = o.pois.hook(PAD_GENERATOR_ID, 'pullcord'), outlet = o.pois.hook(PAD_GENERATOR_ID, 'cable_out');
   const padSeat = o.pois.seats().find(s => s.id === PAD_ID), genSeat = o.pois.seats().find(s => s.id === PAD_GENERATOR_ID);
   const centre = padSeat ? new THREE.Vector3(padSeat.placement.x, padSeat.ground + .2, padSeat.placement.z) : lamps.length ? lamps[0].clone().setX(0) : undefined;
   const missing = [!lamps.length && 'lights', !lever && 'switch', !box && 'cable_in', !cord && 'generator'].filter(Boolean);
@@ -73,22 +76,38 @@ export function createLandingPad(o: LandingPadOptions) {
     activate: () => { o.dispatch({ type: 'pad-lights', player: o.me, on: !pad().lit }); },
   }));
 
-  // --- the bulbs: brass base and a glass globe at each socket -------------------------------------
-  const glass = new THREE.MeshStandardMaterial({ color: 0xeee4c4, roughness: .12, metalness: 0, transparent: true, opacity: .88, emissive: 0xffa850, emissiveIntensity: 0 });
-  const brass = new THREE.MeshStandardMaterial({ color: 0x9a7a3a, roughness: .38, metalness: .85 });
-  const globeGeometry = new THREE.SphereGeometry(.075, 14, 10), baseGeometry = new THREE.CylinderGeometry(.034, .04, .05, 12);
-  materials.push(glass, brass); geometries.push(globeGeometry, baseGeometry);
+  // --- the lamps: a pearl lamp in each light's socket, cap down, the same lamp as the carton's ------------------------------
+  // Profile (radius, height above the cap's tip) in metres: tools/assets/world-v2/models_pad.py GLASS and SHELL, scaled to 90 mm.
+  const K = .09 / .108, v = (r: number, y: number) => new THREE.Vector2(r * K, y * K);
+  const pearl = [v(.013, .022), v(.0142, .028), v(.0165, .036), v(.021, .046), v(.0258, .056), v(.0288, .066), v(.03, .074), v(.0293, .082), v(.0265, .09), v(.0215, .097), v(.0145, .1025), v(.007, .1063), v(0, .108)];
+  const cap = [v(0, 0), v(.0042, .0024), v(.011, .0055), v(.0126, .007), ...[0, 1, 2, 3].flatMap(k => [v(.0134, .0098 + k * .0036), v(.0124, .0116 + k * .0036)]), v(.0136, .0215), v(.0133, .0224)];
+  const glassGeometry = new THREE.LatheGeometry(pearl, 18), capGeometry = new THREE.LatheGeometry(cap, 14);
+  // Inside-frosted glass: milky white unlit; lit, the whole bulb is the light.
+  const glass = new THREE.MeshStandardMaterial({ color: 0xe9e5da, roughness: .3, metalness: 0, emissive: 0xffa850, emissiveIntensity: 0 });
+  const brass = new THREE.MeshStandardMaterial({ color: 0xb08a48, roughness: .4, metalness: .6 });
+  materials.push(glass, brass); geometries.push(glassGeometry, capGeometry);
   const bulbs = new THREE.Group(); bulbs.name = 'Pad bulbs'; bulbs.visible = false; root.add(bulbs);
   for (const at of lamps) {
-    const base = new THREE.Mesh(baseGeometry, brass), globe = new THREE.Mesh(globeGeometry, glass);
-    base.position.copy(at).y += .025; globe.position.copy(at).y += .1; globe.scale.y = 1.18;
+    const base = new THREE.Mesh(capGeometry, brass), globe = new THREE.Mesh(glassGeometry, glass);
+    base.position.copy(at); globe.position.copy(at);
     base.castShadow = globe.castShadow = false; bulbs.add(base, globe);
   }
+  // The lights' prismatic globes are the pad model's glass (tiled.py exports it as see-through window glass): once the pad is drawn
+  // they are given clear lamp glass here, which lights up round the lamp. One material for all eight, as they burn together.
+  const globeGlass = new THREE.MeshStandardMaterial({ color: 0xf4f1ea, roughness: .06, metalness: 0, transparent: true, opacity: .2, depthWrite: false, emissive: 0xffa850, emissiveIntensity: 0 });
+  materials.push(globeGlass);
+  let globesStyled: THREE.Object3D | undefined;
+  const styleGlobes = () => {
+    const object = o.pois.objectOf?.(PAD_ID);
+    if (!object || object === globesStyled) return;
+    object.traverse(x => { if (x instanceof THREE.Mesh && /glass/i.test(x.name)) { x.material = globeGlass; x.castShadow = false; x.renderOrder = 1; } });
+    globesStyled = object;
+  };
   // A glow round each lit lamp, additive and fog-free like the mast's beacon.
   const glowMap = glowTexture(); const halos: THREE.Sprite[] = [];
   for (const at of lamps) {
     const m = new THREE.SpriteMaterial({ map: glowMap, color: 0xffa850, blending: THREE.AdditiveBlending, transparent: true, depthWrite: false, fog: false, opacity: 0 });
-    const s = new THREE.Sprite(m); s.position.copy(at).y += .12; s.scale.setScalar(1.05); s.visible = false; s.name = 'Pad lamp glow'; root.add(s); halos.push(s); materials.push(m);
+    const s = new THREE.Sprite(m); s.position.copy(at).y += .055; s.scale.setScalar(.8); s.visible = false; s.name = 'Pad lamp glow'; root.add(s); halos.push(s); materials.push(m);
   }
 
   // --- the cable: a black tube on the ground from the generator to the junction box ----------------
@@ -96,7 +115,8 @@ export function createLandingPad(o: LandingPadOptions) {
   const layCable = () => {
     if (cable || !box || !genSeat) return;
     const q = genSeat.placement, [ex, ez] = placeLocal(q, GENERATOR_CABLE_END[0], GENERATOR_CABLE_END[2]);
-    const start = new THREE.Vector3(ex, genSeat.ground + GENERATOR_CABLE_END[1], ez), points: THREE.Vector3[] = [start];
+    // The generator's output socket (hook cable_out) when the model has one, else the old fixed point at its end.
+    const start = outlet?.clone() ?? new THREE.Vector3(ex, genSeat.ground + GENERATOR_CABLE_END[1], ez), points: THREE.Vector3[] = [start];
     const n = 12;
     for (let i = 1; i < n; i++) {
       const t = i / n, x = THREE.MathUtils.lerp(start.x, box.x, t), z = THREE.MathUtils.lerp(start.z, box.z, t);
@@ -110,13 +130,19 @@ export function createLandingPad(o: LandingPadOptions) {
     cable = new THREE.Mesh(g, m); cable.name = 'Pad cable'; cable.castShadow = false; cable.receiveShadow = true; root.add(cable); geometries.push(g); materials.push(m);
   };
 
-  // --- the lever: swings down to off, up to on -----------------------------------------------------
-  let leverGroup: THREE.Group | undefined, leverAngle = -.7;
+  // --- the isolator's handle: a flat steel bar with a red grip on the switch box's right-hand side, pivoting on the boss the model
+  // has there (hook 'switch'); it points forward, out past the door, and swings up for on, down for off ----------------------------
+  let leverGroup: THREE.Group | undefined, leverAngle = -.75;
   if (lever) {
     leverGroup = new THREE.Group(); leverGroup.name = 'Pad lever'; leverGroup.position.copy(lever); leverGroup.rotation.y = padSeat?.placement.yaw ?? 0; root.add(leverGroup);
-    const rod = new THREE.CylinderGeometry(.012, .012, .2, 8), knob = new THREE.SphereGeometry(.03, 10, 8), m = new THREE.MeshStandardMaterial({ color: 0x8c1d17, roughness: .45, metalness: .3 }), steel = new THREE.MeshStandardMaterial({ color: 0x9aa0a4, roughness: .3, metalness: .9 });
-    const stick = new THREE.Mesh(rod, steel), head = new THREE.Mesh(knob, m); stick.position.y = .1; head.position.y = .21; stick.castShadow = false;
-    const arm = new THREE.Group(); arm.add(stick, head); leverGroup.add(arm); geometries.push(rod, knob); materials.push(m, steel);
+    const steel = new THREE.MeshStandardMaterial({ color: 0x8d9296, roughness: .45, metalness: .7 }), red = new THREE.MeshStandardMaterial({ color: 0x8c1d17, roughness: .55, metalness: 0 });
+    const hubGeometry = new THREE.CylinderGeometry(.022, .022, .012, 14), barGeometry = new THREE.BoxGeometry(.17, .022, .008), gripGeometry = new THREE.CapsuleGeometry(.015, .07, 4, 10);
+    const hub = new THREE.Mesh(hubGeometry, steel), bar = new THREE.Mesh(barGeometry, steel), grip = new THREE.Mesh(gripGeometry, red);
+    hub.rotation.x = Math.PI / 2; hub.position.z = -.004; bar.position.set(.085, 0, -.01);
+    grip.rotation.z = Math.PI / 2; grip.position.set(.16, 0, -.01);
+    const arm = new THREE.Group(); arm.add(hub, bar, grip); leverGroup.add(arm);
+    for (const m of [hub, bar, grip]) m.castShadow = false;
+    geometries.push(hubGeometry, barGeometry, gripGeometry); materials.push(steel, red);
     (leverGroup.userData as { arm?: THREE.Object3D }).arm = arm;
   }
 
@@ -137,7 +163,7 @@ export function createLandingPad(o: LandingPadOptions) {
     get generatorAt() { return genSeat ? new THREE.Vector3(genSeat.placement.x, genSeat.ground + .8, genSeat.placement.z) : undefined; },
     update(dt: number, time: number, player: THREE.Vector3) {
       const p = pad(), step = Math.min(dt, .1);
-      bulbs.visible = p.bulbs;
+      bulbs.visible = p.bulbs; styleGlobes();
       if (p.cable) layCable(); if (cable) cable.visible = true;
       // Eased up and down, with a faint shimmer of a long cable and an old supply while they burn.
       const target = p.lit ? 1 : 0;
@@ -146,7 +172,10 @@ export function createLandingPad(o: LandingPadOptions) {
       flicker = p.lit ? .96 + Math.sin(time * 9.3) * .02 + Math.sin(time * 23.1 + 1) * .015 : 1;
       const shown = level * flicker;
       glass.emissiveIntensity = shown * 3.2;
-      for (const h of halos) { h.visible = shown > .01 && p.bulbs; (h.material as THREE.SpriteMaterial).opacity = shown * .55; }
+      globeGlass.emissiveIntensity = shown * .9; globeGlass.opacity = .2 + shown * .25;
+      // The halo is the mist's glow round a lamp seen from afar: near (under 12 m) the lamp is seen as itself, glass, light and bloom, and
+      // the halo fades in by 35 m (it was a glowing ball round every lamp at any distance).
+      for (const h of halos) { const d = Math.hypot(h.position.x + root.position.x - player.x, h.position.z + root.position.z - player.z); h.visible = shown > .01 && p.bulbs && d > 12; (h.material as THREE.SpriteMaterial).opacity = shown * .4 * THREE.MathUtils.smoothstep(d, 12, 35); }
       // The second light follows the player's nearest lamp.
       if (lamps.length) {
         let best = Infinity; for (let k = 0; k < lamps.length; k++) { const d = (lamps[k].x - player.x) ** 2 + (lamps[k].z - player.z) ** 2; if (d < best) { best = d; nearest = k; } }
@@ -157,7 +186,7 @@ export function createLandingPad(o: LandingPadOptions) {
       for (const l of lights) l.color.copy(WARM);
       if (leverGroup) {
         leverAngle += ((p.lit ? .75 : -.75) - leverAngle) * (1 - Math.exp(-step * 14));
-        const arm = (leverGroup.userData as { arm?: THREE.Object3D }).arm; if (arm) arm.rotation.z = -leverAngle;
+        const arm = (leverGroup.userData as { arm?: THREE.Object3D }).arm; if (arm) arm.rotation.z = leverAngle;
       }
       const at = this.generatorAt;
       o.audio?.setHum('pad', p.lit && at ? at : undefined, .62);

@@ -15,10 +15,14 @@ export const NOON: Key = {
   // The eye rests at 5.8, where it settles looking level into the wood at noon (5.2 at the sky, 7.1 at the floor before).
   // Out of the wood onto the open beach the view is 3 to 4 times brighter: past a stop the eye follows it by .85 (bright), down to
   // 2.5 stops, so the sand keeps its colour instead of burning white.
-  key: .11, minExposure: .4, maxExposure: 9, anchor: 5.8, response: .4, bright: .85, close: 2.5, open: 1.25, bias: 0, temperature: .1, tint: 0, saturation: .98, contrast: 1.1,
+  // Since the eye no longer adapts (indoorEye), the anchor is the whole day's exposure, open ground included: at 5.8 a sunlit
+  // clearing (the pad, the road, the beach) burned near white, "blinding" in play (2026-11-29). 4.4 is half a stop down.
+  key: .11, minExposure: .4, maxExposure: 9, anchor: 4.4, response: .4, bright: .85, close: 2.5, open: 1.25, bias: 0, temperature: .1, tint: 0, saturation: .98, contrast: 1.1,
   shadows: [.99, 1, 1], highlights: [1.03, 1, .96], scotopic: 0, vignette: .1, grain: 0, bloom: .04,
 };
 export const GOLDEN: Key = {
+  // Kept at 10: the user compared the morning at 10 and at 6.2 (2026-11-29) and found 10 right and 6.2 too dark; only noon was
+  // too bright without the eye's closing (see NOON).
   key: .19, minExposure: .4, maxExposure: 14, anchor: 10, response: .4, bright: .7, close: 1.75, open: 1.25, bias: 0, temperature: .35, tint: -.12, saturation: 1, contrast: 1.08,
   shadows: [.99, .99, 1], highlights: [1.06, .99, .92], scotopic: 0, vignette: .12, grain: 0, bloom: .06,
 };
@@ -58,21 +62,30 @@ export function gradeKey(elevation: number): Key {
 }
 
 /**
- * The eye indoors (the cabin, the huts). Outdoors it only leans towards what it meters (response .35 to .4) and opens at most
- * 1.25 stops by day, so a room lit through its door and windows stayed far darker than the wood outside, and at night it could
- * close 4 stops for a lantern, taking the whole picture down with it: walking in read as the screen going dark. (By day the cap
- * on exposure held it tighter still: 9 against an anchor of 5.8 at noon is .6 of a stop.) Indoors it follows the room by .7 of the
- * way, may open 3 stops (the cap rises to match) and closes at most one. `t` is how far indoors, 0..1, eased by the caller so the
- * change rides on the eye's own adaptation instead of stepping at the threshold. Applied on top of gradeFor each frame.
+ * No eye adaptation (from play, 2026-11-17). The eye used to meter the view and lean towards it; indoors it followed the room by .7
+ * of the way and could close a stop for a lamp. Waking in the cabin, the picture looked right and then sank seconds later as the
+ * lamp's light reached the meter, and the user wanted that gone. Exposure is now set, not metered: outdoors the hour's anchor
+ * (gradeFor zeroes `response` and `bright`, so eyeExposure returns the anchor whatever is in view), and indoors a fixed lift of the
+ * anchor by how far in (`t`, eased by the caller at the door): `day` stops for a room lit through its windows, `night` for one lit
+ * by its own lamp, blended by daylight (0 night to 1 day). At night the outdoor anchor is set for a moonlit wood (90); a lamp-lit
+ * room wants far less (the old meter settled at 24 under the cabin's lamp and was held at a stop under the anchor, 45): +1 there
+ * washed the room out white, so night is a stop under. Nothing you look at, and no lamp switching on, changes it.
  */
-export const INDOOR_EYE = { response: .7, open: 3, close: 1 } as const;
-export function indoorEye(g: Grade, t: number): Grade {
+export const INDOOR_EYE: Record<string, { day: number; night: number }> = {
+  // Each building by its own light. The cabin (dark logs, two small windows, its lantern lit day and night) is what the values were
+  // set in. The chapel's white boards and tall windows burned pale blue-white at +2.4 by day (2026-11-29): +.7. The rest are between,
+  // and unlit at night (no lamp of their own), so they open a little rather than close.
+  cabin: { day: 2.4, night: -1 },
+  chapel: { day: .7, night: .5 },
+  default: { day: 1.6, night: .5 },
+};
+export function indoorEye(g: Grade, t: number, daylight = 1, room = 'cabin'): Grade {
   const k = Math.min(1, Math.max(0, t));
   if (!(k > 0)) return g;
-  g.response += (Math.max(g.response, INDOOR_EYE.response) - g.response) * k;
-  g.open += (Math.max(g.open, INDOOR_EYE.open) - g.open) * k;
-  g.close += (Math.min(g.close, INDOOR_EYE.close) - g.close) * k;
-  g.maxExposure += (Math.max(g.maxExposure, g.anchor * 2 ** INDOOR_EYE.open) - g.maxExposure) * k;
+  const e = INDOOR_EYE[room] ?? INDOOR_EYE.default;
+  const d = Math.min(1, Math.max(0, daylight)), lift = (e.night + (e.day - e.night) * d) * k;
+  g.anchor *= 2 ** lift;
+  g.maxExposure = Math.max(g.maxExposure, g.anchor);
   return g;
 }
 
@@ -80,6 +93,8 @@ export function gradeFor(elevation: number, out?: Grade): Grade {
   const k = gradeKey(elevation), g = out ?? { ...k, shadows: new THREE.Color(), highlights: new THREE.Color() } as Grade;
   Object.assign(g, { ...k, shadows: g.shadows, highlights: g.highlights });
   g.shadows.setRGB(k.shadows[0], k.shadows[1], k.shadows[2]); g.highlights.setRGB(k.highlights[0], k.highlights[1], k.highlights[2]);
+  // The eye does not adapt (see indoorEye): exposure is the anchor, whatever the meter reads.
+  g.response = 0; g.bright = 0;
   return g;
 }
 

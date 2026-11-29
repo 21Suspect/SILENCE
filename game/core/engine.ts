@@ -167,6 +167,7 @@ export async function createGame(container:HTMLElement,hud?:LoadingHud):Promise<
   const machines=new Map<string,{x:number;y:number;z:number;kind:'generator'|'helicopter'}>();
   await buildStage('Putting up the buildings',.04);const world2=WORLD_V2?createWorldV2({scene,camera,container,heightAt,farShadow,collisions,flashlight,water:terrain.water,viewHeight:()=>renderer.domElement.height,riverX,exclusion,interactKey:()=>keyLabel(settings.bindings.interact),onSleep:()=>trySleep(),
     onMachine:(id,at,kind)=>{if(at)machines.set(id,{x:at.x,y:at.y,z:at.z,kind});else machines.delete(id);return kind==='generator';},
+    onGeneratorPull:(at,caught,pull)=>{audio.generatorPull(at,caught,pull);},
     onEscaped:()=>{gameRun.won();console.info(`SILENCE: escaped on day ${gameRun.day}.`);}}):undefined;startupMark('world props');
   // Standing on the cabin's floor, not under it: the colliders are registered by now.
   if(home)player.y=characterSupportAt(player.x,player.z,player.y+.5,heightAt,collisions);
@@ -425,7 +426,7 @@ export async function createGame(container:HTMLElement,hud?:LoadingHud):Promise<
   let profileUntil=0,benchmarking=false;
   let diagnosticRatio:number|undefined;
   let shadowDirty=true,sunDirty=true,lastSunDraw=-Infinity;
-  let warmupDraws=0,warmupFence:WebGLSync|null=null,indoorLight=0;
+  let warmupDraws=0,warmupFence:WebGLSync|null=null,indoorLight=0,indoorRoom='cabin';
   const gl=renderer.getContext() as WebGL2RenderingContext;
   const probe=import.meta.env.DEV?createPerfProbe(renderer):undefined;
   // FPS, lows, CPU and GPU time in the top-right corner; P or the Graphics setting. Costs nothing while hidden.
@@ -908,10 +909,12 @@ export async function createGame(container:HTMLElement,hud?:LoadingHud):Promise<
       }
     }
     const skyState=sky.update(hours,player,elapsed),darkness=skyState.darkness;
-    // Indoors the eye opens further and barely closes (grade.ts indoorEye); eased over about a second each way so the step at the
-    // door rides on the eye's own adaptation.
+    // Indoors the exposure is lifted by a fixed amount, more by day than by night (grade.ts indoorEye: the eye no longer adapts);
+    // eased over about a second each way at the door.
     indoorLight+=((world2?.indoors(player)?1:0)-indoorLight)*Math.min(1,dt*1.6);
-    if(scene.userData.grade)indoorEye(scene.userData.grade as Grade,THREE.MathUtils.smoothstep(indoorLight,0,1));
+    // The room keeps its own lift while the step at its door eases out (indoorRoom is undefined once outside).
+    indoorRoom=world2?.room(player)??indoorRoom;
+    if(scene.userData.grade)indoorEye(scene.userData.grade as Grade,THREE.MathUtils.smoothstep(indoorLight,0,1),1-darkness,indoorRoom);
     // For shaders that work out light themselves (the ground's relief shadows, terrain.ts).
     scene.userData.sunDirection=skyState.sunDirection;
     diagnostic.darkness=darkness;diagnostic.elapsed=elapsed;

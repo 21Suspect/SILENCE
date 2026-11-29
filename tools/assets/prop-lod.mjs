@@ -10,9 +10,11 @@
 // the game checks each primitive's vertex and index counts and ignores a stale file.
 import fs from 'node:fs';
 import path from 'node:path';
+import { fileURLToPath } from 'node:url';
 import { MeshoptSimplifier } from 'meshoptimizer';
 
-const ROOT = path.resolve(path.dirname(new URL(import.meta.url).pathname), '../..');
+// fileURLToPath, not URL.pathname: on Windows the pathname is /E:/..., which path.resolve turns into E:\E:\...
+const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '../..');
 const assets = JSON.parse(fs.readFileSync(path.join(ROOT, 'game/data/world-assets.json'), 'utf8'));
 const MANIFEST = path.join(ROOT, 'game/data/prop-lod.json');
 /** Errors in metres for the levels: half a pixel at 1080 lines and 69 degrees at about 16, 47, 157, 470 and 1570 m. */
@@ -100,8 +102,10 @@ const manifest = fs.existsSync(MANIFEST) ? JSON.parse(fs.readFileSync(MANIFEST, 
 const only = process.argv.slice(2);
 fs.mkdirSync(path.join(ROOT, 'public/world/lod'), { recursive: true });
 
+const touched = new Set();
 for (const [name, def] of Object.entries(assets)) {
   if (only.length && !only.includes(name)) continue;
+  touched.add(name);
   const file = path.join(ROOT, 'public', def.url);
   if (!fs.existsSync(file)) continue;
   const { json, read } = readGlb(file);
@@ -163,4 +167,8 @@ for (const [name, def] of Object.entries(assets)) {
   manifest[name] = { url: `/world/lod/${name}.bin`, prims: source.map(s => ({ vertices: s.vertices, indices: s.indices.length })), levels: kept };
   console.log(`${name.padEnd(14)} ${String(triangles).padStart(7)} tris -> ${kept.map(l => `${l.error} m: ${l.triangles}`).join(', ')}  (${(at / 1024).toFixed(0)} KB)`);
 }
-fs.writeFileSync(MANIFEST, JSON.stringify(manifest, null, 1) + '\n');
+// Merged into the manifest as it is on disk now, changing only the props this run looked at: another run (another prop's build
+// beside this one) may have written it meanwhile, and writing back the whole table read at the start would undo that.
+const onDisk = fs.existsSync(MANIFEST) ? JSON.parse(fs.readFileSync(MANIFEST, 'utf8')) : {};
+for (const name of touched) { if (name in manifest) onDisk[name] = manifest[name]; else delete onDisk[name]; }
+fs.writeFileSync(MANIFEST, JSON.stringify(onDisk, null, 1) + '\n');

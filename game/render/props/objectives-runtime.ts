@@ -1,7 +1,9 @@
 import * as THREE from 'three';
 import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js';
 import { POI_PLACEMENTS, LANDING_PAD } from '../../sim/world/world-layout';
-import { initialState, applyAction, firstEmptySlot, carries, generatorHours, GENERATOR_REFUEL_MAX, hasRoom, hasPack, type ObjectiveState, type ObjectiveAction, type ObjectiveEvent, type ItemKind, type Slot } from '../../sim/objectives/objectives';
+import { initialState, applyAction, firstEmptySlot, carries, generatorHours, GENERATOR_FUEL_HOURS, pullReady, hasRoomFor, isHeavy, hasPack, type ObjectiveState, type ObjectiveAction, type ObjectiveEvent, type ItemKind, type Slot } from '../../sim/objectives/objectives';
+import { generatorPrompt, generatorTakesCan, fuseBoxPrompt, radioPrompt } from '../../sim/objectives/objective-text';
+import worldAssets from '../../data/world-assets.json';
 import type { Interaction } from './interaction';
 import { patchInterior } from './prop-materials';
 import type { Pois } from './pois';
@@ -16,6 +18,8 @@ export type ObjectivesRuntimeOptions = {
   load?: (url: string) => Promise<{ scene: THREE.Object3D }>;
   /** The run's starting state: the seed's parts (initialState(partsToItems(placeParts(...)))). Default: the old fixed five. Called again by reset(). */
   newState?: () => ObjectiveState;
+  /** The draw for each pull of the generator's cord, in [0, 1) (default Math.random); a test hands in its own. */
+  random?: () => number;
 };
 
 const MODEL_URL: Record<ItemKind, string> = { fuse: '/world/fuse.glb', jerry: '/world/jerrycan.glb', backpack: '/world/backpack.glb', bulbs: '/world/bulbs.glb', cable: '/world/cable_coil.glb' };
@@ -36,7 +40,8 @@ const GLOW = /glow/i;
 export function createObjectivesRuntime(o: ObjectivesRuntimeOptions) {
   const me = o.localPlayer ?? 'local', placements = o.placements ?? POI_PLACEMENTS;
   const fresh = o.newState ?? (() => initialState());
-  let state = fresh(), shadowsDirty = false, glowApplied: boolean | undefined, disposed = false, clockNow = 0;
+  let state = fresh(), shadowsDirty = false, glowApplied: boolean | undefined, disposed = false, clockNow = 0, seconds = 0, lastPull: number | undefined;
+  const draw = o.random ?? Math.random;
   const listeners = new Set<(e: ObjectiveEvent) => void>(), warned = new Set<string>(), missing: string[] = [];
   const disposers: (() => void)[] = [];
   const root = new THREE.Group(); root.name = 'Objective pickups'; o.scene.add(root);
@@ -122,7 +127,8 @@ export function createObjectivesRuntime(o: ObjectivesRuntimeOptions) {
     void model(MODEL_URL[item.kind]).then(scene => { if (scene && !disposed) { group.clear(); group.add(scene.clone(true)); } });
     disposers.push(o.interaction.register({
       id: `pickup:${id}`, position: pickup.position, range: 2.6,
-      label: () => item.kind === 'backpack' ? 'Left click to take the backpack' : hasRoom(state, me) ? 'Left click to pick up' : hasPack(state, me) ? 'Backpack full' : 'Hands full',
+      // A heavy thing (a jerry can) needs the hands: a free pack slot is no room for it (the reducer refuses 'hands-full').
+      label: () => item.kind === 'backpack' ? 'Left click to take the backpack' : hasRoomFor(state, me, item.kind) ? 'Left click to pick up' : !isHeavy(item.kind) && hasPack(state, me) ? 'Backpack full' : 'Hands full',
       enabled: () => state.items[id]?.status === 'world',
       activate: () => { dispatch({ type: 'pickup', player: me, item: id }); },
     }));
@@ -132,29 +138,55 @@ export function createObjectivesRuntime(o: ObjectivesRuntimeOptions) {
   const cord = need('generator', 'pullcord'), fusebox = need('hut', 'fusebox'), radio = need('hut', 'radio'), beaconAt = need('mast', 'beacon'), windowAt = hookOf('hut', 'window');
   // The can or a fuse may be in hand or in the backpack: the reducer takes it from either.
   // A can goes in when there is room for it; while it runs, a nearly dry generator is refuelled rather than switched off (the can is in hand to be used).
-  const refuels = () => carries(state, me, 'jerry') && generatorHours(state) <= GENERATOR_REFUEL_MAX && (!state.generator.running || generatorHours(state) < 1);
+  const refuels = () => generatorTakesCan(state, carries(state, me, 'jerry'));
   if (cord) disposers.push(o.interaction.register({
     id: 'generator:cord', position: cord, range: 2.6,
-    label: () => refuels() ? 'Left click to refuel' : state.generator.running ? 'Left click to switch off the generator' : 'Left click to pull the cord',
+    // The prompt says what a click does and how much fuel is left (the gauge on the model, when it has one, shows the same).
+    label: () => generatorPrompt(state, refuels()),
     // Clicking an empty one is allowed: a dry pull that goes nowhere is how the player learns it wants fuel.
     // Switching off stays possible after the call; starting it again does not (nothing left to power).
     enabled: () => state.generator.running || state.phase !== 'signalSent',
-    activate: () => { dispatch(refuels() ? { type: 'refuel', player: me } : state.generator.running ? { type: 'stop-generator', player: me } : { type: 'pull-start', player: me }); },
+    activate: () => {
+      if (refuels()) { dispatch({ type: 'refuel', player: me }); return; }
+      if (state.generator.running) { dispatch({ type: 'stop-generator', player: me }); return; }
+      // A deliberate tug: the cord has to wind back before the next pull. A pull that was refused (no fuel) does not start the wait.
+      if (!pullReady(lastPull, seconds)) return;
+      if (dispatch({ type: 'pull-start', player: me, roll: draw() }).some(e => e.type === 'generator-pull')) lastPull = seconds;
+    },
   }));
   if (fusebox) disposers.push(o.interaction.register({
     id: 'hut:fusebox', position: fusebox, range: 2.6,
     // The fuse box takes fuses with no power; only the radio needs the generator.
-    label: 'Left click to insert fuse',
+    label: () => fuseBoxPrompt(state),
     enabled: () => carries(state, me, 'fuse') && firstEmptySlot(state) >= 0,
     activate: () => { dispatch({ type: 'insert-fuse', player: me, slot: firstEmptySlot(state) }); },
   }));
   if (radio) disposers.push(o.interaction.register({
-    id: 'hut:radio', position: radio, range: 2.6, label: 'Left click to transmit',
-    enabled: () => state.phase === 'powered',
-    activate: () => { dispatch({ type: 'time', hours: clockNow }); dispatch({ type: 'transmit', player: me, hours: clockNow }); },
+    id: 'hut:radio', position: radio, range: 2.6, label: () => radioPrompt(state),
+    // Shown from the start, dead, so the player learns what the radio is waiting for; it goes once the call is made.
+    enabled: () => state.phase !== 'signalSent' && state.phase !== 'escaped',
+    activate: () => { if (state.phase !== 'powered') return; dispatch({ type: 'time', hours: clockNow }); dispatch({ type: 'transmit', player: me, hours: clockNow }); },
   }));
   // One summary, not a warning per hook: assets that are still being built are expected to be short of hooks.
   if (missing.length) console.warn(`SILENCE: objectives skipped for missing hooks: ${missing.join(', ')}.`);
+
+  // The fuel gauge: when the generator model has a hook named "gauge" (its dial), a thin dark needle swings over it with the fuel left.
+  // The dial is taken to face -z, the side of the pull cord; the needle hangs from the generator's own object so it turns with it.
+  const gaugeLocal = (worldAssets as unknown as Record<string, { hooks?: Record<string, number[]> }>).generator?.hooks?.gauge;
+  const genPlace = placements.find(p => p.id === 'relay-generator') ?? placements.find(p => p.asset === 'generator');
+  let needle: THREE.Mesh | undefined, needleAt = NaN;
+  function updateNeedle() {
+    if (!gaugeLocal || !genPlace) return;
+    if (!needle) {
+      const parent = o.pois.object(genPlace.id); if (!parent) return;
+      const g = new THREE.BoxGeometry(.006, .034, .004); g.translate(0, .017, 0);
+      const m = new THREE.MeshBasicMaterial({ color: 0x0c0b09 }); geometries.push(g); materials.push(m);
+      needle = new THREE.Mesh(g, m); needle.name = 'Fuel gauge needle'; needle.position.set(gaugeLocal[0], gaugeLocal[1], gaugeLocal[2] - .012); parent.add(needle);
+    }
+    // Full at the right of the dial, empty at the left, 60 degrees either way.
+    const angle = (Math.min(1, generatorHours(state) / GENERATOR_FUEL_HOURS) - .5) * 2.1;
+    if (angle !== needleAt) { needleAt = angle; needle.rotation.z = angle; }
+  }
 
   // --- what a running generator does to the world -------------------------------------------------
   const glowMap = glowTexture();
@@ -228,7 +260,7 @@ export function createObjectivesRuntime(o: ObjectivesRuntimeOptions) {
     /** Adopt a snapshot (a host's, or a dev tool's) without replaying how it came about. */
     setState(next: ObjectiveState) { state = next; glowApplied = undefined; sync(); },
     /** A restarted run: the starting state again (the same parts, where the seed put them). */
-    reset() { state = fresh(); clockNow = 0; glowApplied = undefined; sync(); },
+    reset() { state = fresh(); clockNow = 0; lastPull = undefined; glowApplied = undefined; sync(); },
     /**
      * The run's clock, in absolute game hours (objectives.ts: the count of 24-hour days plus the hour, so it never goes back). It is
      * handed to the reducer at least every half real second, which is 1/120 of a game hour, and always when a jump moves it (`now`):
@@ -261,6 +293,7 @@ export function createObjectivesRuntime(o: ObjectivesRuntimeOptions) {
     },
     /** Returns true when shadow casters changed. */
     update(time: number) {
+      seconds = time; updateNeedle();
       const camera = o.camera, held = state.carrying[me], p = held === undefined ? undefined : pickups.get(held);
       if (p) {
         const [x, y, z] = HELD[p.kind];
@@ -279,7 +312,7 @@ export function createObjectivesRuntime(o: ObjectivesRuntimeOptions) {
     },
     stats() { return { pickups: pickups.size, phase: state.phase, listeners: listeners.size, hooksMissing: missing.slice() }; },
     dispose() {
-      disposed = true;
+      disposed = true; needle?.removeFromParent();
       for (const d of disposers) d();
       o.scene.remove(root);
       // Restore any material we lit, so a later run of the same assets starts dark.

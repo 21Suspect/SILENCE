@@ -9,7 +9,8 @@ import worldAssets from '../../data/world-assets.json';
  *   - the pad's generator, a few metres from its junction box, turned so its cable end faces the box;
  *   - the crate that is the pad's bank, and the crate that is the relay hut's;
  *   - the second notice board, beside the cabin's door (the board that lists the helicopter's parts);
- *   - the cabin's chest (a crate: there is no chest model yet), which stands on the cabin's floor and so is not a layout placement.
+ *   - the cabin's chest (the steamer trunk, asset CHEST_ASSET; the crate stands in while a world-assets.json without it is loaded),
+ *     which stands on the cabin's floor and so is not a layout placement.
  * Everything here is data and a little maths; world-v2.ts hands the placements to createPois.
  */
 export const PAD_ID = 'landing-pad', PAD_GENERATOR_ID = 'pad-generator', PAD_CRATE_ID = 'pad-crate', RELAY_CRATE_ID = 'relay-crate', CABIN_BOARD_ID = 'cabin-board';
@@ -21,8 +22,18 @@ export const padPoint = (lx: number, lz: number) => placeLocal(LANDING_PAD, lx, 
 
 /** The generator's place in the pad's frame, and the junction box (hook `cable_in`) it feeds, as a model-local point of the pad. */
 const GENERATOR_AT: readonly [number, number] = [10.2, 3.4];
-/** Which end of the generator the cable leaves from, in its own frame (its long side, x). */
-export const GENERATOR_CABLE_END: readonly [number, number, number] = [1.1, .5, 0];
+/**
+ * Where the pad's cable leaves the generator, in its own frame: its output socket (hook cable_out, on the control panel's +x end),
+ * or the old fixed point off its +x end for a model without one.
+ */
+export const GENERATOR_CABLE_END: readonly [number, number, number] = (assets.generator?.hooks?.cable_out as [number, number, number] | undefined) ?? [1.1, .5, 0];
+
+/** The cabin's chest: the trunk (models_small.py chest), and its lid's top in its own frame for the prompt that puts things in. */
+export const CHEST_ASSET = 'chest';
+export function chestDef(): { asset: string; def: PoiAsset } | undefined {
+  const def = assets[CHEST_ASSET] ?? assets.crate;
+  return def ? { asset: assets[CHEST_ASSET] ? CHEST_ASSET : 'crate', def } : undefined;
+}
 
 export function runPlacements(): Placement[] {
   const out: Placement[] = [];

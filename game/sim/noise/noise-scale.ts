@@ -31,6 +31,8 @@ export const NOISE = {
   // The rest of what the game already makes, placed on the same scale.
   torchClick: .05, ladderRung: .12, pickupSmall: .06, pickupHeavy: .15, dropSmall: .2, dropHeavy: .45,
   refuel: .3, fuseInsert: .22, radio: .45, rattle: .25,
+  // A pull of the generator's cord: the rope zipping, the pawl and the cold engine turning over. Loud (75 m), caught or not: near the lair, or from day 4, it can wake the Listener.
+  pullCord: .75,
 } as const;
 export type NoiseName = keyof typeof NOISE;
 

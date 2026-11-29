@@ -19,7 +19,11 @@ One test file: `node --experimental-strip-types --no-warnings --test tests/sim/c
 CI (.github/workflows/checks.yml) runs typecheck, lint, test and build on every push to main and every pull request.
 
 Tools: `node --experimental-strip-types --no-warnings tools/playtest/run.mjs --seeds 4 --jobs 4` (bot nights; keep jobs at 4
-or fewer), `tools/playtest/nav-probe.mjs`, `tools/playtest/creature-run.mjs`, `tools/playtest/map.mjs`. Rebuild a prop with
+or fewer), `tools/playtest/nav-probe.mjs`, `tools/playtest/creature-run.mjs`, `tools/playtest/map.mjs`. Before a long play
+session, `node --experimental-strip-types --no-warnings tools/playtest/escape.mjs --seeds 20` plays whole runs to the helicopter
+through the real prompts and reports the first step each seed gets stuck on (`--seed N --trace` for one; `--luck worst`,
+`--creature`), and `tools/playtest/hook-audit.mjs` (seed from SILENCE_WORLD_SEED) checks every part's hook can be reached and seen.
+Rebuild a prop with
 Blender 5.1: `blender --background --factory-startup --python tools/assets/world-v2/build.py -- cabin` (writes
 public/world/cabin.glb and game/data/world-assets.json; commit both together), then remake its mesh levels of detail with
 `node tools/assets/prop-lod.mjs cabin` (writes public/world/lod/cabin.bin and game/data/prop-lod.json; a stale level file is
@@ -60,7 +64,8 @@ ground's relief shader, for A/B.
 - **Comments say why**, in plain sentences, with measured numbers where a choice was measured. Keep the existing dense style
   of a file when editing it.
 - **No hitches:** long work runs in slices (core/time-slice.ts) or in the GPU warm-up queue (render/gpu); LOD changes fade.
-  Optimisations that can be A/B tested ask `perfOn('name')` (core/perf-flags.ts); `?perf-baseline` turns them all off.
+  Optimisations that can be A/B tested ask `perfOn('name')` (core/perf-flags.ts); `?perf-baseline` turns them all off, and
+  `?perf-off=a,b` just those (for switches read once while the world is built, which `perf.switches.disable` cannot reach).
 - **Visual changes** need before/after screenshots at the same pose and clock. Judge them harshly; visible popping is a bug.
 
 ## Measuring in a browser

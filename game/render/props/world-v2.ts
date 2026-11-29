@@ -12,16 +12,16 @@ import { createPartGlint } from './part-glint';
 import { createContainers } from './containers';
 import { createLandingPad } from './landing-pad';
 import { createHelicopter } from './helicopter';
-import { runPlacements, chestSite, PAD_ID, PAD_CRATE_ID, RELAY_CRATE_ID, CABIN_BOARD_ID } from './run-sites';
+import { runPlacements, chestSite, chestDef, PAD_ID, PAD_CRATE_ID, RELAY_CRATE_ID, CABIN_BOARD_ID } from './run-sites';
 import { createBoardPanel } from '../../ui/board-panel';
 import { createBoardMaps } from './board-map';
 import { createEndingCard } from '../../ui/ending-card';
 import { createRunAudio } from '../../audio/helicopter-audio';
-import { worldColliders, type PoiAsset } from './pois';
+import { worldColliders } from './pois';
 import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js';
 import { placeParts, partsToItems } from '../../sim/run/parts';
 import { WORLD_SEED } from '../../sim/world/world-flags';
-import { boardLines } from '../../sim/objectives/objective-text';
+import { boardLines, BOARD_HOW } from '../../sim/objectives/objective-text';
 import { setPropRoom, patchInterior, dressProp } from './prop-materials';
 import { initialState } from '../../sim/objectives/objectives';
 import { createAmbientLife, type Roost } from '../world/ambient-life';
@@ -61,6 +61,8 @@ export type WorldV2Options = {
    * A machine started, moved or stopped (`at` undefined): the relay's and the pad's generators by id, and the helicopter while its
    * rotors turn. The engine makes them running sources the creature hears. Return true for a generator whose sound the caller plays.
    */
+  /** A pull of the relay generator's cord, caught or not, from where the cord is: the engine plays the sound (audio.generatorPull). */
+  onGeneratorPull?: (at: { x: number; y: number; z: number }, caught: boolean, pull: number) => void;
   onMachine?: (id: string, at: { x: number; y: number; z: number } | undefined, kind: 'generator' | 'helicopter') => boolean | void;
 };
 export type WorldV2Frame = { dt: number; time: number; player: THREE.Vector3; darkness: number; active: boolean; simulate: boolean };
@@ -76,13 +78,15 @@ export const splashLoudness = (strength: number) => .2 + strength * .35;
 const ROOFED = new Set(['cabin', 'hut', 'chapel', 'mine']), INSIDE = .85;
 const roofed = POI_PLACEMENTS.filter(p => ROOFED.has(p.asset) && p.footprint);
 /** Inside one of the roofed buildings: the inverse of placeLocal against each footprint. */
-export function indoorsAt(x: number, z: number) {
+export function indoorsAt(x: number, z: number) { return indoorRoom(x, z) !== undefined; }
+/** The asset of the roofed building (x, z) is inside ('cabin', 'chapel'...), or undefined outdoors: each is lit its own way inside. */
+export function indoorRoom(x: number, z: number) {
   for (const p of roofed) {
     const f = p.footprint!, c = Math.cos(p.yaw), s = Math.sin(p.yaw), dx = x - p.x, dz = z - p.z;
     const lx = dx * c - dz * s, lz = dx * s + dz * c;
-    if (Math.abs(lx - f.cx) < f.hx * INSIDE && Math.abs(lz - f.cz) < f.hz * INSIDE) return true;
+    if (Math.abs(lx - f.cx) < f.hx * INSIDE && Math.abs(lz - f.cz) < f.hz * INSIDE) return p.asset;
   }
-  return false;
+  return undefined;
 }
 /**
  * The way out of the roofed building around a point: where its door is and which way is out (a unit vector), or
@@ -191,22 +195,24 @@ export function createWorldV2(o: WorldV2Options) {
 
 
   // --- the run's places: chest, crates, the board, the landing pad and the helicopter ------------------------------------------
-  // The cabin's chest: a crate on the cabin's floor (a chest model is still to come), in the room's light, with its collider.
-  const chest = chestSite(o.heightAt), crateDef = (worldAssets as unknown as Record<string, PoiAsset>).crate;
+  // The cabin's chest: the steamer trunk (chest.glb; run-sites chestDef falls back to the crate) on the cabin's floor, in the room's
+  // light, with its collider.
+  const chest = chestSite(o.heightAt), chestModel = chestDef();
   let chestObject: THREE.Object3D | undefined;
-  if (chest && crateDef) {
-    const placement = { id: 'cabin-chest', asset: 'crate', x: chest.x, z: chest.z, yaw: chest.yaw };
-    o.collisions.replace('run-props', worldColliders(crateDef, placement, chest.y).map(c => ({ ...c, tag: 'chest' })));
-    void new GLTFLoader().loadAsync(crateDef.url).then(async gltf => {
+  if (chest && chestModel) {
+    const placement = { id: 'cabin-chest', asset: chestModel.asset, x: chest.x, z: chest.z, yaw: chest.yaw };
+    o.collisions.replace('run-props', worldColliders(chestModel.def, placement, chest.y).map(c => ({ ...c, tag: 'chest' })));
+    void new GLTFLoader().loadAsync(chestModel.def.url).then(async gltf => {
       if (disposedWorld) return;
       await dressProp(gltf.scene);
       gltf.scene.traverse(x => { if (x instanceof THREE.Mesh) { x.castShadow = true; x.receiveShadow = true; for (const m of Array.isArray(x.material) ? x.material : [x.material]) if (m instanceof THREE.MeshStandardMaterial) patchInterior(m); } });
       gltf.scene.name = 'Cabin chest'; gltf.scene.position.set(chest.x, chest.y, chest.z); gltf.scene.rotation.y = chest.yaw; o.scene.add(gltf.scene); chestObject = gltf.scene;
-    }, () => { console.warn('SILENCE: the chest (crate.glb) could not load.'); });
+    }, () => { console.warn(`SILENCE: the chest (${chestModel.def.url}) could not load.`); });
   } else console.warn('SILENCE: no cabin or crate model: there is no chest.');
   const crateSite = (id: string, bank: 'relay' | 'pad') => { const s = seats.get(id); return s ? { bank, lid: new THREE.Vector3(s.placement.x, s.ground + .86, s.placement.z), front: new THREE.Vector3(s.placement.x, s.ground + .4, s.placement.z) } : undefined; };
   const sites: Parameters<typeof createContainers>[0]['sites'] = {};
-  if (chest) sites.chest = { lid: new THREE.Vector3(chest.x, chest.y + .86, chest.z), front: new THREE.Vector3(chest.x, chest.y + .4, chest.z) };
+  // The trunk is 56 cm tall: its prompts at its lid and on its front (the crate's were at .86 and .4).
+  if (chest) sites.chest = { lid: new THREE.Vector3(chest.x, chest.y + .62, chest.z), front: new THREE.Vector3(chest.x, chest.y + .3, chest.z) };
   for (const c of [crateSite(RELAY_CRATE_ID, 'relay'), crateSite(PAD_CRATE_ID, 'pad')]) if (c) sites[c.bank] = c;
   const containers = createContainers({ interaction, state: () => objectives.state, dispatch: objectives.dispatch, me: objectives.localPlayer, sites });
 
@@ -214,7 +220,7 @@ export function createWorldV2(o: WorldV2Options) {
   const interactCode = () => { const k = o.interactKey?.() ?? 'E'; return /^[A-Za-z]$/.test(k) ? `Key${k.toUpperCase()}` : 'KeyE'; };
   // The map on both boards is this run's own layout, hung over the baked poster (board-map.ts), and the board panel shows it too.
   const boardMaps = createBoardMaps({ pois, boards: [CABIN_BOARD_ID, 'trailhead-board'], ringBoard: CABIN_BOARD_ID, items: () => objectives.state.items });
-  const boardPanel = createBoardPanel(o.container, { map: () => boardMaps.canvas(), lines: () => boardLines(objectives.state), closeKeys: () => [interactCode(), 'KeyE', 'Escape'] });
+  const boardPanel = createBoardPanel(o.container, { map: () => boardMaps.canvas(), lines: () => boardLines(objectives.state), how: () => BOARD_HOW, onOpen: () => { objectives.dispatch({ type: 'read-board', player: objectives.localPlayer }); }, closeKeys: () => [interactCode(), 'KeyE', 'Escape'] });
   const boardSeat = seats.get(CABIN_BOARD_ID), boardAt = boardSeat ? new THREE.Vector3(boardSeat.placement.x, boardSeat.ground + 1.65, boardSeat.placement.z) : undefined;
   const unregisterBoard = boardAt ? interaction.register({ id: 'board', position: boardAt, range: 3, label: 'Left click to read the board', enabled: () => !boardPanel.isOpen, activate: () => { boardPanel.open(); } }) : undefined;
 
@@ -229,6 +235,7 @@ export function createWorldV2(o: WorldV2Options) {
   if (!padSeat) console.warn('SILENCE: the layout has no landing pad; there is no way off the island.');
   let disposedWorld = false;
   const relayGenerator = pois.hook('relay-generator', 'pullcord');
+  objectives.subscribe(e => { if (e.type === 'generator-pull' && relayGenerator) o.onGeneratorPull?.(relayGenerator, e.caught, e.pull); });
 
   // Ladders (game/sim/player/ladders.ts): the prompt appears within a metre of the line while looking at it; attached, the climber
   // replaces normal movement (see climb()) and nothing is collided with, so a ladder's own rails and plinth cannot stop it.
@@ -339,6 +346,8 @@ export function createWorldV2(o: WorldV2Options) {
     },
     /** Inside the cabin, the relay hut, the chapel or the mine. */
     indoors: (p: { x: number; z: number }) => indoorsAt(p.x, p.z),
+    /** Which roofed building the point is inside (its asset), for the room's own exposure (grade.ts INDOOR_EYE). */
+    room: (p: { x: number; z: number }) => indoorRoom(p.x, p.z),
     /** Where the player wakes each dawn: by the bed, facing into the cabin. */
     wakePoint: bedWakePoint,
     /** Just outside the cabin door, facing it: where the Listener stands when it comes to the door. */

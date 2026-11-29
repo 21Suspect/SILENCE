@@ -522,10 +522,30 @@ def cabin():
 
     for sx, sz in ((-.3, .6), (.55, .55)):
         hq.round_log(m, (tx + sx, FLOOR, tz + sz), (tx + sx, FLOOR + .44, tz + sz), .17, "bark", taper=0, caps=(False, True), bevel=.008)
-    # On the table: a tin plate, a cup, a hurricane lamp.
-    m.lathe([(0, 0), (.1, .002), (.12, .02), (.125, .025)], (tx - .25, FLOOR + .785, tz + .05), (tx - .25, FLOOR + .81, tz + .05), "tin", 18)
-    m.lathe([(0, 0), (.04, 0), (.042, 1), (.038, 1)], (tx + .05, FLOOR + .785, tz - .1), (tx + .05, FLOOR + .875, tz - .1), "iron", 14)
-    m.lathe([(0, 0), (.07, .0), (.075, .08), (.05, .14), (.06, .3), (.04, .33), (.0, .34)], (tx + .4, FLOOR + .785, tz + .05), (tx + .4, FLOOR + 1.08, tz + .05), "tin", 14)
+    # On the table: a tin plate, a tin cup, a hurricane lamp. Each is a closed shell: the first ones were one surface each (the
+    # plate only its underside, the cup no inside), and from above the player saw their back faces, which draw black.
+    # The plate (2.5 cm tall): underside out to the rim, up over the rim, down its inner slope, flat across the well.
+    m.lathe([(0, 0), (.09, 0), (.114, .5), (.124, .88), (.122, 1), (.113, .92), (.09, .24), (0, .2)],
+            (tx - .25, FLOOR + .785, tz + .05), (tx - .25, FLOOR + .81, tz + .05), "tin", 24)
+    # The cup (9 cm): base, outer wall, a rolled rim, the inner wall down to its floor.
+    m.lathe([(0, 0), (.039, 0), (.041, .04), (.043, .95), (.0435, 1), (.039, 1), (.0375, .95), (.036, .1), (.033, .07), (0, .07)],
+            (tx + .05, FLOOR + .785, tz - .1), (tx + .05, FLOOR + .875, tz - .1), "tin", 18)
+    # A cup's handle: a short bent strap of the same tin, its ends against the wall.
+    hx, hz = tx + .05 + .043, tz - .1
+    m.beam((hx, FLOOR + .855, hz), (hx + .022, FLOOR + .85, hz), .012, .003, "tin", up=(0, 1, 0), chamfer=.001)
+    m.beam((hx + .022, FLOOR + .85, hz), (hx + .022, FLOOR + .812, hz), .012, .003, "tin", up=(1, 0, 0), chamfer=.001)
+    m.beam((hx + .022, FLOOR + .812, hz), (hx, FLOOR + .808, hz), .012, .003, "tin", up=(0, 1, 0), chamfer=.001)
+    # A hurricane lamp, unlit (the lit one hangs over the table): a squat tin fount, the glass chimney in its wire guard, a
+    # vented cap. 30 cm tall.
+    lx_, lz_, ly0 = tx + .4, tz + .05, FLOOR + .785
+    m.lathe([(0, 0), (.068, 0), (.075, .25), (.072, .7), (.05, 1), (0, 1)], (lx_, ly0, lz_), (lx_, ly0 + .075, lz_), "iron_black", 20)
+    m.lathe([(.036, 0), (.05, .25), (.055, .5), (.047, .82), (.03, 1)], (lx_, ly0 + .075, lz_), (lx_, ly0 + .235, lz_), "glass", 20)
+    for k in range(4):
+        a_ = k * math.pi / 2 + .4
+        # From the fount's shoulder up into the cap's flare: the guard is what holds the cap (the audit counts no glass as support).
+        m.beam((lx_ + math.cos(a_) * .07, ly0 + .05, lz_ + math.sin(a_) * .07), (lx_ + math.cos(a_) * .047, ly0 + .25, lz_ + math.sin(a_) * .047),
+               .004, .004, "iron_black", up=(0, 1, 0), chamfer=.001)
+    m.lathe([(.034, 0), (.05, .3), (.045, .6), (.02, 1), (0, 1)], (lx_, ly0 + .235, lz_), (lx_, ly0 + .3, lz_), "iron_black", 18)
 
     # Shelves between the back window and the bunk.
     sz = -D + R + .11

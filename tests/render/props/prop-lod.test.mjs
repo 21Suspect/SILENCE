@@ -2,10 +2,11 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import path from 'node:path';
+import { fileURLToPath } from 'node:url';
 
 // The props' mesh levels (tools/assets/prop-lod.mjs, read by game/render/props/pois.ts) are made from each prop's GLB: a GLB
 // rebuilt without remaking its levels is drawn whole with a warning in the game. Here it fails, so it is caught before it ships.
-const ROOT = path.resolve(path.dirname(new URL(import.meta.url).pathname), '../../..');
+const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '../../..');
 const manifest = JSON.parse(fs.readFileSync(path.join(ROOT, 'game/data/prop-lod.json'), 'utf8'));
 const assets = JSON.parse(fs.readFileSync(path.join(ROOT, 'game/data/world-assets.json'), 'utf8'));
 

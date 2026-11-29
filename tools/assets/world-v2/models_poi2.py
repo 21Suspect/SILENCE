@@ -1050,7 +1050,7 @@ def watertower():
 
 def bench():
     """A rest on a long path: a split log on two stumps with a rail to lean on. Somebody has cut tally marks in the seat."""
-    m = Model("bench", tex=1024, seed=331)
+    m = Model("bench", tex=1024, seed=331, tiled=True)
     rng = m.rng
     for x in (-.62, .62):
         m.log((x, -.12, 0), (x + rng.uniform(-.02, .02), .4, rng.uniform(-.02, .02)), .17, "bark", "endgrain", sides=10, segs=2, noise=.06)

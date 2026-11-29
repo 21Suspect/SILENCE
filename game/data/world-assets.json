@@ -656,30 +656,40 @@
  },
  "generator": {
   "url": "/world/generator.glb",
-  "radius": 2,
+  "radius": 1.8,
   "colliders": [
    {
     "kind": "box",
     "x": 0.0,
     "z": 0.0,
-    "halfX": 1.08,
-    "halfZ": 0.5,
+    "halfX": 0.84,
+    "halfZ": 0.4,
     "yaw": 0.0,
     "minY": 0.0,
-    "maxY": 1.45,
+    "maxY": 1.12,
     "tag": "generator"
    }
   ],
   "hooks": {
    "pullcord": [
-    -0.5,
-    0.36,
-    -0.42
+    -0.9,
+    0.28,
+    0.0
+   ],
+   "gauge": [
+    0.15,
+    0.97,
+    -0.261
+   ],
+   "cable_out": [
+    0.53,
+    0.7,
+    -0.165
    ],
    "exhaust": [
-    0.9,
-    1.9,
-    -0.42
+    0.3,
+    1.38,
+    0.36
    ]
   },
   "ladders": []
@@ -2170,24 +2180,24 @@
  },
  "fuse": {
   "url": "/world/fuse.glb",
-  "radius": 1.0,
+  "radius": 0.2,
   "colliders": [],
   "hooks": {},
   "ladders": []
  },
  "crate": {
   "url": "/world/crate.glb",
-  "radius": 1.0,
+  "radius": 0.6,
   "colliders": [
    {
     "kind": "box",
     "x": 0.0,
     "z": 0.0,
-    "halfX": 0.38,
-    "halfZ": 0.38,
+    "halfX": 0.42,
+    "halfZ": 0.37,
     "yaw": 0.0,
     "minY": 0.0,
-    "maxY": 0.728,
+    "maxY": 0.72,
     "tag": "crate"
    }
   ],
@@ -2196,7 +2206,7 @@
  },
  "drum": {
   "url": "/world/drum.glb",
-  "radius": 1.0,
+  "radius": 0.6,
   "colliders": [
    {
     "kind": "capsule",
@@ -2215,7 +2225,7 @@
  },
  "tire": {
   "url": "/world/tire.glb",
-  "radius": 1.0,
+  "radius": 0.6,
   "colliders": [],
   "hooks": {},
   "ladders": []
@@ -3802,7 +3812,7 @@
  },
  "toolbox": {
   "url": "/world/toolbox.glb",
-  "radius": 1.0,
+  "radius": 0.4,
   "colliders": [
    {
     "kind": "box",
@@ -6122,9 +6132,9 @@
     "az": 0.0,
     "bx": 6.45,
     "bz": 0.0,
-    "radius": 0.06,
+    "radius": 0.08,
     "minY": 0.0,
-    "maxY": 0.55,
+    "maxY": 0.56,
     "tag": "pad light"
    },
    {
@@ -6133,9 +6143,9 @@
     "az": 6.45,
     "bx": 6.45,
     "bz": 6.45,
-    "radius": 0.06,
+    "radius": 0.08,
     "minY": 0.0,
-    "maxY": 0.55,
+    "maxY": 0.56,
     "tag": "pad light"
    },
    {
@@ -6144,9 +6154,9 @@
     "az": 6.45,
     "bx": 3.9494859272502143e-16,
     "bz": 6.45,
-    "radius": 0.06,
+    "radius": 0.08,
     "minY": 0.0,
-    "maxY": 0.55,
+    "maxY": 0.56,
     "tag": "pad light"
    },
    {
@@ -6155,9 +6165,9 @@
     "az": 6.45,
     "bx": -6.449999999999998,
     "bz": 6.45,
-    "radius": 0.06,
+    "radius": 0.08,
     "minY": 0.0,
-    "maxY": 0.55,
+    "maxY": 0.56,
     "tag": "pad light"
    },
    {
@@ -6166,9 +6176,9 @@
     "az": 7.898971854500429e-16,
     "bx": -6.45,
     "bz": 7.898971854500429e-16,
-    "radius": 0.06,
+    "radius": 0.08,
     "minY": 0.0,
-    "maxY": 0.55,
+    "maxY": 0.56,
     "tag": "pad light"
    },
    {
@@ -6177,9 +6187,9 @@
     "az": -6.449999999999998,
     "bx": -6.45,
     "bz": -6.449999999999998,
-    "radius": 0.06,
+    "radius": 0.08,
     "minY": 0.0,
-    "maxY": 0.55,
+    "maxY": 0.56,
     "tag": "pad light"
    },
    {
@@ -6188,9 +6198,9 @@
     "az": -6.45,
     "bx": -1.1848457781750643e-15,
     "bz": -6.45,
-    "radius": 0.06,
+    "radius": 0.08,
     "minY": 0.0,
-    "maxY": 0.55,
+    "maxY": 0.56,
     "tag": "pad light"
    },
    {
@@ -6199,20 +6209,20 @@
     "az": -6.45,
     "bx": 6.4499999999999975,
     "bz": -6.45,
-    "radius": 0.06,
+    "radius": 0.08,
     "minY": 0.0,
-    "maxY": 0.55,
+    "maxY": 0.56,
     "tag": "pad light"
    },
    {
     "kind": "capsule",
-    "ax": 7.3,
-    "az": 1.48,
-    "bx": 7.3,
-    "bz": 1.48,
-    "radius": 0.1,
+    "ax": 7.35,
+    "az": 1.6,
+    "bx": 7.35,
+    "bz": 1.6,
+    "radius": 0.2,
     "minY": 0.0,
-    "maxY": 1.0,
+    "maxY": 1.4,
     "tag": "pad switch"
    },
    {
@@ -6241,53 +6251,53 @@
   "hooks": {
    "light0": [
     6.45,
-    0.45,
+    0.392,
     0.0
    ],
    "light1": [
     6.45,
-    0.45,
+    0.392,
     6.45
    ],
    "light2": [
     0.0,
-    0.45,
+    0.392,
     6.45
    ],
    "light3": [
     -6.45,
-    0.45,
+    0.392,
     6.45
    ],
    "light4": [
     -6.45,
-    0.45,
+    0.392,
     0.0
    ],
    "light5": [
     -6.45,
-    0.45,
+    0.392,
     -6.45
    ],
    "light6": [
     -0.0,
-    0.45,
+    0.392,
     -6.45
    ],
    "light7": [
     6.45,
-    0.45,
+    0.392,
     -6.45
    ],
    "switch": [
-    7.4,
-    0.92,
-    1.74
+    7.455,
+    1.08,
+    1.426
    ],
    "cable_in": [
-    7.22,
-    0.5,
-    1.6
+    7.45,
+    0.76,
+    1.54
    ],
    "sock": [
     -7.6,
@@ -6365,6 +6375,31 @@
   "radius": 0.9,
   "colliders": [],
   "hooks": {},
+  "ladders": []
+ },
+ "chest": {
+  "url": "/world/chest.glb",
+  "radius": 0.6,
+  "colliders": [
+   {
+    "kind": "box",
+    "x": 0.0,
+    "z": 0.0,
+    "halfX": 0.44999999999999996,
+    "halfZ": 0.27,
+    "yaw": 0.0,
+    "minY": 0.0,
+    "maxY": 0.5800000000000001,
+    "tag": "chest"
+   }
+  ],
+  "hooks": {
+   "lid": [
+    0.0,
+    0.58,
+    0.0
+   ]
+  },
   "ladders": []
  }
 }

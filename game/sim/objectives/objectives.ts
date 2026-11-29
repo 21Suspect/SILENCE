@@ -49,7 +49,9 @@ export type ObjectiveState = {
   /** Each backpack wearer's pack: PACK_SLOTS slots, row by row, an item id or null. A player without one has no entry. */
   packs: Record<PlayerId, (string | null)[]>;
   /** `hours` is game hours of fuel left (see GENERATOR_FUEL_HOURS); `fuel` is just hours > 0, kept for old callers and saves. A state without `hours` and with fuel is a full can. */
-  generator: { fuel: boolean; running: boolean; hours?: number };
+  generator: { fuel: boolean; running: boolean; hours?: number; /** Pulls of the cord that did not catch since it last started (see PULL_CATCH); absent counts as none. */ pulls?: number };
+  /** Whether the player has read the notice board by the cabin door once: until then the HUD sends them there. A state without it counts as read. */
+  boardRead?: boolean;
   /** Item id per fuse-box slot, null while empty. */
   fuseBox: (string | null)[];
   signalBy: PlayerId | null;
@@ -69,7 +71,10 @@ export type ObjectiveAction =
   /** Rearranging: whatever is at `from` goes to `to`, and whatever was at `to` comes back to `from`. Needs a backpack. */
   | { type: 'move'; player: PlayerId; from: Slot; to: Slot }
   | { type: 'refuel'; player: PlayerId }
-  | { type: 'pull-start'; player: PlayerId }
+  /** One pull of the cord. `roll` is the runtime's draw in [0, 1); a pull catches when it is under PULL_CATCH for the pulls so far. Without one it catches (a host that does not play the luck). */
+  | { type: 'pull-start'; player: PlayerId; roll?: number }
+  /** The player read the notice board: the HUD stops sending them to it. */
+  | { type: 'read-board'; player: PlayerId }
   /** Switch the relay generator off: it stops burning and keeps what fuel is left. */
   | { type: 'stop-generator'; player: PlayerId }
   | { type: 'insert-fuse'; player: PlayerId; slot: number }
@@ -104,6 +109,8 @@ export type ObjectiveEvent =
   | { type: 'banked'; player: PlayerId; item: string; kind: ItemKind; bank: BankId }
   | { type: 'withdrawn'; player: PlayerId; item: string; kind: ItemKind; bank: BankId; to: Slot }
   | { type: 'refueled'; player: PlayerId; item: string }
+  /** Every pull of the cord, caught or not: `pull` counts from 1 since the last start. The runtime plays the sound from it. */
+  | { type: 'generator-pull'; player: PlayerId; caught: boolean; pull: number }
   | { type: 'generator-started'; player: PlayerId }
   | { type: 'generator-stopped'; player: PlayerId }
   /** The can ran out while it was running: it stopped by itself. */
@@ -122,6 +129,19 @@ export type ObjectiveEvent =
 
 export const FUSE_SLOTS = 3;
 /**
+ * The chance each pull of the relay generator's cord catches, by how many pulls came before it since it last started. A cold diesel
+ * does not always take, and a start that is certain on the first pull is a switch, not a moment; but a run that stalls on bad luck
+ * is worse than one that is slow, so the sixth pull always catches (about 3.5 pulls on average, 6 at worst: some seconds of loud
+ * tugging next to the lair is the price, never a lock-out).
+ */
+export const PULL_CATCH: readonly number[] = [.2, .3, .45, .6, .8, 1];
+/** The chance the next pull catches, after `pulls` that did not. */
+export const pullChance = (pulls: number): number => PULL_CATCH[Math.min(Math.max(0, Math.floor(pulls)), PULL_CATCH.length - 1)];
+/** Seconds between pulls: a deliberate tug (the runtime, which has the clock of real seconds, enforces it; the reducer has only game hours). */
+export const PULL_COOLDOWN_SECONDS = 1;
+/** Whether a pull may be made `now` (seconds), the last having been at `lastAt` (seconds; undefined for none yet). */
+export const pullReady = (lastAt: number | undefined, now: number): boolean => lastAt === undefined || now - lastAt >= PULL_COOLDOWN_SECONDS;
+/**
  * One can runs the relay generator 4 game hours (4 minutes of play at the run's pace), and only while it runs. Long enough to start
  * it, walk to the hut's radio and send the call with time to spare; short enough that a generator left running is a lure with a
  * price (it pulls the Listener across the island) and not a free one. Above GENERATOR_REFUEL_MAX hours left a can is refused: it
@@ -139,8 +159,13 @@ export const DAWN_HOUR = 6;
  * them at dusk and walking away leaves nothing for the dawn, so the player has to be there, at the pad, at the right time.
  */
 export const PAD_FUEL_HOURS = 1.5;
-/** How long it circles over a dark pad before it gives up (15 game minutes), and how long it waits on a lit one (10). */
-export const HELI_CIRCLE_HOURS = .25, HELI_WAIT_HOURS = 1 / 6;
+/**
+ * How long it circles over a dark pad before it gives up (15 game minutes), and how long it waits on a lit one (45: 45 s of play).
+ * The wait has to outlast the drawn landing: from its orbit (70 m out, 45 m up) the helicopter takes 16.4 s to touch down
+ * (measured with the escape playtest, tools/playtest/escape.mjs), and it can be boarded only once down; the old ten minutes (10 s)
+ * had it leave every time before anyone could get in.
+ */
+export const HELI_CIRCLE_HOURS = .25, HELI_WAIT_HOURS = .75;
 
 /** What is too heavy for a pack: a can of fuel is carried in the hands, at a walk. */
 export const HEAVY_KINDS: readonly ItemKind[] = ['jerry'];
@@ -162,7 +187,8 @@ export function initialState(items: Record<string, Item> = legacyItems()): Objec
     items,
     carrying: {},
     packs: {},
-    generator: { fuel: false, running: false, hours: 0 },
+    generator: { fuel: false, running: false, hours: 0, pulls: 0 },
+    boardRead: false,
     fuseBox: Array.from({ length: FUSE_SLOTS }, () => null),
     signalBy: null,
     phase: 'gather',
@@ -236,6 +262,7 @@ const copy = (s: ObjectiveState): ObjectiveState => ({
   packs: Object.fromEntries(Object.entries(s.packs ?? {}).map(([id, pack]) => [id, pack.slice()])),
   generator: { ...s.generator, hours: s.generator.hours ?? (s.generator.fuel ? GENERATOR_FUEL_HOURS : 0) },
   fuseBox: s.fuseBox.slice(),
+  boardRead: s.boardRead,
   signalBy: s.signalBy,
   phase: s.phase,
   pad: { ...(s.pad ?? { bulbs: false, cable: false, fuel: 0, lit: false }) },
@@ -413,13 +440,26 @@ export function applyAction(state: ObjectiveState, action: ObjectiveAction): Red
     case 'pull-start': {
       if (state.generator.running) return refuse('already-running');
       if (generatorHours(state) <= 0) return refuse('no-fuel');
-      const next = copy(state);
-      next.generator.running = true; next.phase = phaseOf(next);
+      const rolled = (a as { roll?: unknown }).roll;
+      if (rolled !== undefined && (typeof rolled !== 'number' || !Number.isFinite(rolled))) return refuse('unknown-action');
+      const next = copy(state), before = next.generator.pulls ?? 0, pull = before + 1;
+      // The sixth pull is certain whatever was rolled; a missing roll is a 0, which always catches.
+      const caught = pullChance(before) >= 1 || (rolled ?? 0) < pullChance(before);
+      // Every tug is loud, caught or not: the rope, the pawl and a cold engine turning over carry (NOISE.pullCord).
+      const events: ObjectiveEvent[] = [
+        { type: 'generator-pull', player, caught, pull },
+        { type: 'noise', loudness: NOISE.pullCord, source: 'generator-pull', poi: 'generator' },
+      ];
+      if (!caught) { next.generator.pulls = pull; return { state: next, events }; }
+      next.generator.running = true; next.generator.pulls = 0; next.phase = phaseOf(next);
       // The runtime keeps the hum up at the same loudness (NOISE.generator) while it runs.
-      return { state: next, events: [
-        { type: 'generator-started', player },
-        { type: 'noise', loudness: NOISE.generator, source: 'generator-start', poi: 'generator' },
-      ] };
+      events.push({ type: 'generator-started', player }, { type: 'noise', loudness: NOISE.generator, source: 'generator-start', poi: 'generator' });
+      return { state: next, events };
+    }
+    case 'read-board': {
+      if (state.boardRead === true) return { state, events: [] };
+      const next = copy(state); next.boardRead = true;
+      return { state: next, events: [] };
     }
     case 'stop-generator': {
       if (!state.generator.running) return refuse('not-running');

@@ -19,7 +19,8 @@ type Plant = {
   sine: number; cosine: number; size: number; stretch: number; tint: number; kind: number; dry: number; soilR:number; soilG:number; soilB:number;
 };
 type GroundCover = { fine: Plant[]; tussock: Plant[]; ivy: Plant[]; rosette: Plant[]; meadow: Plant[] };
-type Batch = VegetationBatchDefinition;
+/** `variants`: a level whose variants are one draw (mergeVariants), the variant a plant's own; `parts` its variants as they were. */
+type Batch = VegetationBatchDefinition & { variants?: number; parts?: Batch[] };
 
 function hash(x: number, z: number, salt = 0) {
   let n = Math.imul(x | 0, 374761393) ^ Math.imul(z | 0, 668265263) ^ Math.imul(salt, 1274126177);
@@ -360,6 +361,59 @@ export function createUndergrowth(
     return {id:`undergrowth-${definitionSerial++}`,geometry,material,capacity,layer,name,radius:2,spatial:false,castShadow:cast};
   }
 
+  /**
+   * The four variants of one level of a grown patch (short grass, swards, ivy, rosettes) as one draw instead of four: they share
+   * their triangles (the same blades or leaves in the same order, only placed differently), so one index buffer serves all four and
+   * each vertex reads its own variant's point, normal and uv from a small float texture, by the plant's variant (plantVariant) and
+   * gl_VertexID. 48 of the main view's draws were these, at most a few hundred instances each. Undefined when the variants'
+   * triangles differ (nothing to share).
+   */
+  function mergeVariants(list: Batch[]): Batch | undefined {
+    const first = list[0].geometry, count = first.getAttribute('position').count, indices = first.index;
+    if (list.length < 2 || !indices || list.some(b => b.geometry.getAttribute('position').count !== count || b.geometry.index?.count !== indices.count || !b.geometry.getAttribute('normal') || !b.geometry.getAttribute('uv'))) return;
+    for (const b of list) for (let i = 0; i < indices.count; i++) if (b.geometry.index!.getX(i) !== indices.getX(i)) return;
+    // Two texels a vertex: (x, y, z, u) and (normal, v); variant after variant.
+    const width = 1024, height = Math.ceil(list.length * count * 2 / width), data = new Float32Array(width * height * 4);
+    list.forEach((b, v) => {
+      const p = b.geometry.getAttribute('position'), n = b.geometry.getAttribute('normal'), uv = b.geometry.getAttribute('uv');
+      for (let i = 0; i < count; i++) data.set([p.getX(i), p.getY(i), p.getZ(i), uv.getX(i), n.getX(i), n.getY(i), n.getZ(i), uv.getY(i)], (v * count + i) * 8);
+    });
+    const vertices = new THREE.DataTexture(data, width, height, THREE.RGBAFormat, THREE.FloatType);
+    vertices.needsUpdate = true; textureSet.add(vertices);
+    // Variant 0's own buffers stand in for the attributes three.js expects (bounds, counts); the shader reads none of them.
+    const geometry = new THREE.BufferGeometry(), capacity = list.reduce((sum, b) => sum + b.capacity, 0);
+    geometry.setIndex(indices.clone());
+    for (const name of ['position', 'normal', 'uv']) geometry.setAttribute(name, first.getAttribute(name).clone());
+    for (const [name, size] of [['plantSlope', 2], ['plantSoil', 3], ['plantVariant', 1]] as const) geometry.setAttribute(name, new THREE.InstancedBufferAttribute(new Float32Array(capacity * size), size).setUsage(THREE.DynamicDrawUsage));
+    const patch = (shader: THREE.WebGLProgramParametersWithUniforms) => {
+      shader.uniforms.uPlantVertices = { value: vertices }; shader.uniforms.uPlantVertexCount = { value: count };
+      shader.vertexShader = `uniform highp sampler2D uPlantVertices;uniform int uPlantVertexCount;attribute float plantVariant;vec3 plantPosition,plantNormal;vec2 plantUv;\n${shader.vertexShader}`
+        // After the fade and frustum early-outs (prepareMaterial), before the first read of the vertex.
+        .replace('#include <uv_vertex>', `{int t=(int(plantVariant+.5)*uPlantVertexCount+gl_VertexID)*2,w=textureSize(uPlantVertices,0).x;
+          vec4 a=texelFetch(uPlantVertices,ivec2(t%w,t/w),0),b=texelFetch(uPlantVertices,ivec2((t+1)%w,(t+1)/w),0);
+          plantPosition=a.xyz;plantNormal=b.xyz;plantUv=vec2(a.w,b.w);}
+        #define uv plantUv
+        #include <uv_vertex>
+        #undef uv`)
+        .replace('#include <beginnormal_vertex>', '#define normal plantNormal\n#include <beginnormal_vertex>\n#undef normal')
+        .replace('#include <begin_vertex>', '#define position plantPosition\n#include <begin_vertex>\n#undef position')
+        .replace('max(0., position.y)', 'max(0., plantPosition.y)');
+    };
+    const source = list[0].material as THREE.MeshStandardMaterial, material = source.clone();
+    material.onBeforeRender = source.onBeforeRender;
+    material.onBeforeCompile = (shader, renderer) => { source.onBeforeCompile(shader, renderer); patch(shader); };
+    material.customProgramCacheKey = () => `${source.customProgramCacheKey()}-variants`;
+    materials.push(material); geometries.push(geometry);
+    const merged: Batch = { ...list[0], id: `undergrowth-${definitionSerial++}`, geometry, material, capacity, variants: list.length, parts: list };
+    if (list[0].castShadow) {
+      // The shadow pass draws the same variants (three.js gives this material the sprays' alpha map, cut-off and side).
+      const depth = new THREE.MeshDepthMaterial({ depthPacking: THREE.RGBADepthPacking });
+      depth.onBeforeCompile = patch; depth.customProgramCacheKey = () => 'silence-plant-variants-depth';
+      merged.customDepthMaterial = depth; materials.push(depth as unknown as THREE.MeshStandardMaterial);
+    }
+    return merged;
+  }
+
   const loader = new GLTFLoader();
   const textureLoader = new THREE.TextureLoader();
   async function source(asset: string, file = `${asset}.gltf`) {
@@ -446,6 +500,7 @@ export function createUndergrowth(
       midFine.push(batch(grassPatch(variant,20,2,1.2),fineMaterial,1800, 2, 'Fine grass LOD'));
       farFine.push(batch(grassPatch(variant,16,1,1.65),fineMaterial,7200, 2, 'Fine grass LOD'));
     }
+    if (perfOn('plantVariants')) for (const list of [fine, midFine, farFine, ...meadow, ...ivy, ...rosettes]) { const merged = mergeVariants(list); if (merged) list.splice(0, list.length, merged); }
     for (const mesh of lushGrass.meshes) {
       const geometry = mesh.geometry.clone();
       geometry.translate(0, .004, 0);
@@ -629,6 +684,7 @@ export function createUndergrowth(
     a[offset+5]=sy;a[offset+8]=plant.sine*sx;a[offset+10]=plant.cosine*sx;
     a[offset+12]=plant.x;a[offset+13]=plant.y;a[offset+14]=plant.z;a[offset+15]=1;
     color.setRGB(plant.tint*(.94+plant.dry*.2),plant.tint*(1-plant.dry*.08),plant.tint*(.86-plant.dry*.18));handle.mesh.setColorAt(i,color);
+    if(b.variants)(handle.mesh.geometry.getAttribute('plantVariant') as THREE.InstancedBufferAttribute).setX(i,plant.kind%b.variants);
     const slopes=handle.mesh.geometry.getAttribute('plantSlope') as THREE.InstancedBufferAttribute;
     const soil=handle.mesh.geometry.getAttribute('plantSoil') as THREE.InstancedBufferAttribute;
     slopes.setXY(i,plant.sx,plant.sz);
@@ -723,8 +779,8 @@ export function createUndergrowth(
       const plants: { flora: string; range: number; models: { geometry: THREE.BufferGeometry; material: THREE.Material }[] }[] = kinds.filter(k => k.flora !== 'celandine').map(k => ({ flora: k.flora, range: k.range, models: k.near.map(b => ({ geometry: b.geometry, material: b.material as THREE.Material })) }));
       // The short grass at its own farthest levels: the fine tufts' and the swards' widest patches (the leaf carpets lie flat and
       // are under a pixel past their 26 m).
-      plants.push({ flora: 'fine', range: GRASS_RANGE, models: farFine.map(b => ({ geometry: b.geometry, material: b.material as THREE.Material })) });
-      plants.push({ flora: 'meadow', range: MEADOW_RANGE, models: meadow[2].map(b => ({ geometry: b.geometry, material: b.material as THREE.Material })) });
+      plants.push({ flora: 'fine', range: GRASS_RANGE, models: farFine.flatMap(b => b.parts ?? [b]).map(b => ({ geometry: b.geometry, material: b.material as THREE.Material })) });
+      plants.push({ flora: 'meadow', range: MEADOW_RANGE, models: meadow[2].flatMap(b => b.parts ?? [b]).map(b => ({ geometry: b.geometry, material: b.material as THREE.Material })) });
       return plants;
     },
     /** `deferRefresh`: the forest is rebuilding this frame, so no new ring is started (one already under way carries on). */

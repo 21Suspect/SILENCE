@@ -54,7 +54,7 @@ export const darknessAt = hours => 1 - smoothstep(game.sky.solarDirection(hours)
 
 /** The world the creature and the bot share. One per run. */
 /** `opening`: play the old scripted opening (it was built for a 16:00 start; the game now has it off, so the default is off). */
-export async function createHeadlessWorld({ creatureSeed = 7741, trace, opening = false } = {}) {
+export async function createHeadlessWorld({ creatureSeed = 7741, trace, opening = false, creature = true } = {}) {
   const scene = new THREE.Scene(), collisions = game.collision.createCollisionWorld();
   // The forest's trunks exactly as game/render/world/forest.ts streams them: every tree within 94 m, rebuilt every 4.5 m walked.
   const layout = game.placement.naturalLayout({ heightAt, exclusion: W.vegetationExclusion, biomeAt: W.biomeAt, riverX: W.riverX, riverPresence: W.riverPresence, roadZ: W.roadZ, radius: W.WORLD_RADIUS });
@@ -75,7 +75,7 @@ export async function createHeadlessWorld({ creatureSeed = 7741, trace, opening 
     return true;
   };
   // The rebuilt world, with stand-ins for the DOM, the torch and the camera (as tests/sim/creature/creature-noise-stream.test.mjs).
-  const element = () => ({ style: {}, textContent: '', hidden: true, setAttribute() {}, addEventListener() {}, remove() {}, appendChild() {} });
+  const element = () => ({ style: {}, textContent: '', hidden: true, setAttribute() {}, addEventListener() {}, removeEventListener() {}, remove() {}, appendChild() {}, removeChild() {}, append() {}, replaceChildren() {}, focus() {}, blur() {}, classList: { add() {}, remove() {}, toggle() {} } });
   const container = { ownerDocument: { createElement: element }, appendChild() {} };
   const camera = new THREE.PerspectiveCamera(69, 16 / 9, .075, 1800); camera.rotation.order = 'YXZ';
   const flashlight = { owned: true, setSeat() {}, pickUp: () => true, inspect: () => ({ pickupPosition: [0, 0, 0] }) };
@@ -102,15 +102,16 @@ export async function createHeadlessWorld({ creatureSeed = 7741, trace, opening 
   const dayNoise = game.dayNoise.createDayNoise();
   let routes;
   const round = () => [...dayNoise.places(6).map(p => ({ x: p.x, z: p.z })), ...(routes ??= game.routes.islandRoutes(lair))];
-  const encounters = await quietly(async () => {
+  // `creature: false` leaves the Listener out (the escape playtest, tools/playtest/escape.mjs, plays the run without it unless asked).
+  const encounters = !creature ? undefined : await quietly(async () => {
     const e = game.encounters.createEncounters(scene, heightAt, audio, collisions, () => view, W.riverSurfaceAt, { places, seed: creatureSeed, doorAt: game.v2.doorAt, trace, opening: opening ? undefined : false, lair, round });
     for (let i = 0; i < 200 && !e.modelStatus().ready; i++) await new Promise(r => setTimeout(r, 25));
     return e;
   });
-  if (!encounters.modelStatus().ready) throw new Error('the Listener model did not load');
+  if (encounters && !encounters.modelStatus().ready) throw new Error('the Listener model did not load');
   return {
-    scene, collisions, world2, encounters, view, sounds, audio, streamForest, dayNoise, lair,
+    scene, camera, collisions, world2, encounters, view, sounds, audio, streamForest, dayNoise, lair,
     setClock(t) { clock = t; },
-    dispose() { quietly(async () => { encounters.dispose(); world2.dispose(); }); },
+    dispose() { quietly(async () => { encounters?.dispose(); world2.dispose(); }); },
   };
 }

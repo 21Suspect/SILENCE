@@ -2,6 +2,7 @@
 // what the game plays: footfalls (buildFootfall), the body's creak, the door scratch and crash, the engines' loop, the bicycle.
 import { footfallPlan, buildFootfall, buildCreak, buildScratch, buildCrash, creakPlan, bedName, BEDS, createBrush } from '/game/audio/creature-steps.ts';
 import { synthesizeEngine, engineHearing, engineRate, engineFlutter } from '/game/audio/engines.ts';
+import { pullPlan, buildPull } from '/game/audio/generator-audio.ts';
 import { createBicycleAudio } from '/game/audio/bicycle-audio.ts';
 import { BICYCLE } from '/game/sim/player/bicycle.ts';
 import { gaitTiming, legShift, createRhythmWander, LEGS } from '/game/render/creature/spider-rhythm.ts';
@@ -149,8 +150,24 @@ function engine(id, kind, distance) {
   }
   requestAnimationFrame(frame);
 })();
-section('Machines', 'A running engine is one steady sound for as long as it runs. Click again to stop it.',
-  [['Generator', [['at 8 m', 'gen8', () => engine('gen8', 'generator', 8)], ['at 40 m', 'gen40', () => engine('gen40', 'generator', 40)], ['at 120 m', 'gen120', () => engine('gen120', 'generator', 120)]]],
+/**
+ * One pull of the generator's cord 8 m ahead, as the game plays it (audio.ts generatorPull, generator-audio.ts): the rope's zip and
+ * the engine turning over. Returns the plan; a caught one lets the running hum in under its last chuffs, as the game does.
+ */
+function pull(caught, number = 1, when = c.currentTime + .02) {
+  const plan = pullPlan(caught, number), pan = panner(0, .5, -8);
+  buildPull(c, plan, pan, noise, when);
+  if (caught && !engines.has('gen8')) setTimeout(() => { if (!engines.has('gen8')) engine('gen8', 'generator', 8); }, Math.max(0, (when + plan.humAt - c.currentTime) * 1000));
+  return plan;
+}
+/** The worst luck the table allows: five pulls that do not catch and a sixth that always does, a second or so apart. */
+function sixPulls() {
+  let when = c.currentTime + .05;
+  for (let i = 1; i <= 6; i++) { const plan = pull(i === 6, i, when); when += plan.end + .6; }
+}
+section('Machines', 'A running engine is one steady sound for as long as it runs. Click again to stop it. The cord: each pull is the rope and the cold engine turning over; no luck, it dies out; it starts, the chuffs run together into the hum (click Generator, at 8 m, to stop it).',
+  [['Pulling the cord', [['pull, no luck', () => { pull(false); }], ['pull, it starts', () => { pull(true); }], ['six pulls', () => { sixPulls(); }]]],
+   ['Generator', [['at 8 m', 'gen8', () => engine('gen8', 'generator', 8)], ['at 40 m', 'gen40', () => engine('gen40', 'generator', 40)], ['at 120 m', 'gen120', () => engine('gen120', 'generator', 120)]]],
    ['Pump', [['at 10 m', 'pump10', () => engine('pump10', 'pump', 10)]]]]);
 
 // The bicycle, through its own module (bicycle-audio.ts).
