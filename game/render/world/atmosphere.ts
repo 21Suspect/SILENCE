@@ -407,9 +407,10 @@ const uniforms={
           float depth=dot(fromLamp,flashDirection),tolerance=.05+.015*depth;
           float visible=smoothstep(-tolerance,tolerance*.25,occluder-depth);
           float cookie=flashHasCookie>.5?dot(texture2D(flashCookie,fu.xy).rgb,vec3(.3333)):1.;
-          // The spot light's own distance falloff (three.js: decay, then a soft cut at its range).
-          float cut=clamp(1.-pow(lampDistance/flashRange.y,4.),0.,1.);
-          float falloff=cut*cut/max(pow(lampDistance,flashDecay),.01);
+          // The spot light's own distance falloff (three.js: decay, then a soft cut at its range); a decay of 10 or more is the
+          // torch's soft near field, 1/(d2 + d0 2) with d0 = decay - 10 (flashlight.ts installSoftNearLights).
+          float cut=clamp(1.-pow(lampDistance/flashRange.y,4.),0.,1.),softNear=flashDecay-10.;
+          float falloff=cut*cut/(softNear>=0.?lampDistance*lampDistance+softNear*softNear:max(pow(lampDistance,flashDecay),.01));
           // Fog throws light mostly onwards. Whoever holds the torch sees its beam by what comes back: fainter than from in front.
           float cosine=dot(lampRay,-ray),phase=(1.-.16)/pow(1.16-.8*cosine,1.5);
           // .05: at .16 (with a brighter torch) the lit mist in the cone laid a beige veil over everything the torch pointed at.
@@ -624,9 +625,7 @@ const uniforms={
       stage('antialias',()=>{if(useFxaa){quad.material=aaMaterial;renderer.setRenderTarget(null);renderer.render(quadScene,quadCamera);}});
     },
     /** The eye starts adapting afresh (teleports, loading). */
-    resetExposure(){finalImage.resetExposure();},
     /** Dev: the eye's adapted state target (log2 of the metered luminance in .r), for reading back. */
-    adaptedTarget(){return finalImage.debugTargets().adapted;},
     dispose(){ao.dispose();canopy.dispose();noiseTable.dispose();resolvedTarget.dispose();hdrTarget.dispose();finalImage.dispose();aaMaterial.dispose();target.dispose();waterTarget.dispose();fogTarget.dispose();fogBlurTarget.dispose();terrainSun?.dispose();fogMaterial.dispose();fogMaterial2.dispose();fogBlurMaterial.dispose();resolveMaterial.dispose();resolveMaterial2.dispose();quad.geometry.dispose();}
   };
 }

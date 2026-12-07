@@ -25,7 +25,7 @@ import { createFarPlants } from '../render/world/far-plants';
 import { createFarShadow } from '../render/world/far-shadow';
 import { bakeFarForest } from '../render/world/mountain-bake-run';
 import { biomeAt, riverSurfaceAt, WORLD_DESTINATIONS, terrainHeightStats } from '../sim/world/world';
-import { createFlashlight } from '../render/props/flashlight';
+import { createFlashlight, installSoftNearLights } from '../render/props/flashlight';
 import { createTapTracker } from './tap';
 import type { EncounterView } from '../sim/creature/encounter-visibility';
 import type { NoiseEvent as CreatureNoise } from '../sim/creature/creature-brain';
@@ -61,8 +61,9 @@ import { createStaminaHud } from '../ui/stamina-hud';
 import { createLoadingHud, type LoadingHud } from '../ui/loading-hud';
 import { createLoadingProgress } from '../ui/loading-progress';
 import { waterDepthAt, wadeSpeedFactor, limitWading } from '../sim/world/water-depth';
-import { eyeExposure, type Grade } from '../render/post/final-image';
-import { indoorEye } from '../render/post/grade';
+import { exposureOf, type Grade } from '../render/post/final-image';
+import { setRoomFill } from '../render/props/prop-materials';
+import { LIGHT_TUNING } from './light-tuning';
 
 // Deep lakes and open sea support a swimming body, rather than a player
 // walking across the bottom with the camera below the water surface.
@@ -98,6 +99,8 @@ export async function createGame(container:HTMLElement,hud?:LoadingHud):Promise<
   // The field of view the settings ask for, eased towards; the sprint widening is added on top of it each frame.
   let baseFov=camera.fov;
   if(perfOn('lightGuards'))guardUnlitLights();
+  // The torch's soft near field (flashlight.ts TORCH_NEAR): up close a point source's 1/d2 flashed the fixed exposure white.
+  installSoftNearLights();
   // The sun's second shadow map (shadows.ts): carried to the lighting chunk in a light probe that lights nothing. Must run after the guard.
   installSunBlend();
   const renderer=new THREE.WebGLRenderer({antialias:false,powerPreference:'high-performance',alpha:false});
@@ -426,7 +429,7 @@ export async function createGame(container:HTMLElement,hud?:LoadingHud):Promise<
   let profileUntil=0,benchmarking=false;
   let diagnosticRatio:number|undefined;
   let shadowDirty=true,sunDirty=true,lastSunDraw=-Infinity;
-  let warmupDraws=0,warmupFence:WebGLSync|null=null,indoorLight=0,indoorRoom='cabin';
+  let warmupDraws=0,warmupFence:WebGLSync|null=null;
   const gl=renderer.getContext() as WebGL2RenderingContext;
   const probe=import.meta.env.DEV?createPerfProbe(renderer):undefined;
   // FPS, lows, CPU and GPU time in the top-right corner; P or the Graphics setting. Costs nothing while hidden.
@@ -783,8 +786,7 @@ export async function createGame(container:HTMLElement,hud?:LoadingHud):Promise<
       /** The forest's crown band (metres, near crown to light crown), live: set x and y to measure another band. */
       crownBand(){return forest.crownBand;},
       /** The eye's state: the metered scene luminance (log2) it has adapted to and the exposure the final image applies (dev). */
-      exposure(){const t=atmosphere.adaptedTarget(),h=new Uint16Array(4);renderer.readRenderTargetPixels(t,0,0,1,1,h);const b=Array.from(h,THREE.DataUtils.fromHalfFloat);const g=scene.userData.grade as Grade|undefined;
-        const metered=g?g.key/Math.max(2**b[0],1e-6):0,overall=g?g.key/Math.max(2**b[1],1e-6):0;return{log2:+b[0].toFixed(3),plain:+b[1].toFixed(3),metered:+metered.toFixed(3),exposure:g?+(perfOn('eyeAnchor')?eyeExposure(metered,g,overall):Math.min(g.maxExposure,Math.max(g.minExposure,metered))).toFixed(3):null,anchor:g?.anchor};},
+      exposure(){const g=scene.userData.grade as Grade|undefined;return{exposure:g?+(exposureOf(g)*2**(g.bias+LIGHT_TUNING.exposure)).toFixed(3):null,anchor:g?.anchor};},
       /** What the sun's shadow pass would draw right now: casters inside the shadow camera's frustum. */
       shadowList(){sun.shadow.updateMatrices(sun);return drawList(scene,camera,sun.shadow.camera);},
       /** Of the instances the sun's shadow pass submits, how many reach the shadow frustum. */
@@ -909,12 +911,8 @@ export async function createGame(container:HTMLElement,hud?:LoadingHud):Promise<
       }
     }
     const skyState=sky.update(hours,player,elapsed),darkness=skyState.darkness;
-    // Indoors the exposure is lifted by a fixed amount, more by day than by night (grade.ts indoorEye: the eye no longer adapts);
-    // eased over about a second each way at the door.
-    indoorLight+=((world2?.indoors(player)?1:0)-indoorLight)*Math.min(1,dt*1.6);
-    // The room keeps its own lift while the step at its door eases out (indoorRoom is undefined once outside).
-    indoorRoom=world2?.room(player)??indoorRoom;
-    if(scene.userData.grade)indoorEye(scene.userData.grade as Grade,THREE.MathUtils.smoothstep(indoorLight,0,1),1-darkness,indoorRoom);
+    // One exposure everywhere (final-image.ts exposureOf); the room is lit to read at it instead: its daylight fill follows the sky.
+    setRoomFill(1-darkness);
     // For shaders that work out light themselves (the ground's relief shadows, terrain.ts).
     scene.userData.sunDirection=skyState.sunDirection;
     diagnostic.darkness=darkness;diagnostic.elapsed=elapsed;

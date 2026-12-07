@@ -79,7 +79,7 @@ const ROOFED = new Set(['cabin', 'hut', 'chapel', 'mine']), INSIDE = .85;
 const roofed = POI_PLACEMENTS.filter(p => ROOFED.has(p.asset) && p.footprint);
 /** Inside one of the roofed buildings: the inverse of placeLocal against each footprint. */
 export function indoorsAt(x: number, z: number) { return indoorRoom(x, z) !== undefined; }
-/** The asset of the roofed building (x, z) is inside ('cabin', 'chapel'...), or undefined outdoors: each is lit its own way inside. */
+/** The asset of the roofed building (x, z) is inside ('cabin', 'chapel'...), or undefined outdoors. */
 export function indoorRoom(x: number, z: number) {
   for (const p of roofed) {
     const f = p.footprint!, c = Math.cos(p.yaw), s = Math.sin(p.yaw), dx = x - p.x, dz = z - p.z;
@@ -346,8 +346,6 @@ export function createWorldV2(o: WorldV2Options) {
     },
     /** Inside the cabin, the relay hut, the chapel or the mine. */
     indoors: (p: { x: number; z: number }) => indoorsAt(p.x, p.z),
-    /** Which roofed building the point is inside (its asset), for the room's own exposure (grade.ts INDOOR_EYE). */
-    room: (p: { x: number; z: number }) => indoorRoom(p.x, p.z),
     /** Where the player wakes each dawn: by the bed, facing into the cabin. */
     wakePoint: bedWakePoint,
     /** Just outside the cabin door, facing it: where the Listener stands when it comes to the door. */

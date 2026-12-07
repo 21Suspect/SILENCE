@@ -4,7 +4,7 @@
  *
  * Two stages, both in slices (`runSliced`) so no frame pays more than a few ms: `loadMapData` samples the ground once (coast, lake, height,
  * forest) and `renderMap` paints a canvas from it (paper, terrain tone, contours, forest, water-lining, roads, names, decoration).
- * `paintPencil` is the part that changes while you play: the graphite rings and the cross, drawn over a copy of the finished sheet.
+ * `paintPencil` is the part that changes while you play: the graphite rings and the red cross where you stand, drawn over a copy of the finished sheet.
  */
 import { coastDistance, lakeDistance, beachWidth } from '../sim/world/coastal-geography';
 import { landform } from '../sim/world/world-landform';
@@ -416,7 +416,7 @@ export function* renderMap(data: MapData, o: RenderOptions, s: Slicer): Generato
       { lines: ['Key place'], sample: (x, y, w) => { const cx = x + w / 2, rr = 5.2 * k; g.fillStyle = ink; g.fillRect(cx - rr, y - rr + 2 * k, rr * 2, rr * 2); g.beginPath(); g.moveTo(cx, y - rr + 2 * k); g.lineTo(cx, y - rr * 2.4 + 2 * k); g.lineTo(cx + rr * 1.6, y - rr * 1.9 + 2 * k); g.lineTo(cx, y - rr * 1.4 + 2 * k); g.fill(); } },
       { lines: ['Named place'], sample: (x, y, w) => { const cx = x + w / 2; g.strokeStyle = ink; g.fillStyle = ink; g.lineWidth = 1.3 * k; g.beginPath(); g.arc(cx, y, 3.6 * k, 0, Math.PI * 2); g.stroke(); g.beginPath(); g.arc(cx, y, 1.3 * k, 0, Math.PI * 2); g.fill(); } },
       { lines: ['A part the board', 'says is here'], sample: (x, y, w) => { g.lineCap = 'round'; pencilLoop(g, x + w / 2, y, 11 * k, ringSeed, k); } },
-      { lines: ['You are here', '(named places only)'], sample: (x, y, w) => { drawCross(g, x + w / 2, y, 6 * k, k, 3); } },
+      { lines: ['You are here'], sample: (x, y, w) => { drawCross(g, x + w / 2, y, 6 * k, k, HERE_SEED, HERE_INK); } },
     ];
     const titleH = 26 * k, rowH = (r: Row) => (r.lines.length > 1 ? 30 : 19) * k;
     const top = 22 * k + 68 * k + 12 * k, bottom = H - 96 * k, need = titleH + rows.reduce((a, r) => a + rowH(r), 0) + 10 * k, f = Math.min(1, (bottom - top) / need);
@@ -546,20 +546,23 @@ function pencilLoop(g: CanvasRenderingContext2D, cx: number, cy: number, r0: num
   }
 }
 
-/** The little cross read off a place's sign: two quick strokes, each gone over twice, never quite straight. */
-function drawCross(g: CanvasRenderingContext2D, cx: number, cy: number, s: number, k: number, seedIn: number) {
+/** Where you stand: a red pencil cross, the same strokes wherever it is (one seed), so it moves without changing shape. */
+const HERE_SEED = 3, HERE_INK = [168, 30, 24] as const;
+/** A little pencil cross: two quick strokes, each gone over twice, never quite straight. */
+function drawCross(g: CanvasRenderingContext2D, cx: number, cy: number, s: number, k: number, seedIn: number, ink: readonly [number, number, number] = [62, 57, 52]) {
   const R = rng(Math.floor(seedIn * 777)); g.lineCap = 'round';
   for (const [ax, ay, bx, by] of [[-1, -.9, 1, 1.1], [.9, -1, -1.1, 1]]) {
     const j = () => (R() - .5) * .5 * k;
     for (let pass = 0; pass < 2; pass++) {
-      g.lineWidth = (2.2 - pass * .8) * k * Math.max(.8, 1); g.strokeStyle = `rgba(62,57,52,${.85 - pass * .25})`;
+      g.lineWidth = (2.2 - pass * .8) * k * Math.max(.8, 1); g.strokeStyle = `rgba(${ink[0]},${ink[1]},${ink[2]},${.85 - pass * .25})`;
       g.beginPath(); g.moveTo(cx + ax * s + j(), cy + ay * s + j()); g.quadraticCurveTo(cx + j() * 2, cy + j() * 2, cx + bx * s + j(), cy + by * s + j()); g.stroke();
     }
   }
 }
 
-/** The pencil marks over a finished sheet: loops round the ringed places (with their names, if the sheet had to leave them out) and, at hereId, the cross. */
-export function paintPencil(g: CanvasRenderingContext2D, sheet: MapSheet, ringIds: ReadonlySet<string>, hereId: string | undefined) {
+/** The pencil marks over a finished sheet: loops round the ringed places (with their names, if the sheet had to leave them out) and,
+ *  at `here` (world metres), the red cross, kept on the island's part of the sheet when you are out past its edge. */
+export function paintPencil(g: CanvasRenderingContext2D, sheet: MapSheet, ringIds: ReadonlySet<string>, here?: { x: number; z: number }) {
   const { proj, k, u } = sheet;
   g.lineCap = 'round'; g.lineJoin = 'round';
   for (const place of PLACES) {
@@ -568,6 +571,9 @@ export function paintPencil(g: CanvasRenderingContext2D, sheet: MapSheet, ringId
       pencilLoop(g, cx, cy, (place.key ? 16 : 12.5) * u * k, seed, k * Math.max(.8, u));
       if (!sheet.labels.spots.has(place.id)) { const sp = sheet.labels.extra(place.id); if (sp) sheet.labels.drawById(place.id, sp, g); }
     }
-    if (hereId === place.id) drawCross(g, cx, cy, 6.5 * u * k, k * Math.max(.8, u), seed);
+  }
+  if (here) {
+    const v = sheet.view, [cx, cy] = proj.toCanvas(Math.min(v.x1, Math.max(v.x0, here.x)), Math.min(v.z1, Math.max(v.z0, here.z)));
+    drawCross(g, cx, cy, 6.5 * u * k, k * Math.max(.8, u), HERE_SEED, HERE_INK);
   }
 }

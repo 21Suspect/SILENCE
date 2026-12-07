@@ -1,6 +1,5 @@
 import { LIGHT_TUNING } from '../../core/light-tuning';
 import * as THREE from 'three';
-import { perfOn } from '../../core/perf-flags';
 
 /**
  * The last stage of the picture: from the lit, fogged scene in linear HDR to the 8-bit image on screen.
@@ -9,9 +8,11 @@ import { perfOn } from '../../core/perf-flags';
  *     single hot pixel cannot flare), then added back up level by level with a 3x3 tent (Jimenez, "Next generation post
  *     processing in Call of Duty: Advanced Warfare", 2014). It is mixed in at a few percent: real lenses and eyes glow round
  *     every bright thing, not just round chosen ones.
- *  2. Exposure, like an eye: the geometric mean of the scene's luminance (centre weighted) is read from the 1/32 level of the
- *     bloom chain and followed with a time constant, faster towards the light than towards the dark. The time of day sets a
- *     key and a range, so night stays dark however long you stand in it.
+ *  2. Exposure, set, never metered: the hour's exposure (grade.ts) times the Lighting tab's exposure offset, the same whatever is
+ *     in view, indoors or out. Every adaptive eye before this (a meter followed with a time constant, then one that only leaned
+ *     towards the meter, then a lift indoors) was what the user saw and hated: a room bright from inside and its window glaring,
+ *     a step outside going dark, a torch spot that closed the eye. Rooms are lit to read at this one exposure instead
+ *     (prop-materials.ts PROP_ROOM fill).
  *  3. Grade, in scene light before the tone curve: white balance, saturation, contrast round mid grey, split toning of shadows and
  *     highlights, and at night the eye's own grading: colour drains to a warm grey where the light is low (rods take over).
  *  4. The tone curve (ACES or AgX, three.js's own fits), then the sRGB encoding, film grain weighted towards the shadows, and
@@ -19,13 +20,8 @@ import { perfOn } from '../../core/perf-flags';
  */
 
 export type Grade = {
-  /** Mid grey the exposure aims for, and the exposure range it may use (scene units). */
-  key: number; minExposure: number; maxExposure: number;
-  /** Where the eye rests in this light (an exposure), how much of what it meters it follows (0..1), and how far it may close
-   *  down and open up from there (stops). See eyeExposure. */
-  anchor: number; response: number; close: number; open: number;
-  /** How far the eye follows a view more than a stop brighter than the anchor, past that stop (0..1; see eyeExposure). */
-  bright: number;
+  /** The exposure in this light (scene units), and the range it is held to. See exposureOf. */
+  anchor: number; minExposure: number; maxExposure: number;
   /** Extra exposure, in stops. */
   bias: number;
   /** White balance: -1 cool .. +1 warm, and green-magenta tint. */
@@ -37,21 +33,9 @@ export type Grade = {
   vignette: number; grain: number; bloom: number;
 };
 
-/**
- * The eye's exposure. It used to be the key over what it metered, free across 4.5 stops by day and 8 at night: a lamp pool or
- * the torch's spot raised the meter and the eye closed so far that the moonlit wood round it went black, and the floor and
- * the sky swung the whole picture as the view tilted. Now it rests at the hour's anchor (where it settles in a typical view
- * of the wood in that light) and only leans towards the meter: by `response` of the way in stops, and never more than
- * `close` stops down or `open` stops up. A lamp you stand under still reads bright; the wood beyond it stays as it was.
- * A view more than a stop brighter than the anchor (an open beach or lake by day, 3 to 4 times the wood) is followed by
- * `bright` of the way past that stop: at `response` alone the eye closed under a stop there and the sand burned white. Only a
- * view bright as a whole counts (`overall`, the meter's plain average with no floor, must say so too): a lantern in a dark room
- * lifts the floored meter almost as much, and the room went 1.5 stops darker.
- */
-export function eyeExposure(metered: number, g: Pick<Grade, 'anchor' | 'response' | 'bright' | 'close' | 'open' | 'minExposure' | 'maxExposure'>, overall = metered) {
-  const d = Math.log2(metered / g.anchor), wide = Math.log2(overall / g.anchor);
-  const e = g.anchor * 2 ** (g.response * Math.max(d, -1) + g.bright * Math.min(Math.max(d, wide) + 1, 0));
-  return Math.min(g.maxExposure, Math.max(g.minExposure, Math.min(g.anchor * 2 ** g.open, Math.max(g.anchor * 2 ** -g.close, e))));
+/** The exposure for a grade: the hour's anchor inside its range. Nothing else moves it (see step 2 above). */
+export function exposureOf(g: Pick<Grade, 'anchor' | 'minExposure' | 'maxExposure'>) {
+  return Math.min(g.maxExposure, Math.max(g.minExposure, g.anchor));
 }
 
 export const TONE_MAPPERS = { aces: 0, agx: 1, neutral: 2 } as const;
@@ -60,7 +44,7 @@ export const TONE_MAPPERS = { aces: 0, agx: 1, neutral: 2 } as const;
  * moonlit room around it, and the bloom (a blur of the whole image, mixed back in) spread that into a white blob the size of the room:
  * the cabin's lantern was a ball of fog with no lantern in it, the street lamps glowing balls on poles. At six times white a lamp
  * still glows round its glass and burns white in its core, and the glow stays the size of a lens's, not the room's. Exposure is set,
- * not metered (grade.ts indoorEye), so the ceiling is exact.
+ * not metered (exposureOf), so the ceiling is exact.
  */
 export const BLOOM_CEILING = 6;
 export type ToneMapper = keyof typeof TONE_MAPPERS;
@@ -72,8 +56,6 @@ const LEVELS = 6;
 export function createFinalImage(renderer: THREE.WebGLRenderer) {
   const half = { type: THREE.HalfFloatType, depthBuffer: false, minFilter: THREE.LinearFilter, magFilter: THREE.LinearFilter, wrapS: THREE.ClampToEdgeWrapping, wrapT: THREE.ClampToEdgeWrapping } as const;
   const chain = Array.from({ length: LEVELS }, () => new THREE.WebGLRenderTarget(1, 1, half));
-  const adapted = [0, 1].map(() => new THREE.WebGLRenderTarget(1, 1, { ...half, minFilter: THREE.NearestFilter, magFilter: THREE.NearestFilter }));
-  let current = 0, reset = true;
 
   const downMaterial = new THREE.ShaderMaterial({
     uniforms: { tSrc: { value: null as THREE.Texture | null }, texel: { value: new THREE.Vector2() }, karis: { value: 0 }, ceiling: { value: 1e9 } },
@@ -102,38 +84,9 @@ export function createFinalImage(renderer: THREE.WebGLRenderer) {
         gl_FragColor=vec4(c/16.,1.);
       }`,
   });
-  const adaptMaterial = new THREE.ShaderMaterial({
-    uniforms: { tSrc: { value: null as THREE.Texture | null }, tPrevious: { value: null as THREE.Texture | null }, reset: { value: 1 }, dt: { value: 0 } },
-    vertexShader, depthTest: false, depthWrite: false,
-    fragmentShader: `precision highp float;uniform sampler2D tSrc,tPrevious;uniform float reset,dt;varying vec2 vUv;
-      void main(){
-        // Metering like a histogram: the brightest part of the view sets the scale, and anything more than 4.5 stops darker
-        // counts only at that floor. A plain average let a black night around a torch pool open the eye until the pool burnt out.
-        float brightest=-30.;
-        for(int j=0;j<9;j++)for(int i=0;i<16;i++){
-          vec2 uv=(vec2(float(i),float(j))+.5)/vec2(16.,9.);
-          brightest=max(brightest,log2(max(dot(texture2D(tSrc,uv).rgb,vec3(.2126,.7152,.0722)),1e-6)));
-        }
-        // Green: the plain log average, no floor. It says whether the view as a whole is bright (an open beach) or only holds a
-        // bright thing (a lantern in a dark room, which the floored meter reads as nearly as bright): see bright in eyeExposure.
-        float sum=0.,plain=0.,weights=0.;
-        for(int j=0;j<9;j++)for(int i=0;i<16;i++){
-          vec2 uv=(vec2(float(i),float(j))+.5)/vec2(16.,9.);
-          vec2 d=(uv-.5)*vec2(1.,.8);float w=exp(-dot(d,d)*5.);
-          float lum=log2(max(dot(texture2D(tSrc,uv).rgb,vec3(.2126,.7152,.0722)),1e-6));
-          sum+=max(lum,brightest-4.5)*w;plain+=lum*w;weights+=w;
-        }
-        vec2 target=vec2(sum,plain)/weights,previous=texture2D(tPrevious,vec2(.5)).rg;
-        // The eye opens slowly in the dark and closes faster in the light (seconds).
-        vec2 tau=vec2(target.x>previous.x?.7:2.2,target.y>previous.y?.7:2.2);
-        vec2 next=reset>.5?target:previous+(target-previous)*(1.-exp(-dt/tau));
-        gl_FragColor=vec4(next,0.,1.);
-      }`,
-  });
   const finalUniforms = {
-    tHdr: { value: null as THREE.Texture | null }, tBloom: { value: null as THREE.Texture | null }, tAdapted: { value: null as THREE.Texture | null },
-    toneMapper: { value: TONE_MAPPERS.aces as number }, key: { value: .16 }, exposureRange: { value: new THREE.Vector2(.25, 40) }, bias: { value: 0 },
-    anchor: { value: 1 }, response: { value: 1 }, bright: { value: 1 }, latitude: { value: new THREE.Vector2(20, 20) },
+    tHdr: { value: null as THREE.Texture | null }, tBloom: { value: null as THREE.Texture | null },
+    toneMapper: { value: TONE_MAPPERS.aces as number }, exposure: { value: 1 },
     whiteBalance: { value: new THREE.Vector3(1, 1, 1) }, saturation: { value: 1 }, contrast: { value: 1 },
     shadowTint: { value: new THREE.Color(1, 1, 1) }, highlightTint: { value: new THREE.Color(1, 1, 1) }, scotopic: { value: 0 },
     vignette: { value: .2 }, grain: { value: .02 }, bloom: { value: .04 }, frame: { value: 0 }, resolution: { value: new THREE.Vector2(1, 1) },
@@ -141,8 +94,8 @@ export function createFinalImage(renderer: THREE.WebGLRenderer) {
   const finalMaterial = new THREE.ShaderMaterial({
     uniforms: finalUniforms, vertexShader, depthTest: false, depthWrite: false,
     fragmentShader: `precision highp float;varying vec2 vUv;
-      uniform sampler2D tHdr,tBloom,tAdapted;uniform int toneMapper;
-      uniform float key,bias,saturation,contrast,scotopic,vignette,grain,bloom,frame,anchor,response,bright;uniform vec2 exposureRange,resolution,latitude;
+      uniform sampler2D tHdr,tBloom;uniform int toneMapper;
+      uniform float exposure,saturation,contrast,scotopic,vignette,grain,bloom,frame;uniform vec2 resolution;
       uniform vec3 whiteBalance,shadowTint,highlightTint;
       vec3 RRTAndODTFit(vec3 v){vec3 a=v*(v+.0245786)-.000090537;vec3 b=v*(.983729*v+.4329510)+.238081;return a/b;}
       vec3 aces(vec3 color){
@@ -176,11 +129,6 @@ export function createFinalImage(renderer: THREE.WebGLRenderer) {
       void main(){
         vec3 color=texture2D(tHdr,vUv).rgb;
         color=mix(color,texture2D(tBloom,vUv).rgb,bloom);
-        vec2 adapted=texture2D(tAdapted,vec2(.5)).rg;float adaptedLum=exp2(adapted.x);
-        // The eye rests where the light of the hour puts it and only leans towards what it meters (see eyeExposure in this file).
-        float metered=key/max(adaptedLum,1e-6),overall=key/max(exp2(adapted.y),1e-6);
-        float stops=log2(metered/anchor),wide=log2(overall/anchor),exposure=anchor*exp2(response*max(stops,-1.)+bright*min(max(stops,wide)+1.,0.));
-        exposure=clamp(clamp(exposure,anchor*exp2(-latitude.x),anchor*exp2(latitude.y)),exposureRange.x,exposureRange.y)*exp2(bias);
         color*=exposure;
         // Lens falloff, in light (before the curve), so it darkens like an aperture does.
         vec2 v=(vUv-.5)*vec2(resolution.x/resolution.y,1.);
@@ -222,25 +170,18 @@ export function createFinalImage(renderer: THREE.WebGLRenderer) {
       let cw = w, ch = h;
       for (const target of chain) { cw = Math.max(1, Math.ceil(cw / 2)); ch = Math.max(1, Math.ceil(ch / 2)); target.setSize(cw, ch); }
       finalUniforms.resolution.value.set(w, h);
-      reset = true;
     },
-    /** Next exposure measurement starts afresh (a teleport, a reload, the menu closing). */
-    resetExposure() { reset = true; },
     /** `hdr` (linear scene light) to `output` (null: the canvas). */
     render(hdr: THREE.Texture, output: THREE.WebGLRenderTarget | null, grade: Grade, dt: number, toneMapper: ToneMapper = 'aces') {
-      const autoClear = renderer.autoClear;
+      const autoClear = renderer.autoClear, exposure = exposureOf(grade) * 2 ** (grade.bias + LIGHT_TUNING.exposure);
       // Down the chain.
       let source = hdr, sw = width, sh = height;
       for (let i = 0; i < LEVELS; i++) {
         downMaterial.uniforms.tSrc.value = source; downMaterial.uniforms.texel.value.set(1 / sw, 1 / sh); downMaterial.uniforms.karis.value = i === 0 ? 1 : 0;
-        downMaterial.uniforms.ceiling.value = i === 0 ? BLOOM_CEILING / Math.max(1e-6, Math.min(grade.maxExposure, Math.max(grade.minExposure, grade.anchor)) * 2 ** (grade.bias + LIGHT_TUNING.exposure)) : 1e9;
+        downMaterial.uniforms.ceiling.value = i === 0 ? BLOOM_CEILING / Math.max(1e-6, exposure) : 1e9;
         draw(downMaterial, chain[i]);
         source = chain[i].texture; sw = chain[i].width; sh = chain[i].height;
       }
-      // Exposure from level 4 (1/32): before the chain is added back up.
-      adaptMaterial.uniforms.tSrc.value = chain[4].texture; adaptMaterial.uniforms.tPrevious.value = adapted[current].texture;
-      adaptMaterial.uniforms.reset.value = reset ? 1 : 0; adaptMaterial.uniforms.dt.value = Math.min(dt, .1);
-      draw(adaptMaterial, adapted[1 - current]); current = 1 - current; reset = false;
       // Back up, adding each level into the next larger one.
       renderer.autoClear = false;
       for (let i = LEVELS - 1; i > 0; i--) {
@@ -249,10 +190,8 @@ export function createFinalImage(renderer: THREE.WebGLRenderer) {
       }
       renderer.autoClear = autoClear;
       const u = finalUniforms;
-      u.tHdr.value = hdr; u.tBloom.value = chain[0].texture; u.tAdapted.value = adapted[current].texture;
-      u.toneMapper.value = TONE_MAPPERS[toneMapper]; u.key.value = grade.key; u.exposureRange.value.set(grade.minExposure, grade.maxExposure); u.bias.value = grade.bias + LIGHT_TUNING.exposure;
-      const anchored = perfOn('eyeAnchor');
-      u.anchor.value = grade.anchor; u.response.value = anchored ? grade.response : 1; u.bright.value = anchored ? grade.bright : 1; u.latitude.value.set(anchored ? grade.close : 20, anchored ? grade.open : 20);
+      u.tHdr.value = hdr; u.tBloom.value = chain[0].texture;
+      u.toneMapper.value = TONE_MAPPERS[toneMapper]; u.exposure.value = exposure;
       // White balance as a cheap Kelvin-like shift: warm lifts red and lowers blue, the tint trades green for magenta.
       white.set(1 + .09 * grade.temperature, 1 - .04 * grade.tint, 1 - .13 * grade.temperature);
       u.whiteBalance.value.copy(white); u.saturation.value = grade.saturation; u.contrast.value = grade.contrast;
@@ -261,11 +200,11 @@ export function createFinalImage(renderer: THREE.WebGLRenderer) {
       u.vignette.value = grade.vignette; u.grain.value = grade.grain; u.bloom.value = grade.bloom / LEVELS; u.frame.value = frame++ % 4096;
       draw(finalMaterial, output);
     },
-    /** The adapted exposure, for diagnostics (reads the GPU: dev only). */
-    debugTargets() { return { chain, adapted: adapted[current] }; },
+    /** The bloom chain, for diagnostics. */
+    debugTargets() { return { chain }; },
     dispose() {
-      for (const t of [...chain, ...adapted]) t.dispose();
-      for (const m of [downMaterial, upMaterial, adaptMaterial, finalMaterial]) m.dispose();
+      for (const t of chain) t.dispose();
+      for (const m of [downMaterial, upMaterial, finalMaterial]) m.dispose();
       quad.geometry.dispose();
     },
   };

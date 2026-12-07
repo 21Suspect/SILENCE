@@ -25,6 +25,14 @@ const DirectionalShadow = new THREE.DirectionalLight().shadow.constructor as new
  * `follow` on (one map, drawn where the light is) it is the plain shadow in slot 0, for the one-map path and for tests.
  */
 export class SlotShadow extends DirectionalShadow {
+  /**
+   * Drawn only when `frame`/`update` flag it, never by three.js on its own. It replaces the sun's shadow (whose autoUpdate the engine
+   * had turned off) with three.js's default, true: every frame the torch's map was redrawn, three.js redrew this one too, into
+   * whichever slot was drawn last, and its clear wiped both slots. The slot in use lost every moon shadow until the blend moved off
+   * it: the moonlit wood lit up from mean 18 to 50 of 255 and faded back over half a second, a flash each time the torch moved
+   * (2026-12-06, measured headless: 31 to 42 a 120-frame turn, 0 with this off).
+   */
+  override autoUpdate = false;
   follow = true;
   /** The slot the next draw goes to. */
   slot = 0;

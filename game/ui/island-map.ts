@@ -1,4 +1,3 @@
-import { placeAt } from '../sim/world/places';
 import { idsKey, ringedPlaceIds, type MapItem } from '../sim/world/map-shapes';
 import { loadMapData, loadMapDataNow, renderMap, runSliced, runNow, paintPencil, type MapSheet } from './map-art';
 
@@ -21,8 +20,8 @@ export type IslandMapOptions = {
 /**
  * The paper map: opened and closed with M. It is the survey sheet of game/ui/map-art.ts, drawn from this run's layout, in slices after
  * start (so the first M finds it ready; if not, it is finished at once). What is shown is that picture and what changes: the pencil
- * rings round places that still hold a missing part and, only while the player stands inside a named place, a small cross there as
- * if read off its sign. It says nothing about where the player is anywhere else. The game goes on while it is open.
+ * rings round places that still hold a missing part and a red cross where the player stands, wherever that is (it once showed only
+ * inside a named place, and the user could not tell where they were going). The game goes on while it is open.
  */
 export function createIslandMap(container: HTMLElement, o: IslandMapOptions = {}) {
   const style = document.createElement('style');
@@ -37,7 +36,8 @@ export function createIslandMap(container: HTMLElement, o: IslandMapOptions = {}
   root.append(view); container.appendChild(root);
 
   let sheet: MapSheet | undefined, sheetKey = '', building: string | undefined, open = false, disposed = false;
-  let ringKey = '', ringIds: Set<string> = new Set(), hereId: string | undefined, drawnKey = '#', started = false;
+  let ringKey = '', ringIds: Set<string> = new Set(), drawnKey = '#', started = false;
+  const here = { x: 0, z: 0 };
 
   const sheetSize = () => {
     const cw = Math.max(320, container.clientWidth || innerWidth), ch = Math.max(240, container.clientHeight || innerHeight);
@@ -65,13 +65,14 @@ export function createIslandMap(container: HTMLElement, o: IslandMapOptions = {}
   /** The picture on show: the cached sheet, the rings, the cross. One blit and a few strokes, and only when they change. */
   function paint() {
     if (!sheet) return;
-    const key = `${ringKey}@${hereId ?? ''}`;
+    // The cross to the nearest sheet pixel: standing still draws nothing again.
+    const [px, py] = sheet.proj.toCanvas(here.x, here.z), key = `${ringKey}@${Math.round(px)},${Math.round(py)}`;
     if (key === drawnKey) return;
     drawnKey = key;
     const g = view.getContext('2d')!;
     g.clearRect(0, 0, view.width, view.height);
     g.drawImage(sheet.canvas, 0, 0);
-    paintPencil(g, sheet, ringIds, hereId);
+    paintPencil(g, sheet, ringIds, here);
   }
 
   const api = {
@@ -86,11 +87,11 @@ export function createIslandMap(container: HTMLElement, o: IslandMapOptions = {}
       open = false; root.classList.remove('open'); root.setAttribute('aria-hidden', 'true'); o.onOpenChange?.(false);
     },
     toggle() { if (open) api.close(); else api.open(); },
-    /** The player's ground position and what the run holds; call a few times a second. Draws only when the rings or the cross change. */
+    /** The player's ground position and what the run holds; call a few times a second. Draws only when the rings change or the cross moves. */
     update(x: number, z: number, items?: Record<string, MapItem>) {
       const ids = ringedPlaceIds(items), key = idsKey(ids);
       if (key !== ringKey) { ringKey = key; ringIds = ids; }
-      hereId = placeAt(x, z)?.id;
+      here.x = x; here.z = z;
       if (!started && !disposed) { started = true; ensure(false); }
       if (open) paint();
     },

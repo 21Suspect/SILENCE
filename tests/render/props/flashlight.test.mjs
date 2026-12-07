@@ -6,7 +6,7 @@ import '../../helpers/register-ts-hooks.mjs';
 // The torch paints its own textures on canvases; a stand-in that swallows drawing is all it needs here.
 const context = new Proxy({}, { get: (_, key) => key === 'createRadialGradient' ? () => ({ addColorStop() {} }) : () => {}, set: () => true });
 globalThis.document = { createElement: () => ({ width: 0, height: 0, getContext: () => context }) };
-const { createFlashlight } = await import('../../../game/render/props/flashlight.ts');
+const { createFlashlight, installSoftNearLights, SOFT_DECAY, TORCH_NEAR } = await import('../../../game/render/props/flashlight.ts');
 
 const make = () => {
   const scene = new THREE.Scene(), camera = new THREE.PerspectiveCamera(69, 1.6, .075, 100), clicks = [];
@@ -71,4 +71,14 @@ test('a restarted night returns the scanned torch to its bench and clears its li
   assert.equal(torch.inspect().on, false);
   assert.deepEqual(torch.inspect().pickupPosition, seat.toArray());
   assert.equal(torch.pickUp(), true);
+});
+
+test('the torch falls off softly up close: its decay names d0, and three.js\'s own falloff takes it as 1/(d2 + d0 2)', () => {
+  const before = THREE.ShaderChunk.lights_pars_begin;
+  try {
+    assert.equal(installSoftNearLights(), true, 'three.js still words its distance falloff the way the patch expects');
+    assert.match(THREE.ShaderChunk.lights_pars_begin, /softNear >= 0\.0 \? 1\.0 \/ \( lightDistance \* lightDistance \+ softNear \* softNear \)/);
+    let light; make().scene.traverse(o => { if (o.isSpotLight) light = o; });
+    assert.equal(light.decay, SOFT_DECAY + TORCH_NEAR);
+  } finally { THREE.ShaderChunk.lights_pars_begin = before; }
 });

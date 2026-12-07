@@ -13,12 +13,14 @@
 import { spawn } from 'node:child_process';
 import fs from 'node:fs';
 import path from 'node:path';
+import { fileURLToPath } from 'node:url';
 
-const ROOT = path.resolve(path.dirname(new URL(import.meta.url).pathname), '../..');
+const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '../..');
 // SHOTS_PORT runs a second, separate headless Chrome (its own profile and tab), so two jobs can take stills without sharing a tab.
 const PORT = Number(process.env.SHOTS_PORT ?? 9333), OUT = path.join(ROOT, 'work/gfx/shots');
 const PROFILE = path.join(ROOT, PORT === 9333 ? 'work/.chrome-shots' : `work/.chrome-shots-${PORT}`);
-const CHROME = process.env.CHROME ?? '/Applications/Google Chrome.app/Contents/MacOS/Google Chrome';
+const WINDOWS = process.platform === 'win32';
+const CHROME = process.env.CHROME ?? (WINDOWS ? 'C:/Program Files/Google/Chrome/Application/chrome.exe' : '/Applications/Google Chrome.app/Contents/MacOS/Google Chrome');
 const arg = (name, fallback) => { const i = process.argv.indexOf(`--${name}`); return i < 0 ? fallback : process.argv[i + 1]; };
 const flag = name => process.argv.includes(`--${name}`);
 const url = arg('url', 'http://localhost:5173/'), [width, height] = arg('size', '1280x800').split('x').map(Number);
@@ -36,7 +38,7 @@ if (flag('stop')) {
 if (!await endpoint()) {
   fs.mkdirSync(PROFILE, { recursive: true });
   spawn(CHROME, ['--headless=new', `--remote-debugging-port=${PORT}`, '--remote-debugging-address=127.0.0.1', `--user-data-dir=${PROFILE}`,
-    `--window-size=${width},${height}`, '--use-angle=metal', '--ignore-gpu-blocklist', '--enable-gpu-rasterization', '--mute-audio',
+    `--window-size=${width},${height}`, `--use-angle=${WINDOWS ? 'd3d11' : 'metal'}`, '--ignore-gpu-blocklist', '--enable-gpu-rasterization', '--mute-audio',
     '--no-first-run', '--no-default-browser-check', '--disable-background-timer-throttling', '--disable-renderer-backgrounding', 'about:blank'],
   { detached: true, stdio: 'ignore' }).unref();
   for (let i = 0; i < 100 && !await endpoint(); i++) await sleep(100);
@@ -92,7 +94,8 @@ if (arg('eval')) { console.log(JSON.stringify(await evaluate(arg('eval')), null,
 const module = arg('module'), ids = (arg('ids', '') || '').split(',').filter(Boolean), tag = arg('tag', 'shot');
 const done = async () => { await evaluate(PARK).catch(() => {}); ws.close(); };
 if (!module || !ids.length) { console.log('ready; nothing asked (pass --module and --ids)'); await done(); process.exit(0); }
-const spec = `/@fs${path.resolve(ROOT, module)}?t=${Date.now()}`;
+// Vite's /@fs/ takes a POSIX path, or a Windows one with forward slashes (/@fs/E:/...).
+const spec = `/@fs/${path.resolve(ROOT, module).replaceAll(path.sep, '/').replace(/^\//, '')}?t=${Date.now()}`;
 fs.mkdirSync(OUT, { recursive: true });
 const ready = async () => { const t = Date.now(); while (!await evaluate('!!(window.__SILENCE__ && window.__WORLD__)').catch(() => false)) { if (Date.now() - t > 90000) throw new Error('the game did not come back'); await sleep(250); } };
 for (const id of ids) {

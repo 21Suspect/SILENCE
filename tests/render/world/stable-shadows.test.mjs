@@ -71,3 +71,11 @@ test('the limit tightens as the sun gets lower and as the map gets coarser or fi
  const perSecond=(.25*Math.PI/180)/sunTurnLimit(72/4096,.8);
  assert.ok(perSecond>10&&perSecond<40,String(perSecond));
 });
+
+test('the blended sun shadow is drawn only when flagged: another light\'s shadow pass leaves its two slots alone', () => {
+  const sun = new THREE.DirectionalLight();
+  sun.shadow.autoUpdate = false;
+  createStableSunShadow(sun, 4096, () => true, new THREE.LightProbe());
+  // three.js redraws a light's map in any shadow pass unless autoUpdate is off; the torch's redraws wiped the slot in use.
+  assert.equal(sun.shadow.autoUpdate, false);
+});

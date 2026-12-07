@@ -50,7 +50,8 @@ const glows = new Set<THREE.MeshStandardMaterial>();
 // The uniform reads its value as it is uploaded, so the developer tab's lamp knob (core/light-tuning.ts) applies at once; the
 // globes' glow follows it the first frame they are drawn after a change.
 // 1.4 (it was 2.5): against moonlight the lantern-lit room was the brightest thing in the night by far and its open door a glare.
-let lampCandela = 1.4, glowVersion = -1;
+// .7: the exposure no longer drops a stop indoors at night (final-image.ts exposureOf), so the lamp gives up that stop itself.
+let lampCandela = .7, glowVersion = -1;
 export const PROP_LAMP = {
   candela: { get value() {
     if (glowVersion !== lightTuningVersion) { glowVersion = lightTuningVersion; for (const m of glows) m.emissiveIntensity = lampCandela * LIGHT_TUNING.lamps * GLOW_PER_CANDELA; }
@@ -70,12 +71,19 @@ export function setPropLamp(candela: number) {
  * do not, and without this a backpack on the bed took the full blue sky's light and glowed pale in a dim room. In the room's
  * box they take the same share of the sky as a closed room (tiled.py INDOOR_AMBIENT) and the lamp's light as a plain
  * point (they are near it, and nothing in the room shadows it much). One room for now: the cabin's.
+ *
+ * The fill: the exposure is one for indoors and out (final-image.ts exposureOf), and a room that takes .16 of the sky reads 2.6
+ * stops darker than the clearing outside it. The eye used to be lifted 2.4 stops indoors by day for that, which made the window
+ * glare and the step outside go dark; now the room's sky light itself is lifted by day instead (2 ** (2.4 x daylight)), on its
+ * own surfaces too (`own`, a prop with the room's sky baked in), so the window and the door show the day as it is outside.
  */
 export const PROP_ROOM = {
   toLocal: { value: new THREE.Matrix4() }, min: { value: new THREE.Vector3() }, max: { value: new THREE.Vector3() },
-  lamp: { value: new THREE.Vector3() }, on: { value: 0 },
+  lamp: { value: new THREE.Vector3() }, on: { value: 0 }, fill: { value: 1 },
 };
-const INDOOR_AMBIENT = .16;
+const INDOOR_AMBIENT = .16, ROOM_FILL_STOPS = 2.4;
+/** The room's daylight fill (see PROP_ROOM), 0 at night to 1 by day. */
+export function setRoomFill(daylight: number) { PROP_ROOM.fill.value = 2 ** (ROOM_FILL_STOPS * Math.min(1, Math.max(0, daylight))); }
 /** Set the room: `toLocal` takes world positions into the prop's frame, where it spans `min` to `max`; `lamp` is in world metres. */
 export function setPropRoom(toLocal: THREE.Matrix4, min: readonly number[], max: readonly number[], lamp?: THREE.Vector3) {
   PROP_ROOM.toLocal.value.copy(toLocal); PROP_ROOM.min.value.fromArray(min); PROP_ROOM.max.value.fromArray(max);
@@ -114,17 +122,24 @@ const SHIFT_VERTEX = `
   }`;
 const ROOM_FRAGMENT = `
   {
-    // Inside the room's box (soft over its last 15 cm), the sky is mostly shut out and the lamp lights it.
+    // Inside the room's box (soft over its last 15 cm), the sky is mostly shut out and the lamp lights it. The room's own
+    // surfaces lie on the box (its walls' inner faces, its floor): for them the box reaches 20 cm further, short of the walls'
+    // outer faces (a log, 24 cm, further out), and an upward face above the wall plate is the roof's outside, not the room.
     vec3 local = ( uRoomToLocal * vec4( vPropWorld, 1. ) ).xyz;
-    vec3 box = smoothstep( uRoomMin, uRoomMin + .15, local ) * ( 1. - smoothstep( uRoomMax - .15, uRoomMax, local ) );
+    vec3 roomLo = uRoomMin - .2 * uRoomOwn, roomHi = uRoomMax + .2 * uRoomOwn;
+    vec3 box = smoothstep( roomLo, roomLo + .15, local ) * ( 1. - smoothstep( roomHi - .15, roomHi, local ) );
     float inside = box.x * box.y * box.z * uRoomOn;
+    inside *= 1. - uRoomOwn * smoothstep( .2, .5, inverseTransformDirection( normal, viewMatrix ).y ) * smoothstep( 2.5, 2.6, local.y - uRoomMin.y );
     // A door leaf's face that looks into its building (see doorLeafMaterial): indoors wherever the leaf stands, shut in the
     // doorway (outside the room's box) or swung in. Its edges and the outer face keep the open sky.
     float leafIn = smoothstep( .3, .7, vLeafSide * uLeafSide );
     float lampLit = max( inside, leafIn * uLeafLamp );
     inside = max( inside, leafIn );
-    reflectedLight.indirectDiffuse *= mix( 1., ${INDOOR_AMBIENT.toFixed(2)}, inside );
-    reflectedLight.indirectSpecular *= mix( 1., ${INDOOR_AMBIENT.toFixed(2)}, inside );
+    // Its own surfaces have the room's share of the sky baked in (tiled.py INDOOR_AMBIENT) and its lamp too: only the fill.
+    float roomSky = mix( ${INDOOR_AMBIENT.toFixed(2)}, 1., uRoomOwn ) * uRoomFill;
+    reflectedLight.indirectDiffuse *= mix( 1., roomSky, inside );
+    reflectedLight.indirectSpecular *= mix( 1., roomSky, inside );
+    lampLit *= 1. - uRoomOwn;
     vec3 toLamp = uRoomLamp - vPropWorld;
     float lampDistance = max( dot( toLamp, toLamp ), .04 );
     vec3 lampDirection = normalize( ( viewMatrix * vec4( toLamp, 0. ) ).xyz );
@@ -137,10 +152,11 @@ export function patchInterior(material: THREE.MeshStandardMaterial) {
     before?.call(material, shader, renderer);
     interior(shader, material);
   };
-  material.customProgramCacheKey = () => `${key.call(material)}|silence-room-v3`;
+  material.customProgramCacheKey = () => `${key.call(material)}|silence-room-v4`;
   material.needsUpdate = true;
 }
-function interior(shader: THREE.WebGLProgramParametersWithUniforms, material: THREE.Material) {
+function interior(shader: THREE.WebGLProgramParametersWithUniforms, material: THREE.Material, own = 0) {
+  shader.uniforms.uRoomOwn = { value: own }; shader.uniforms.uRoomFill = PROP_ROOM.fill;
   const leaf = material.userData.leaf as { side: number; lamp: number } | undefined;
   shader.uniforms.uLeafSide = { value: leaf?.side ?? 0 }; shader.uniforms.uLeafLamp = { value: leaf?.lamp ?? 0 };
   shader.uniforms.uRoomToLocal = PROP_ROOM.toLocal; shader.uniforms.uRoomMin = PROP_ROOM.min; shader.uniforms.uRoomMax = PROP_ROOM.max;
@@ -156,7 +172,7 @@ varying float vLeafSide;
 uniform float uLeafSide,uLeafLamp;
 uniform mat4 uRoomToLocal;
 uniform vec3 uRoomMin,uRoomMax,uRoomLamp;
-uniform float uRoomOn;
+uniform float uRoomOn,uRoomOwn,uRoomFill;
 ${shader.fragmentShader.includes('uLampCandela;') ? '' : 'uniform float uLampCandela;\nuniform vec3 uLampColour;'}`)
     // After the lights, not at the occlusion chunk: a library material's own patch expands that chunk first, and the room's
     // light then never reached a library-textured leaf (the cabin's door kept the open sky and ignored the lantern).
@@ -213,12 +229,11 @@ function patch(material: THREE.MeshStandardMaterial, vary: number, lampMax: numb
       .replace('#include <aomap_fragment>', THREE.ShaderChunk.aomap_fragment.replace('texture2D( aoMap, vAoMapUv ).r',
         'propMacro.r * mix( 1., texture2D( roughnessMap, vRoughnessMapUv ).r, .8 )'));
   };
-  // Loose library-textured things (a door leaf) take the room's light; a prop with its own baked lamp (the cabin) already has it.
-  if (!lampMax) {
-    const own = material.onBeforeCompile;
-    material.onBeforeCompile = (shader, renderer) => { own.call(material, shader, renderer); interior(shader, material); };
-  }
-  material.customProgramCacheKey = () => `silence-prop-library-v5-${lampMax ? 'lit' : 'room'}`;
+  // Loose library-textured things (a door leaf) take the room's light; a prop with its own baked lamp (the cabin) already has it
+  // and takes only the room's daylight fill (see PROP_ROOM).
+  const own = material.onBeforeCompile;
+  material.onBeforeCompile = (shader, renderer) => { own.call(material, shader, renderer); interior(shader, material, lampMax ? 1 : 0); };
+  material.customProgramCacheKey = () => `silence-prop-library-v6-${lampMax ? 'lit' : 'room'}`;
 }
 
 /**

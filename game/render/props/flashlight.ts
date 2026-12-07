@@ -12,7 +12,27 @@ const TORCH_MODEL = '/torch/small-plastic-torch.glb';
  * clipped there; the tone curve's shoulder keeps the creature bright (its mean only fell from 137 to 128 of 255), the ground darkens
  * more. The ground at your feet still burns, as it does.
  */
-export const TORCH_CANDELA = 8.4;
+export const TORCH_CANDELA = 6.5;
+/**
+ * The flashbang (2026-12-06): with the exposure fixed (final-image.ts exposureOf, 90 at night) nothing closes for the torch, and a
+ * point source's 1/d2 put a wall or the ground at 1 m a hundred times brighter than a trunk at 10 m: 50 to 70 times white once
+ * exposed, a screenful of it fed to the bloom at its ceiling. Every turn of the head that swept the beam across something near
+ * flashed the picture white. The torch's light falls off as I / (d2 + d0 2) instead: physical beyond d0, levelling to I / d0 2
+ * inside it. d0 5.5 m with 6.5 cd (TORCH_CANDELA, was 8.4 at 1/d2): at night arm's length exposes to about 1.8 (bright, under
+ * the tone curve's shoulder), 10 m to .43, 20 m to .13; near against 10 m is 4 to 1, not 100.
+ */
+export const TORCH_NEAR = 5.5;
+/** three.js reads a light's `decay` as the exponent of its distance; at SOFT_DECAY and above it means d0 = decay - SOFT_DECAY instead. */
+export const SOFT_DECAY = 10;
+/** Patch three.js's distance falloff for soft-near lights (see TORCH_NEAR). Before the first material is compiled. */
+export function installSoftNearLights() {
+  const physical = 'float distanceFalloff = 1.0 / max( pow( lightDistance, decayExponent ), 0.01 );';
+  const source = THREE.ShaderChunk.lights_pars_begin;
+  if (!source.includes(physical)) { console.warn("SILENCE: the soft torch falloff did not find three.js's distance falloff; the torch flashes white up close."); return false; }
+  THREE.ShaderChunk.lights_pars_begin = source.replace(physical, `float softNear = decayExponent - ${SOFT_DECAY.toFixed(1)};
+	float distanceFalloff = softNear >= 0.0 ? 1.0 / ( lightDistance * lightDistance + softNear * softNear ) : 1.0 / max( pow( lightDistance, decayExponent ), 0.01 );`);
+  return true;
+}
 
 function disposeModel(model: THREE.Object3D) {
   const materials = new Set<THREE.Material>();
@@ -95,8 +115,8 @@ export function createFlashlight(scene:THREE.Scene,camera:THREE.PerspectiveCamer
   for(const [at,v] of [[0,255],[.05,250],[.085,234],[.105,236],[.14,186],[.19,138],[.25,110],[.33,90],[.45,74],[.6,62],[.75,48],[.88,30],[.96,12],[1,0]] as const)gradient.addColorStop(at,`rgb(${v},${v},${v})`);
   bc.fillStyle=gradient;bc.fillRect(0,0,256,256);
   const cookie=new THREE.CanvasTexture(beamCanvas);cookie.colorSpace=THREE.SRGBColorSpace;
-  // Physical falloff (decay 2): at 1.35 a wall at 30 m was lit nearly as hard as one at 10. How bright: TORCH_CANDELA.
-  const light=new THREE.SpotLight(0xfff0dc,0,45,.95,.5,2);light.map=cookie;light.castShadow=true;light.shadow.autoUpdate=false;light.shadow.mapSize.set(1024,1024);light.shadow.camera.near=.06;light.shadow.bias=-.00002;light.shadow.normalBias=.015;
+  // Physical beyond 5.5 m and soft inside it (TORCH_NEAR); at decay 1.35 a wall at 30 m was lit nearly as hard as one at 10.
+  const light=new THREE.SpotLight(0xfff0dc,0,45,.95,.5,SOFT_DECAY+TORCH_NEAR);light.map=cookie;light.castShadow=true;light.shadow.autoUpdate=false;light.shadow.mapSize.set(1024,1024);light.shadow.camera.near=.06;light.shadow.bias=-.00002;light.shadow.normalBias=.015;
   // On the water's far reflection layer too (river.ts), so the reflected land keeps the main view's set of lights.
   light.layers.enable(3);
   // The spot stays in the scene when the torch is off, at zero intensity (light-guards.ts skips it per pixel), like the street lamps'

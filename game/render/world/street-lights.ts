@@ -24,7 +24,7 @@ export const LAMP = {
   maxLights: 3, reach: 16, range: 110, hold: 5,
   /** Candela at full, and the cone's half angle. 170 cd is a real sodium lamp (8 lux on the road), seven stops over the moonlit
    *  wood the night exposure is set for: the eye had to close round it and the wood went black. The eye now stays near the night's
-   *  rest (final-image.ts eyeExposure), so the lamp is set to read as a bright, failing old lamp at that exposure instead. */
+   *  rest (final-image.ts exposureOf), so the lamp is set to read as a bright, failing old lamp at that exposure instead. */
   // 10 (it was 16): a pool of sodium light under each lamp that reads against the moonlit road instead of blinding beside it.
   candela: 10, angle: 1.18,
 } as const;
