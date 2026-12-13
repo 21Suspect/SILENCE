@@ -3,6 +3,9 @@ import { perfOn } from '../../core/perf-flags';
 import * as THREE from 'three';
 import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js';
 import { solidContact, type SolidCollider } from '../../sim/world/collision';
+import { createTorchHand } from './hand-pose';
+import { warmGloves } from './field-glove';
+import { patchHandSpill } from './hand-spill';
 
 const TORCH_MODEL = '/torch/small-plastic-torch.glb';
 /**
@@ -56,6 +59,7 @@ export function createFlashlight(scene:THREE.Scene,camera:THREE.PerspectiveCamer
   const yaw=.22,seat=new THREE.Vector3(-18+.6*Math.cos(yaw)-.36*Math.sin(yaw),heightAt(-18,-46)+.02+.60,-46-.6*Math.sin(yaw)-.36*Math.cos(yaw));
   const group=new THREE.Group();group.name='Bench flashlight';group.position.copy(seat);scene.add(group);
   group.rotation.y = 1.1;
+  const hand=createTorchHand(scene,camera);
 
   const inBrowser = typeof window !== 'undefined';
   const beamOrigin = new THREE.Vector3(0, 0, -.125);
@@ -63,7 +67,7 @@ export function createFlashlight(scene:THREE.Scene,camera:THREE.PerspectiveCamer
   let lens: THREE.MeshStandardMaterial | undefined;
   let modelBottom = 0, benchClearance = .60 - (.51 + .035 / 2);
   let disposed = false;
-  let owned=false,on=false,wanted=false,equip=0,lastUpdate=performance.now();
+  let owned=false,on=false,wanted=false,equip=0,press=0,lastUpdate=performance.now();
 
   function restOnBench() {
     group.position.copy(seat);
@@ -97,7 +101,7 @@ export function createFlashlight(scene:THREE.Scene,camera:THREE.PerspectiveCamer
           material.forceSinglePass = true;
           material.emissive.setHex(0xffe4bd);
           material.emissiveIntensity = 0;
-        }
+        } else if(material instanceof THREE.MeshStandardMaterial) patchHandSpill(scene,material,'torch');
       });
       group.add(model);
       if (!owned) restOnBench();
@@ -149,12 +153,14 @@ export function createFlashlight(scene:THREE.Scene,camera:THREE.PerspectiveCamer
     wanted = !wanted;
     if (!wanted && on) {
       on = false;
+      press = 1;
       click();
     }
     return true;
   }
   return {
     light,
+    warmHands:()=>warmGloves(scene,camera),
     interact(pickupOnly=false){return owned ? !pickupOnly && toggle() : canPick() && pickUp();},
     // WORLD_V2 only: game/render/props/interaction.ts owns the pickup prompt, so pickup and switch are separate calls
     // here instead of interact()'s combined silent behaviour, and the rebuilt cabin can relocate the bench.
@@ -169,30 +175,39 @@ export function createFlashlight(scene:THREE.Scene,camera:THREE.PerspectiveCamer
     canPickNow(){return !owned&&canPick();},
     pickUp,
     toggle,
-    update(time:number,speed:number){
+    update(time:number,_speed:number,handsHidden=false,headlamp=false){
       const now=performance.now(),dt=Math.min((now-lastUpdate)/1000,.05);lastUpdate=now;
       equip=THREE.MathUtils.clamp(equip+(wanted?1:-1)*dt/0.48,0,1);
       const raised=equip*equip*(3-2*equip);
-      if(owned&&wanted&&equip===1&&!on){on=true;click();}
-      group.visible=!owned||equip>0;
-      if(owned){group.position.set(Math.min(.24,camera.aspect*.18),-.26-(1-raised)*.65,-.48+(1-raised)*.2);group.position.y+=Math.sin(time*7)*Math.min(speed,2)*.003;group.position.applyQuaternion(camera.quaternion).add(camera.position);group.quaternion.copy(camera.quaternion);group.rotateX(-(1-raised)*.6);}
+      press=Math.max(0,press-dt/.16);
+      if(!handsHidden&&owned&&wanted&&equip===1&&!on){on=true;press=1;click();}
+      const lit=owned&&on&&!handsHidden;
+      scene.userData.flashlight=lit?light:null;
+      // The unlit torch hangs beside the thigh. Free both hands when riding
+      // or assisting another hiker and keep the switch state on the head strap.
+      const strapped=headlamp||!!camera.userData.handPose?.mounted;
+      group.visible=!owned||(!handsHidden&&!strapped);
+      const thumb=wanted&&!on ? THREE.MathUtils.smoothstep(equip,.77,.99) : THREE.MathUtils.smoothstep(press,0,1);
+      hand.update(owned&&group.visible?group:undefined,time,camera.userData.handPose?.reduced?(lit?1:0):raised,thumb);
       // The developer tab's lighting knobs (core/light-tuning.ts) scale brightness, cone and reach; all 1 by default.
-      const lit=owned&&on;
       light.visible=lit||steady();light.intensity=lit?TORCH_CANDELA*LIGHT_TUNING.torch:0;light.angle=Math.min(1.5,.95*LIGHT_TUNING.torchCone);light.distance=45*LIGHT_TUNING.torchReach;
       if (lens) lens.emissiveIntensity = lit ? 1.8 : 0;
       camera.getWorldDirection(direction);
       // Emit just beyond the physical lens, not from behind the torch housing.
       // That avoids lighting its own barrel into a distracting white silhouette.
-      light.position.copy(beamOrigin).applyQuaternion(group.quaternion).add(group.position);
+      // When both arms support another hiker the same light rides just above the eyes.
+      if(strapped&&owned)light.position.set(0,.06,-.035).applyQuaternion(camera.quaternion).add(camera.position);
+      else light.position.copy(beamOrigin).applyQuaternion(group.quaternion).add(group.position);
       light.target.position.copy(camera.position).addScaledVector(direction,16);light.target.updateMatrixWorld();
-      scene.userData.flashlight=lit?light:null;
     },
     /** A restarted night: the torch lies on its bench again, switched off. */
     reset(){
-      owned=false;wanted=false;on=false;equip=0;lastUpdate=performance.now();
+      owned=false;wanted=false;on=false;equip=press=0;lastUpdate=performance.now();
+      scene.userData.flashlight=null;
+      hand.update(undefined,0,0);
       group.name='Bench flashlight';restOnBench();group.rotation.set(0,1.1,0);group.visible=available();
       group.traverse(o=>{if(o instanceof THREE.Mesh)o.castShadow=!(o.material instanceof THREE.MeshStandardMaterial&&o.material===lens);});
-      light.visible=steady();light.intensity=0;if(lens)lens.emissiveIntensity=0;scene.userData.flashlight=null;
+      light.visible=steady();light.intensity=0;if(lens)lens.emissiveIntensity=0;
     },
     /** Dev capture only: skip the pickup and raise the torch immediately. */
     devEquip(){if(owned||pickUp()){wanted=true;equip=1;}},
@@ -207,6 +222,7 @@ export function createFlashlight(scene:THREE.Scene,camera:THREE.PerspectiveCamer
     dispose() {
       disposed = true;
       scene.remove(group, light, light.target);
+      hand.dispose();
       if (model) disposeModel(model);
       cookie.dispose();
       light.dispose();

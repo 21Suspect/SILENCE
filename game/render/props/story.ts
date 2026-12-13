@@ -3,6 +3,7 @@ import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
 import { RoundedBoxGeometry } from 'three/addons/geometries/RoundedBoxGeometry.js';
 import { createRockGeometry, createRockMaterial, createWeatheredWoodMaterial } from '../world/surfaces';
 import { varyDirectionalTexture } from '../world/texture-variation';
+import { barkMap as loadBark } from '../world/bark-maps';
 import type { SolidCollider } from '../../sim/world/collision';
 import { WORLD_V2 } from '../../sim/world/world-flags';
 import { structureClearance, vegetationExclusion } from '../../sim/world/world';
@@ -137,9 +138,8 @@ export function createStory(scene: THREE.Scene, heightAt: (x: number, z: number)
   }
 
   const loader = new THREE.TextureLoader();
-  const barkMap = loader.load('/textures/bark-diff.jpg'); barkMap.colorSpace = THREE.SRGBColorSpace;
-  const barkNormal = loader.load('/textures/bark-normal.jpg');
-  for (const t of [barkMap, barkNormal]) { t.wrapS = t.wrapT = THREE.RepeatWrapping; t.repeat.set(.7, 2.2); t.anisotropy = 8; textures.push(t); }
+  const barkMap = loadBark(scene, loader, 'diff'), barkNormal = loadBark(scene, loader, 'normal');
+  for (const t of [barkMap, barkNormal]) { t.repeat.set(.7, 2.2); textures.push(t); }
   const bark = new THREE.MeshStandardMaterial({ map: barkMap, normalMap: barkNormal, normalScale: new THREE.Vector2(.7, .7), color: 0xc7cbb9, roughness: .94 });
   varyDirectionalTexture(bark);
   materials.push(bark);

@@ -1,4 +1,4 @@
-import { channelOffset, treeDensity } from '../../sim/world/world-noise';
+import { treeDensity } from '../../sim/world/world-noise';
 import * as THREE from 'three';
 import type { FarShadow } from '../world/far-shadow';
 import type { createCollisionWorld } from '../../sim/world/collision';
@@ -7,8 +7,9 @@ import { createPois } from './pois';
 import { createDoors } from './doors';
 import { doorTestPlacements } from '../../dev/door-test';
 import { createInteraction } from './interaction';
-import { createObjectivesRuntime } from './objectives-runtime';
+import { createObjectivesRuntime, type FirstAidOptions } from './objectives-runtime';
 import { createPartGlint } from './part-glint';
+import { CASE_BED } from './salvage-models';
 import { createContainers } from './containers';
 import { createLandingPad } from './landing-pad';
 import { createHelicopter } from './helicopter';
@@ -20,14 +21,22 @@ import { createRunAudio } from '../../audio/helicopter-audio';
 import { worldColliders } from './pois';
 import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js';
 import { placeParts, partsToItems } from '../../sim/run/parts';
+import { salvage } from '../../sim/run/salvage';
+import { createEscapeStations } from './escape-stations';
+import { SKIFF } from '../../sim/world/field-sites';
 import { WORLD_SEED } from '../../sim/world/world-flags';
 import { boardLines, BOARD_HOW } from '../../sim/objectives/objective-text';
+import { GEAR, routeOf } from '../../sim/objectives/guide';
+import { foundInCases } from '../../sim/run/field-cases';
+import type { RoutePicker } from '../../ui/routes';
 import { setPropRoom, patchInterior, dressProp } from './prop-materials';
 import { initialState } from '../../sim/objectives/objectives';
 import { createAmbientLife, type Roost } from '../world/ambient-life';
+import { createCabinDressing } from './cabin-dressing';
+import { perfOn } from '../../core/perf-flags';
 import { createLadderClimber, ladderAim, ladderReachable } from '../../sim/player/ladders';
 import { POI_PLACEMENTS, SCATTER_PLACEMENTS, LAIR_ID, placeLocal } from '../../sim/world/world-layout';
-import type { ObjectiveEvent, Slot } from '../../sim/objectives/objectives';
+import type { ObjectiveAction, ObjectiveEvent, Slot } from '../../sim/objectives/objectives';
 import { createPowerLines } from '../world/power-lines';
 import { createWaterSplash } from '../world/water-splash';
 import { createStreetLights } from '../world/street-lights';
@@ -36,8 +45,18 @@ import { NOISE } from '../../sim/noise/noise-scale';
 import worldAssets from '../../data/world-assets.json';
 
 export type WorldV2Options = {
+  routes?: RoutePicker;
+  reading?: (open: boolean) => void;
+  localPlayer?: string;
+  firstAid?: FirstAidOptions;
+  submit?: (action: ObjectiveAction) => boolean;
+  doorRequest?: (door: { id: string; bar?: boolean; open?: boolean }) => boolean;
+  onReplay?: () => void;
+  watch?: (hours: number) => void;
+  reducedMotion?: () => boolean;
   /** The name of the interact key as the player has bound it, for prompts such as "E to open". */
   interactKey?: () => string;
+  breath?: { held(): boolean; label(): string };
   scene: THREE.Scene; camera: THREE.PerspectiveCamera; container: HTMLElement;
   heightAt: (x: number, z: number) => number;
   /** The island-wide sun shadow (far-shadow.ts), for the props past the sun's own map. */
@@ -65,9 +84,8 @@ export type WorldV2Options = {
   onGeneratorPull?: (at: { x: number; y: number; z: number }, caught: boolean, pull: number) => void;
   onMachine?: (id: string, at: { x: number; y: number; z: number } | undefined, kind: 'generator' | 'helicopter') => boolean | void;
 };
-export type WorldV2Frame = { dt: number; time: number; player: THREE.Vector3; darkness: number; active: boolean; simulate: boolean };
+export type WorldV2Frame = { dt: number; time: number; player: THREE.Vector3; darkness: number; active: boolean; simulate: boolean; work?: boolean; handsHidden?: boolean };
 
-const smooth = (x: number, a: number, b: number) => { const t = Math.min(1, Math.max(0, (x - a) / (b - a))); return t * t * (3 - 2 * t); };
 export type NoiseEvent = Extract<ObjectiveEvent, { type: 'noise' }>;
 
 /** A running generator is a standing lure: 150 m (the noise scale's generator row), kept up, every few seconds, from where it stands. */
@@ -122,8 +140,21 @@ export function bedPlan() {
   const [bedX, bedZ] = placeLocal(cabin, bed.x, bed.z), [midX, midZ] = placeLocal(cabin, mid[0], mid[1]);
   return { x: bedX, z: bedZ, top: bed.maxY, stand: { x: standX, z: standZ, yaw: Math.atan2(-(midX - standX), -(midZ - standZ)) } };
 }
-/** Where the player wakes each dawn: standing by the bed, facing into the room (the cabin door if the model has no bed). */
-export function bedWakePoint() { return bedPlan()?.stand ?? cabinWakePoint(); }
+// In the cabin model's frame. Three free spots around the table leave the
+// doorway, chest and backpack clear. Keep the host by the bed, visible to
+// their friends, and use stable room slots so a departure never moves anyone.
+const guestSpots = [[-1.27, .03], [.78, 1.24], [-.91, -1.61]] as const;
+export function bedWakePoint(slot = 0) {
+  const bed = bedPlan()?.stand;
+  if (!bed) return cabinWakePoint();
+  const spot = guestSpots[slot - 1];
+  if (!spot) return bed;
+  const cabin = POI_PLACEMENTS.find(p => p.id === 'cabin')!;
+  const [x, z] = placeLocal(cabin, spot[0], spot[1]);
+  // Look across the table, slightly towards the foot of the bed.
+  const [tx, tz] = placeLocal(cabin, 1.38, -.46);
+  return { x, z, yaw: Math.atan2(x - tx, z - tz) };
+}
 /** Where a caught player wakes: on the ground just out from the cabin door, facing it. */
 export function cabinWakePoint() {
   const cabin = POI_PLACEMENTS.find(p => p.id === 'cabin');
@@ -148,8 +179,14 @@ export function createWorldV2(o: WorldV2Options) {
   const powerLines = createPowerLines(o.scene, o.heightAt);
   // Lamps along the road come on at dusk (game/render/world/street-lights.ts); none of them exist until the layout places `streetlight-*`.
   const partGlint = createPartGlint({ scene: o.scene, camera: o.camera, collisions: o.collisions, heightAt: o.heightAt, // parts lying out twinkle in the torch's sweep
-    locate: it => it.at ? { x: it.at.x, y: it.at.y ?? o.heightAt(it.at.x, it.at.z), z: it.at.z } : it.hook && it.poiId ? pois.hook(it.poiId, it.hook) : undefined });
-  const streetLights = createStreetLights({ scene: o.scene, pois, placements: SCATTER_PLACEMENTS });
+    locate: it => {
+      if (it.at) {
+        const lift = ['cord', 'patch', 'belt', 'wheel'].includes(it.kind) ? CASE_BED : 0;
+        return { x: it.at.x, y: it.at.y ?? o.heightAt(it.at.x, it.at.z) + lift, z: it.at.z };
+      }
+      return it.hook && it.poiId ? pois.hook(it.poiId, it.hook) : undefined;
+    } });
+  const streetLights = createStreetLights({ scene: o.scene, pois, placements: SCATTER_PLACEMENTS, steady: perfOn('steadyStreetLights') });
   const spray = createWaterSplash(o.scene, (x, z) => { const y = riverSurfaceAt(x, z); return y ?? waterHeightAt(z) - 9; });
   let wet = false, wetDistance = 0, lastX = 0, lastZ = 0, lastT = 0, humIn = GENERATOR_HUM.every;
   o.collisions.replace('pois', pois.solidColliders);
@@ -162,7 +199,7 @@ export function createWorldV2(o: WorldV2Options) {
   const bench = pois.hook('cabin', 'bench');
   if (bench) o.flashlight.setSeat(bench); else console.warn('SILENCE: cabin has no "bench" hook; the flashlight stays at its old seat.');
   const unregisterTorch = interaction.register({
-    id: 'flashlight', position: new THREE.Vector3().fromArray(o.flashlight.inspect().pickupPosition), label: 'Left click to pick up',
+    id: 'flashlight', position: new THREE.Vector3().fromArray(o.flashlight.inspect().pickupPosition), label: 'Left click to take the flashlight',
     enabled: () => o.flashlight.available && !o.flashlight.owned, activate: () => { o.flashlight.pickUp(); },
   });
 
@@ -170,7 +207,14 @@ export function createWorldV2(o: WorldV2Options) {
   const layout = placeParts(POI_PLACEMENTS, { seed: WORLD_SEED, lairId: LAIR_ID });
   const audio = createRunAudio();
   audio.onMachine(o.onMachine);
-  const objectives = createObjectivesRuntime({ scene: o.scene, camera: o.camera, heightAt: o.heightAt, pois, interaction, newState: () => initialState(partsToItems(layout)) });
+  const objectives = createObjectivesRuntime({ scene: o.scene, camera: o.camera, heightAt: o.heightAt, pois, interaction,
+    localPlayer: o.localPlayer, submit: o.submit, boat: SKIFF, breath: o.breath, firstAid: o.firstAid, waterAt: riverSurfaceAt,
+    newState: () => {
+      const gear = partsToItems(layout);
+      return initialState({ ...gear, ...salvage(POI_PLACEMENTS, WORLD_SEED, gear) });
+    } });
+  const stations = createEscapeStations(o.scene, pois, objectives, interaction, audio, o.heightAt);
+  o.collisions.replace('stations', stations.solids);
   const seats = new Map(pois.seats().map(q => [q.id, q]));
   // The cabin's room: pickups and the door leaf inside it take its dim sky and its lantern's light (prop-materials.ts).
   {
@@ -184,8 +228,10 @@ export function createWorldV2(o: WorldV2Options) {
 
   // Doors (game/render/props/doors.ts): every `doors` entry of a placed asset becomes a hinged leaf with its own collider and prompt. Opening or shutting one is a
   // small noise for the creature, from its handle. Without any `doors` in world-assets.json this is empty and does nothing.
-  const doors = createDoors({ pois, collisions: o.collisions, interaction, barrable: placement => placement === 'cabin', indoors: (x, z) => indoorsAt(x, z),
-    onNoise: e => objectives.emit({ type: 'noise', loudness: e.loudness, source: 'door', x: e.x, z: e.z }) });
+  const doors = createDoors({ pois, collisions: o.collisions, interaction, request: o.doorRequest, barrable: placement => placement === 'cabin', indoors: (x, z) => indoorsAt(x, z),
+    // The Listener's own crash is heard through encounters.ts. Reporting it as a
+    // player's door interaction would give away a silent hiker behind the bar.
+    onNoise: e => { if (!e.forced) objectives.emit({ type: 'noise', loudness: e.loudness, source: 'door', x: e.x, z: e.z }); } });
   // The bed: look at it and the interact key sleeps till dawn, if the engine says the night allows it.
   const bed = bedPlan(), bedSeat = pois.seats().find(q => q.id === 'cabin');
   const unregisterBed = bed && o.onSleep ? interaction.register({
@@ -205,6 +251,7 @@ export function createWorldV2(o: WorldV2Options) {
     void new GLTFLoader().loadAsync(chestModel.def.url).then(async gltf => {
       if (disposedWorld) return;
       await dressProp(gltf.scene);
+      if (disposedWorld) return;
       gltf.scene.traverse(x => { if (x instanceof THREE.Mesh) { x.castShadow = true; x.receiveShadow = true; for (const m of Array.isArray(x.material) ? x.material : [x.material]) if (m instanceof THREE.MeshStandardMaterial) patchInterior(m); } });
       gltf.scene.name = 'Cabin chest'; gltf.scene.position.set(chest.x, chest.y, chest.z); gltf.scene.rotation.y = chest.yaw; o.scene.add(gltf.scene); chestObject = gltf.scene;
     }, () => { console.warn(`SILENCE: the chest (${chestModel.def.url}) could not load.`); });
@@ -219,18 +266,66 @@ export function createWorldV2(o: WorldV2Options) {
   // The board at the cabin lists the helicopter's parts (objective-text.ts boardLines); read it with the interact key.
   const interactCode = () => { const k = o.interactKey?.() ?? 'E'; return /^[A-Za-z]$/.test(k) ? `Key${k.toUpperCase()}` : 'KeyE'; };
   // The map on both boards is this run's own layout, hung over the baked poster (board-map.ts), and the board panel shows it too.
-  const boardMaps = createBoardMaps({ pois, boards: [CABIN_BOARD_ID, 'trailhead-board'], ringBoard: CABIN_BOARD_ID, items: () => objectives.state.items });
-  const boardPanel = createBoardPanel(o.container, { map: () => boardMaps.canvas(), lines: () => boardLines(objectives.state), how: () => BOARD_HOW, onOpen: () => { objectives.dispatch({ type: 'read-board', player: objectives.localPlayer }); }, closeKeys: () => [interactCode(), 'KeyE', 'Escape'] });
+  const route = () => o.routes?.current() ?? 'helicopter';
+  const boardMaps = createBoardMaps({ pois, boards: [CABIN_BOARD_ID, 'trailhead-board'], ringBoard: CABIN_BOARD_ID,
+    items: () => Object.fromEntries(Object.entries(foundInCases(objectives.state.items, objectives.state.searched))
+      .filter(([, i]) => routeOf(i.kind) === route())) });
+  const boardPanel = createBoardPanel(o.container, {
+    routes: o.routes, map: () => boardMaps.canvas(),
+    lines: () => route() === 'helicopter' ? boardLines(objectives.state) : (route() === 'boat' ? ['patch', 'cord'] : ['belt', 'wheel']).map(id => {
+      const item = objectives.state.items[id];
+      return GEAR[item.kind] + ': ' + (item.status === 'world' ? item.at?.y !== undefined ? 'dropped' :
+        item.inCase && objectives.state.searched?.includes(item.inCase) ? 'found' : 'missing' : item.status === 'used' ? 'fitted' : item.bank ?? 'carried');
+    }),
+    how: () => route() === 'helicopter' ? BOARD_HOW : route() === 'boat' ? {
+      heading: 'Survey launch',
+      steps: ['The hull is split. The starter rope is gone.', 'Check the crew’s tool cases. Watch for bells.', 'Fit both parts. Give the starter time to rewind between pulls.'],
+      note: 'The Listener is blind. It followed the engine all the way to the water. It could even hear me breathe.',
+    } : {
+      heading: 'Mine · lower gallery',
+      steps: ['The gallery flooded when the pump belt broke.', 'The missing wheel opens the floodgate. Check old tool cases.', 'The pump is loud enough to draw it away while the water drains.'],
+      note: 'The noise buys you time. Split up to work both ends at once.',
+    },
+    onOpen: () => { o.reading?.(true); objectives.dispatch({ type: 'read-board', player: objectives.localPlayer }); },
+    onClose: () => o.reading?.(false), closeKeys: () => [interactCode(), 'Escape'],
+  });
   const boardSeat = seats.get(CABIN_BOARD_ID), boardAt = boardSeat ? new THREE.Vector3(boardSeat.placement.x, boardSeat.ground + 1.65, boardSeat.placement.z) : undefined;
   const unregisterBoard = boardAt ? interaction.register({ id: 'board', position: boardAt, range: 3, label: 'Left click to read the board', enabled: () => !boardPanel.isOpen, activate: () => { boardPanel.open(); } }) : undefined;
 
   // The landing pad (its slab is the layout's 'landing-pad'; its generator and crate are ours): bulbs, cable, fuel and lights, and the helicopter.
   const padSeat = seats.get(PAD_ID);
-  const landingPad = padSeat ? createLandingPad({ scene: o.scene, heightAt: o.heightAt, pois, interaction, state: () => objectives.state, dispatch: objectives.dispatch, me: objectives.localPlayer, audio }) : undefined;
-  const ending = createEndingCard(o.container);
+  const landingPad = padSeat ? createLandingPad({ scene: o.scene, heightAt: o.heightAt, pois, interaction, state: () => objectives.state, dispatch: objectives.dispatch, me: objectives.localPlayer, audio, watch: o.watch }) : undefined;
+  let departure = 0, ride = false, boardedLeft = false;
+  const viewSeconds = () => !ride ? 0 : objectives.state.repairs.exit === 'helicopter' ? 4.7 : 3.2;
+  const ending = createEndingCard(o.container, { replay: o.onReplay, delay: viewSeconds, fadeSeconds: 2.1 });
+  const exitEye = new THREE.Vector3(), exitFocus = new THREE.Vector3();
+  function depart(s: number) {
+    const camera = o.camera, exit = objectives.state.repairs.exit;
+    if (exit === 'boat') {
+      // Take the rear bench looking over the bow as the launch leaves the beach.
+      camera.position.copy(stations.boat.position); camera.position.y += 1.28; camera.position.z += 1.12;
+      camera.rotation.set(-.19 + .025 * Math.sin(s * 2.3), .08 * Math.sin(s), stations.boat.rotation.z, 'YXZ');
+    } else if (exit === 'mine') {
+      const k = THREE.MathUtils.smoothstep(s, 1.55, 4.7);
+      exitFocus.copy(stations.tunnel.position);
+      exitEye.set(0, .28 * (1 - k), 2.45 - k * 2.32).applyQuaternion(stations.tunnel.quaternion).add(exitFocus);
+      camera.position.copy(exitEye); camera.lookAt(exitFocus);
+    } else if (helicopter) {
+      const { left, right } = helicopter.doors();
+      const door = boardedLeft ? left : right;
+      exitFocus.subVectors(door, boardedLeft ? right : left).normalize();
+      // Lean out to see the clearing fall away, then look back towards
+      // the horizon as the aircraft breaks through the canopy.
+      const look = THREE.MathUtils.smoothstep(s, .24, 2.06), clear = THREE.MathUtils.smoothstep(s, 2.12, 4.56);
+      camera.position.copy(door).addScaledVector(exitFocus, -.58 + .14 * look); camera.position.y += .19;
+      exitFocus.multiplyScalar(13).add(camera.position); exitFocus.y -= 3.1 + 6.5 * look - 6.9 * clear;
+      camera.lookAt(exitFocus);
+    }
+    camera.updateMatrixWorld(true);
+  }
   const helicopter = padSeat ? createHelicopter({
     scene: o.scene, pad: { x: padSeat.placement.x, z: padSeat.placement.z, yaw: padSeat.placement.yaw, top: padSeat.ground + .18 }, state: () => objectives.state, dispatch: objectives.dispatch, me: objectives.localPlayer,
-    interaction, collisions: o.collisions, audio, onBoard: () => { boardPanel.close(); ending.play(() => o.onEscaped?.()); },
+    interaction, collisions: o.collisions, audio,
   }) : undefined;
   if (!padSeat) console.warn('SILENCE: the layout has no landing pad; there is no way off the island.');
   let disposedWorld = false;
@@ -250,7 +345,7 @@ export function createWorldV2(o: WorldV2Options) {
   const touchAction = o.container.ownerDocument.createElement('button');
   const coarse = typeof matchMedia !== 'undefined' && matchMedia('(pointer: coarse)').matches;
   touchAction.hidden = true;
-  touchAction.style.cssText = 'position:absolute;right:18px;bottom:max(24px,env(safe-area-inset-bottom));z-index:21;border:1px solid #ffffff50;background:#101713b0;color:#dcd8c9;padding:12px 18px;font:13px system-ui;touch-action:manipulation';
+  touchAction.style.cssText = 'position:absolute;right:max(12px,env(safe-area-inset-right));bottom:calc(92px + max(22px,env(safe-area-inset-bottom)));z-index:21;border:1px solid #ffffff50;background:#101713b0;color:#dcd8c9;padding:12px 18px;font:13px system-ui;touch-action:manipulation';
   for (const type of ['pointerdown','pointerup','touchstart','touchend','mousedown','mouseup']) touchAction.addEventListener(type, e => e.stopPropagation());
   touchAction.onclick = e => {
     e.stopPropagation();
@@ -288,6 +383,7 @@ export function createWorldV2(o: WorldV2Options) {
     if (best <= .3 || roosts.some(q => Math.hypot(q.x - bx, q.z - bz) < 40)) continue;
     roosts.push({ x: bx, y: o.heightAt(bx, bz) + 18, z: bz, hidden: true });
   }
+  const cabinDetails = createCabinDressing(o.scene);
   const ambient = createAmbientLife(o.scene, {
     roosts, chimney: pois.hook('cabin', 'chimney'), heightAt: o.heightAt,
     // A real crown to leave from or drop into, once the forest round there has been streamed in (within 94 m of the player).
@@ -313,6 +409,15 @@ export function createWorldV2(o: WorldV2Options) {
     get climbing() { return climber.attached; },
     /** What the objective HUD reads: the objective state, and which player is "me" in it. */
     get objectiveState() { return objectives.state; },
+    get touchdown() { return helicopter?.phase === 'landed'; },
+    objectives, doors, interaction, stations,
+    get boardOpen() { return boardPanel.isOpen; },
+    closeBoard: boardPanel.close,
+    get ended() { return ending.playing; },
+    get escapeSeconds() { return ending.playing ? departure : undefined; },
+    get escapeRide() { return ride; },
+    get finished() { return ending.playing && departure > (ride ? viewSeconds() + 2.45 : 2.55); },
+    get boardAt() { return boardAt; },
     get localPlayer() { return objectives.localPlayer; },
     /** Space: let go of the ladder, dropping to whatever is beneath. False if not on one (or topping out). */
     letGo: () => climber.release() !== undefined,
@@ -382,31 +487,54 @@ export function createWorldV2(o: WorldV2Options) {
       }
       spray.update(f.simulate ? f.dt : 0, f.darkness, o.viewHeight());
       let changed = pois.update(f.player);
+      cabinDetails.update(pois.objectOf('cabin'), f.time, f.darkness, f.player);
       if (changed) farStale = true;
       if (farStale && o.farShadow && f.time - farDrawn > 1) { o.farShadow.invalidate(); farStale = false; farDrawn = f.time; }
       if (doors.update({ dt: f.simulate ? f.dt : 0, player: f.player })) changed = true;
       if (pois.collisionVersion !== poisVersion) { poisVersion = pois.collisionVersion; o.collisions.replace('pois', pois.solidColliders); }
-      if (objectives.update(f.time)) changed = true;
       o.camera.getWorldDirection(forward);
       // The prompt aims at the part of the line the player is looking along, wherever on it that is.
       if (!climber.attached) for (let i = 0; i < aims.length; i++) {
         const ladder = pois.ladders[i];
         if (ladderReachable(ladder, f.player)) { const a = ladderAim(ladder, o.camera.position, forward, LADDER_AIM_RANGE); aims[i].set(a.x, a.y, a.z); }
       }
-      interaction.update(f.active);
+      interaction.update(f.active && !boardPanel.isOpen && !ending.playing, f.dt, !!f.work);
+      if (objectives.update(f.time, f.handsHidden)) changed = true;
+      // Check the state so a friend's successful escape ends the run on this screen too.
+      if (objectives.state.phase === 'escaped' && !ending.playing) {
+        boardPanel.close(); o.onEscaped?.();
+        const exit = objectives.state.repairs.exit;
+        const at = exit === 'boat' ? stations.targets.stern : exit === 'mine' ? stations.targets.gallery : helicopter?.position;
+        ride = !o.reducedMotion?.() && !!at && f.player.distanceTo(at) < 15;
+        if (ride && exit === 'helicopter' && helicopter) {
+          const { left, right } = helicopter.doors();
+          boardedLeft = f.player.distanceToSquared(left) < f.player.distanceToSquared(right);
+        }
+        departure = 0;
+        ending.play(undefined, exit === 'mine' ? 'Past the floodgate' : exit === 'boat' ? 'Beyond the breakers' : 'Above the treeline',
+          exit === 'mine' ? 'At the far end of the tunnel, daylight.' : exit === 'boat' ? 'The engine held. The island fell silent.' : 'The last light on the island went out below you.');
+      }
       // The run's machines: the pad's lamps and its generator, the helicopter, the relay's generator hum; the board closes if the player walks off.
-      const dtSim = f.simulate ? f.dt : 0;
-      landingPad?.update(dtSim, f.time, f.player); helicopter?.update(dtSim, f.time);
+      const dtSim = f.simulate || ending.playing ? f.dt : 0;
+      if (ending.playing) departure += dtSim;
+      const machineTime = f.time + departure;
+      landingPad?.update(dtSim, machineTime, f.player); helicopter?.update(dtSim, machineTime);
+      if (stations.update(dtSim, machineTime)) changed = true;
+      if (ending.playing && ride) { depart(departure); o.camera.getWorldDirection(forward); }
       audio.setHum('relay', objectives.state.generator.running ? relayGenerator : undefined, .5);
-      audio.update(f.dt, { position: o.camera.position, forward }, f.active);
+      audio.update(f.dt, { position: o.camera.position, forward }, f.simulate || ending.playing);
       boardMaps.update(f.time);
       if (boardAt) boardPanel.update(Math.hypot(boardAt.x - f.player.x, boardAt.z - f.player.z));
       const carried = objectives.state.carrying[objectives.localPlayer];
-      touchAction.hidden = !coarse || !f.active || (!climber.attached && !carried);
-      touchAction.textContent = climber.attached ? 'Leave ladder' : 'Drop';
+      if (coarse) {
+        const hidden = !f.active || boardPanel.isOpen || ending.playing || (!climber.attached && !carried);
+        const label = climber.attached ? 'Leave ladder' : 'Drop';
+        if (touchAction.hidden !== hidden) touchAction.hidden = hidden;
+        if (!hidden && touchAction.textContent !== label) touchAction.textContent = label;
+      }
       ambient.update({ time: f.time, dt: f.simulate ? f.dt : 0, player: f.player, darkness: f.darkness, viewScale: .5 * o.viewHeight() * o.camera.projectionMatrix.elements[5], view: forward });
       streetLights.update({ dt: f.simulate ? f.dt : 0, time: f.time, player: f.player, darkness: f.darkness });
-      partGlint.update({ dt: f.dt, time: f.time, darkness: f.darkness, torchOn: o.flashlight.active, viewScale: .5 * o.viewHeight() * o.camera.projectionMatrix.elements[5], items: objectives.state.items });
+      partGlint.update({ dt: f.dt, time: f.time, darkness: f.darkness, torchOn: o.flashlight.active, viewScale: .5 * o.viewHeight() * o.camera.projectionMatrix.elements[5], items: objectives.state.items, searched: objectives.state.searched });
       return changed;
     },
     /** Dev stage, exposed by the engine as window.__WORLD__ under import.meta.env.DEV. */
@@ -426,7 +554,11 @@ export function createWorldV2(o: WorldV2Options) {
         return { x: p.x, z: p.z };
       },
       /** Put a part in the hand (or the pack) as if picked up, wherever it is. False when the hands are full or it is not lying about. */
-      give(id: string) { return objectives.dispatch({ type: 'pickup', player: objectives.localPlayer, item: id }).some(e => e.type === 'picked-up'); },
+      give(id: string) {
+        const site = objectives.state.items[id]?.inCase;
+        if (site && !objectives.state.searched?.includes(site)) objectives.dispatch({ type: 'search', player: objectives.localPlayer, site });
+        return objectives.dispatch({ type: 'pickup', player: objectives.localPlayer, item: id }).some(e => e.type === 'picked-up');
+      },
       /** Everything the pad needs, fitted and lit: for looking at it. */
       lightPad() {
         const s = objectives.state; objectives.setState({ ...s, pad: { bulbs: true, cable: true, fuel: 1.5, lit: true }, items: Object.fromEntries(Object.entries(s.items).map(([k, v]) => [k, v.part === 'pad-bulbs' || v.part === 'pad-cable' || v.part === 'pad-fuel' ? { ...v, status: 'used' as const } : v])) });
@@ -438,7 +570,7 @@ export function createWorldV2(o: WorldV2Options) {
         objectives.setState({ ...s, signalBy: objectives.localPlayer, phase: 'signalSent', helicopter: { status: 'inbound', arrives: s.clock + .05, until: null, calls: s.helicopter.calls + 1 } });
         helicopter?.force('sea');
       },
-      helicopter, landingPad, containers, boardPanel, runAudio: audio,
+      helicopter, landingPad, containers, boardPanel, runAudio: audio, stations,
       /** Teleport spots for the run's places: the pad, the board, the chest, the crates. */
       sites: () => ({ pad: padSeat ? { x: padSeat.placement.x, z: padSeat.placement.z } : undefined, board: boardAt, chest, relayCrate: sites.relay?.lid, padCrate: sites.pad?.lid }),
       pois, objectives, interaction, ambient, hook: pois.hook, climber, ladders: pois.ladders, doors, streetLights,
@@ -446,7 +578,9 @@ export function createWorldV2(o: WorldV2Options) {
       startleCrows: () => ambient.startle(),
     },
     dispose() {
+      stations.dispose(); o.collisions.replace('stations', []);
       disposedWorld = true; unregisterBoard?.(); boardPanel.dispose(); boardMaps.dispose(); containers.dispose(); landingPad?.dispose(); helicopter?.dispose(); ending.dispose(); audio.dispose(); if (chestObject) o.scene.remove(chestObject); o.collisions.replace('run-props', []);
+      cabinDetails.dispose();
       touchAction.remove(); spray.dispose(); powerLines.dispose(); streetLights.dispose(); partGlint.dispose(); unregisterTorch(); unregisterBed?.(); unregisterLadders.forEach(u => u()); doors.dispose(); objectives.dispose(); ambient.dispose(); interaction.dispose(); o.farShadow?.removeCasterRoot(pois.root); pois.dispose(); o.collisions.replace('pois', []);
     },
   };

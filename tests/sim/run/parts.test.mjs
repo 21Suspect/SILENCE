@@ -3,6 +3,7 @@ import assert from 'node:assert/strict';
 import '../../helpers/register-ts-hooks.mjs';
 globalThis.location = { search: `?world-v2${process.env.WORLD_SEED ? `&seed=${process.env.WORLD_SEED}` : ''}` };
 const { placeParts, partsToItems, quarterOf, PARTS, PART_SITES, HOOK_OF } = await import('../../../game/sim/run/parts.ts');
+const { caseSite } = await import('../../../game/sim/run/field-cases.ts');
 const L = await import('../../../game/sim/world/world-layout.ts');
 const { initialState, applyAction } = await import('../../../game/sim/objectives/objectives.ts');
 const { landSlope } = await import('../../../game/sim/world/world-landform.ts');
@@ -47,6 +48,8 @@ test('every layout: three or more quarters, one part in the lair, valid places a
         assert.ok(p.ground && Number.isFinite(p.ground.x) && Number.isFinite(p.ground.z), `${p.part} needs a ground spot`);
         const near = Math.hypot(p.ground.x - poi.x, p.ground.z - poi.z);
         assert.ok(near < 25, `seed ${seed}: ${p.part} lies ${near.toFixed(1)} m from ${poi.id}`);
+        const box = caseSite(poi);
+        if (box) assert.ok(Math.hypot(p.ground.x - box.x, p.ground.z - box.z) >= 1.5, `seed ${seed}: ${p.part} crowds the ${poi.id} case`);
       }
     }
     // Two parts never share a hook, and bulbs and cable never claim one.
@@ -71,6 +74,19 @@ test('deterministic per seed, and different seeds give different layouts', () =>
   const distinct = new Set(SEEDS.map(s => JSON.stringify(layoutFor(s).parts.map(p => [p.poiId, p.hook ?? null]))));
   assert.ok(distinct.size > 150, `${distinct.size} distinct layouts in ${SEEDS.length} seeds`);
   assert.notDeepEqual(layoutFor(1), layoutFor(2));
+});
+
+test('the first can is by the mast, a fuse is in the lair, and the pad has a real path', () => {
+  const mast = byId('relay-mast'), pad = byId('landing-pad'), [x, z] = L.placeLocal(pad, ...pad.entrance);
+  assert.ok(L.TRAIL_LINES.some(line => Math.hypot(line.at(-1)[0] - x, line.at(-1)[1] - z) < .1));
+  assert.equal(quarterOf({ x: -10, z: -340 }), 'NW');
+  for (const seed of [1, 2, 7741, 1842, 3903]) {
+    const { parts } = layoutFor(seed);
+    const fuel = parts.find(p => p.part === 'call-fuel');
+    assert.equal(fuel.poiId, 'relay-hut');
+    assert.ok(Math.abs(Math.hypot(fuel.ground.x - mast.x, fuel.ground.z - mast.z) - 3.8) < .01);
+    assert.ok(parts.some(p => p.inLair && p.kind === 'fuse'));
+  }
 });
 
 test('the layout becomes the reducer\'s items, ready to start a run', () => {

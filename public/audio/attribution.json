@@ -23,6 +23,13 @@
     "source": "Joseph Sardin, Small Stream #4, https://bigsoundbank.com/small-stream-4-s1354.html",
     "license": "CC0 1.0"
   },
+  "ambience/wind.mp3": {
+    "source": "Joseph Sardin, Forest: wind in the trees (0904), bigsoundbank.com",
+    "license": "CC0 1.0",
+    "processing": "After trimming and looping, patched isolated knocks with nearby stereo wind. Each triple is the start, end and donor start in seconds. tools/assets/audio/ambience.py reads this list and applies equal-power fades. Encoded at 44.1 kHz, 80 kbps.",
+    "fadeSeconds": 0.105,
+    "patches": [[10.22,10.94,11.02],[13.81,14.31,13.18],[15.62,16.18,16.56],[23.60,24.07,24.28],[33.95,34.48,33.39],[34.86,35.42,35.79],[46.47,47.51,45.22],[52.07,52.60,51.42],[170.82,171.37,169.90]]
+  },
   "footsteps/wood*.wav": {
     "source": "Joseph Sardin https://bigsoundbank.com/man-footsteps-on-the-wooden-floor-s0165.html",
     "license": "CC0",

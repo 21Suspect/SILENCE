@@ -16,6 +16,9 @@ export type VegetationBatchDefinition = {
   sectorSize?: number;
   /** Drawn only into shadow maps (the crowns' stand-in casters, forest.ts): merged batches keep it out of every other pass. */
   shadowOnly?: boolean;
+  /** After the coarse sector test only members in sight are copied to the draw buffer.
+   * A trunk has separate lists for the camera and lights, with the same offsets at its roots. */
+  cullMembers?: boolean;
 };
 
 export type VegetationBatchHandle = { mesh: THREE.InstancedMesh; index: number };
@@ -33,13 +36,19 @@ type Sector = {
   seen: number;
   drawn: boolean;
   distance: number;
+  casting: boolean;
+  members?: { bounds: THREE.Box3; seen: number; drawn: boolean; casting: boolean }[];
+  instanceAttributes?: string[];
 };
 
 type BatchState = { count: number; sx: number; sz: number; sector?: Sector };
 
 /** One definition's drawn meshes in a merged batcher (one per ring of RINGS, one for a shadow-only definition), and the sectors whose
  *  instances they hold. */
-type Merged = { meshes: THREE.InstancedMesh[]; rings: readonly number[]; sectors: Sector[]; dirty: boolean };
+type Merged = {
+  meshes: THREE.InstancedMesh[]; rings: readonly number[]; sectors: Sector[]; dirty: boolean;
+  shadow?: THREE.InstancedMesh; shadowDirty: boolean;
+};
 
 /**
  * A merged definition is drawn as two meshes, its sectors within 40 m of the eye and the rest, each nearest first. three.js sorts the
@@ -61,7 +70,50 @@ export type VegetationBatcherOptions = {
   /** Asked at each `begin()`: merge the sectors of each spatial definition into a few drawn meshes (see below). A change takes effect
    *  at the next rebuild. */
   merge?: () => boolean;
+  shareStatic?: boolean;
 };
+
+// Each streamed ring needs its own root heights or plant slopes, but all four
+// rings and passes can read one copy of a model's vertices and indices. Three
+// deletes even shared GPU buffers when a geometry is disposed. Reuse an evicted
+// wrapper, and release the entire set together when the source is disposed.
+type Buffers = { free: THREE.BufferGeometry[]; all: Set<THREE.BufferGeometry> };
+const buffers = new WeakMap<THREE.BufferGeometry, Buffers>();
+function instanceGeometry(source: THREE.BufferGeometry, share: boolean) {
+  if (!Object.values(source.attributes).some(a => a instanceof THREE.InstancedBufferAttribute)) return source;
+  if (!share) return source.clone();
+  let pool = buffers.get(source);
+  if (!pool) {
+    const bank: Buffers = { free: [], all: new Set() };
+    buffers.set(source, bank);
+    const release = () => {
+      source.removeEventListener('dispose', release);
+      for (const wrapper of bank.all) wrapper.dispose();
+      buffers.delete(source);
+    };
+    source.addEventListener('dispose', release);
+    pool = bank;
+  }
+  const cached = pool.free.pop();
+  if (cached) return cached;
+  const g = new THREE.BufferGeometry();
+  g.name = source.name;
+  g.setIndex(source.index);
+  for (const [name, a] of Object.entries(source.attributes)) g.setAttribute(name, a instanceof THREE.InstancedBufferAttribute ? a.clone() : a);
+  for (const group of source.groups) g.addGroup(group.start, group.count, group.materialIndex);
+  g.setDrawRange(source.drawRange.start, source.drawRange.count);
+  g.boundingBox = source.boundingBox; g.boundingSphere = source.boundingSphere;
+  pool.all.add(g);
+  return g;
+}
+
+function releaseMesh(mesh: THREE.InstancedMesh, source: THREE.BufferGeometry) {
+  mesh.dispose();
+  if (mesh.geometry === source) return;
+  const pool = buffers.get(source);
+  if (pool?.all.has(mesh.geometry)) pool.free.push(mesh.geometry);
+  else mesh.geometry.dispose();
+}
 
 /** Keep instance transforms in world space for wind and root deformation.
  * Each mesh has its own bounds for the view, shadow and reflection cameras.
@@ -72,7 +124,7 @@ export type VegetationBatcherOptions = {
  * mesh per sector (the same sector culling, the instance culling in the shaders after it) for a draw or two per definition: the
  * forest's crowns were 16 models x 2 levels x some 10 sectors, four or five trees a draw. A shadow-only definition is copied for the
  * shadow cameras about to draw (`prepareShadow`, from the shadow map's render) and is out of every other pass, where it cost an empty
- * draw per sector. A spatial definition that casts and is seen (the trunks) is a single sector: its 192 m sectors were seldom culled.
+ * draw per sector. A trunk or a large understory plant can be in sight, in shadow, or both. Its two lists share a CPU store.
  */
 export function createVegetationBatcher(group: THREE.Group, sectorSize = 192, options: VegetationBatcherOptions = {}) {
   const sectors = new Map<string, Sector>();
@@ -82,17 +134,13 @@ export function createVegetationBatcher(group: THREE.Group, sectorSize = 192, op
   let generation = 0, merging = false;
 
   /** Merged batching: whether a definition's sectors are stores copied into one mesh (true), or a single sector of its own. */
-  const staged = (definition: VegetationBatchDefinition) => merging && definition.spatial !== false && (!definition.castShadow || !!definition.shadowOnly);
-  const spatial = (definition: VegetationBatchDefinition) => definition.spatial !== false && (!merging || staged(definition));
-
-  /** R180 releases attribute buffers when their geometry is disposed. Share one geometry for ordinary batches and give custom
-   * instance attributes their own geometry so evicting a sector cannot invalidate sibling VAOs. */
-  const ownGeometry = (source: THREE.BufferGeometry) =>
-    Object.values(source.attributes).some(attribute => attribute instanceof THREE.InstancedBufferAttribute) ? source.clone() : source;
+  const dual = (d: VegetationBatchDefinition) => d.castShadow && !d.shadowOnly && d.cullMembers;
+  const staged = (d: VegetationBatchDefinition) => merging && (!!d.cullMembers || (d.spatial !== false && (!d.castShadow || !!d.shadowOnly)));
+  const spatial = (d: VegetationBatchDefinition) => d.spatial !== false && (!merging || (staged(d) && !dual(d)));
 
   function instanced(definition: VegetationBatchDefinition, size: number) {
     const {geometry: source, material, name, layer} = definition;
-    const mesh = new THREE.InstancedMesh(ownGeometry(source), material, size);
+    const mesh = new THREE.InstancedMesh(instanceGeometry(source, !!options.shareStatic), material, size);
     mesh.count = 0;
     mesh.name = name ?? '';
     mesh.castShadow = definition.castShadow ?? false;
@@ -109,7 +157,13 @@ export function createVegetationBatcher(group: THREE.Group, sectorSize = 192, op
     const store = staged(definition);
     const mesh = instanced(definition, spatial(definition) ? Math.ceil(definition.capacity / 2) : definition.capacity);
     if (!store) group.add(mesh);
-    const sector: Sector = {definition, mesh, sourceGeometry: definition.geometry, count: 0, bounds: new THREE.Box3(), lastUsed: generation, staged: store, seen: -Infinity, drawn: false, distance: 0};
+    const sector: Sector = {definition, mesh, sourceGeometry: definition.geometry, count: 0, bounds: new THREE.Box3(), lastUsed: generation, staged: store, seen: -Infinity, drawn: false, casting: false, distance: 0};
+    if (store && definition.cullMembers) {
+      sector.members = [];
+      if (mesh.geometry !== definition.geometry) {
+        sector.instanceAttributes = Object.keys(mesh.geometry.attributes).filter(name => mesh.geometry.attributes[name] instanceof THREE.InstancedBufferAttribute);
+      }
+    }
     if (store) mergedOf(definition).sectors.push(sector);
     return sector;
   }
@@ -117,15 +171,24 @@ export function createVegetationBatcher(group: THREE.Group, sectorSize = 192, op
   function mergedOf(definition: VegetationBatchDefinition) {
     let merged = merges.get(definition);
     if (!merged) {
-      const rings = definition.shadowOnly ? [Infinity] : RINGS;
+      const rings = dual(definition) || definition.shadowOnly || definition.spatial === false ? [Infinity] : RINGS;
       const meshes = rings.map(() => {
         const mesh = instanced(definition, definition.capacity);
         mesh.visible = false;
-        if (definition.shadowOnly) mesh.userData.shadowOnly = true;
+        if (dual(definition)) mesh.castShadow = false;
         group.add(mesh);
         return mesh;
       });
-      merged = {meshes, rings, sectors: [], dirty: true};
+      let shadow = definition.shadowOnly ? meshes[0] : undefined;
+      if (dual(definition)) {
+        // Three uploads an instance buffer just once per frame. A separate list
+        // lets the sun see off-screen trunks without resubmitting them to the eye.
+        shadow = instanced(definition, definition.capacity);
+        shadow.name += ' shadow'; shadow.visible = false;
+        group.add(shadow);
+      }
+      if (shadow) shadow.userData.shadowOnly = true;
+      merged = {meshes, rings, sectors: [], dirty: true, shadow, shadowDirty: true};
       merges.set(definition, merged);
     }
     return merged;
@@ -160,8 +223,16 @@ export function createVegetationBatcher(group: THREE.Group, sectorSize = 192, op
       state.sz = sz;
     }
     state.count++;
-    sector.bounds.expandByPoint(point.set(x - radius, y - verticalRadius, z - radius));
-    sector.bounds.expandByPoint(point.set(x + radius, y + verticalRadius, z + radius));
+    if (sector.members) {
+      const m = sector.members[sector.count] ??= { bounds: new THREE.Box3(), seen: -Infinity, drawn: false, casting: false };
+      m.seen = -Infinity; m.drawn = m.casting = false;
+      m.bounds.min.set(x - radius, y - verticalRadius, z - radius);
+      m.bounds.max.set(x + radius, y + verticalRadius, z + radius);
+      sector.bounds.union(m.bounds);
+    } else {
+      sector.bounds.expandByPoint(point.set(x - radius, y - verticalRadius, z - radius));
+      sector.bounds.expandByPoint(point.set(x + radius, y + verticalRadius, z + radius));
+    }
     return {mesh: sector.mesh, index: sector.count++};
   }
 
@@ -171,19 +242,25 @@ export function createVegetationBatcher(group: THREE.Group, sectorSize = 192, op
     attribute.needsUpdate = true;
   }
 
+  function prepareColor(mesh: THREE.InstancedMesh) {
+    mesh.instanceColor ??= new THREE.InstancedBufferAttribute(new Float32Array(mesh.instanceMatrix.count * 3), 3).setUsage(THREE.DynamicDrawUsage);
+  }
+
   function release(sector: Sector) {
     const {mesh, sourceGeometry} = sector;
     group.remove(mesh);
-    mesh.dispose();
-    if (mesh.geometry !== sourceGeometry) mesh.geometry.dispose();
+    releaseMesh(mesh, sourceGeometry);
     const merged = merges.get(sector.definition);
-    if (merged) { const i = merged.sectors.indexOf(sector); if (i >= 0) merged.sectors.splice(i, 1); merged.dirty = true; }
+    if (merged) { const i = merged.sectors.indexOf(sector); if (i >= 0) merged.sectors.splice(i, 1); merged.dirty = merged.shadowDirty = true; }
   }
 
   function clear() {
     for (const sector of sectors.values()) release(sector);
     sectors.clear();
-    for (const [definition, {meshes}] of merges) for (const mesh of meshes) { group.remove(mesh); mesh.dispose(); if (mesh.geometry !== definition.geometry) mesh.geometry.dispose(); }
+    for (const [definition, {meshes, shadow}] of merges) {
+      for (const mesh of meshes) { group.remove(mesh); releaseMesh(mesh, definition.geometry); }
+      if (shadow && !definition.shadowOnly) { group.remove(shadow); releaseMesh(shadow, definition.geometry); }
+    }
     merges.clear();
     for (const state of states.values()) state.sector = undefined;
   }
@@ -202,17 +279,32 @@ export function createVegetationBatcher(group: THREE.Group, sectorSize = 192, op
   }
 
   /** One drawn mesh holds `list`: matrices, colours and every per-instance attribute, its bounds theirs, shown when it has any. */
-  function fill(target: THREE.InstancedMesh, list: Sector[]) {
+  function fill(target: THREE.InstancedMesh, list: Sector[], shadow = false) {
     const matrices = target.instanceMatrix.array as Float32Array;
     let n = 0;
     boxScratch.makeEmpty();
     for (const sector of list) {
       const source = sector.mesh, count = sector.count;
-      sector.drawn = true;
+      if (!shadow) sector.drawn = true;
+      if (sector.members) {
+        const values = source.instanceMatrix.array;
+        const attrs = sector.instanceAttributes;
+        for (let i = 0; i < count; i++) {
+          const member = sector.members[i];
+          if (!(shadow ? member.casting : member.drawn)) continue;
+          for (let k = 0; k < 16; k++) matrices[n * 16 + k] = values[i * 16 + k];
+          if (source.instanceColor) target.instanceColor!.copyAt(n, source.instanceColor, i);
+          if (attrs) for (const name of attrs) {
+            const into = target.geometry.attributes[name] as THREE.InstancedBufferAttribute;
+            into.copyAt(n, source.geometry.attributes[name] as THREE.InstancedBufferAttribute, i);
+          }
+          boxScratch.union(member.bounds); n++;
+        }
+        continue;
+      }
       matrices.set((source.instanceMatrix.array as Float32Array).subarray(0, count * 16), n * 16);
       if (source.instanceColor) {
-        target.instanceColor ??= new THREE.InstancedBufferAttribute(new Float32Array(target.instanceMatrix.count * 3), 3).setUsage(THREE.DynamicDrawUsage);
-        (target.instanceColor.array as Float32Array).set((source.instanceColor.array as Float32Array).subarray(0, count * 3), n * 3);
+        (target.instanceColor!.array as Float32Array).set((source.instanceColor.array as Float32Array).subarray(0, count * 3), n * 3);
       }
       for (const [name, attribute] of Object.entries(source.geometry.attributes)) {
         if (!(attribute instanceof THREE.InstancedBufferAttribute) || attribute === source.instanceMatrix) continue;
@@ -250,6 +342,7 @@ export function createVegetationBatcher(group: THREE.Group, sectorSize = 192, op
       for (const state of states.values()) { state.count = 0; state.sector = undefined; }
       for (const sector of sectors.values()) {
         sector.count = 0;
+        if (sector.members) sector.seen = -Infinity;
         sector.bounds.makeEmpty();
       }
     },
@@ -285,7 +378,15 @@ export function createVegetationBatcher(group: THREE.Group, sectorSize = 192, op
         }
       }
       // Every drawn mesh is filled again for the next camera that renders it.
-      for (const merged of merges.values()) { merged.dirty = true; for (const sector of merged.sectors) sector.drawn = false; }
+      for (const merged of merges.values()) {
+        merged.dirty = merged.shadowDirty = true;
+        // The warm-up compiler chooses a program by the presence of instanceColor before the first camera asks for a list.
+        if (merged.sectors.some(s => s.mesh.instanceColor)) {
+          for (const mesh of merged.meshes) prepareColor(mesh);
+          if (merged.shadow) prepareColor(merged.shadow);
+        }
+        for (const sector of merged.sectors) sector.drawn = sector.casting = false;
+      }
     },
     /**
      * Merged batching, before a render of the scene by `camera` (scene.onBeforeRender): each drawn mesh holds the sectors that camera
@@ -298,12 +399,25 @@ export function createVegetationBatcher(group: THREE.Group, sectorSize = 192, op
       frustumScratch.setFromProjectionMatrix(matrixScratch.multiplyMatrices(camera.projectionMatrix, camera.matrixWorldInverse));
       eye.setFromMatrixPosition(camera.matrixWorld);
       for (const [definition, merged] of merges) {
-        if (definition.shadowOnly) { merged.meshes[0].visible = false; continue; }
+        if (merged.shadow) merged.shadow.visible = false;
+        if (definition.shadowOnly) continue;
         if (!camera.layers.test(merged.meshes[0].layers)) continue;
         let rewrite = merged.dirty;
         for (const sector of merged.sectors) {
           if (!sector.count) continue;
-          if (frustumScratch.intersectsBox(sector.bounds)) { sector.seen = stamp; if (!sector.drawn) rewrite = true; }
+          const intersects = frustumScratch.intersectsBox(sector.bounds);
+          if (sector.members) {
+            if (!intersects && !sector.drawn) continue;
+            sector.seen = -Infinity;
+            for (let i = 0; i < sector.count; i++) {
+              const m = sector.members[i];
+              if (intersects && frustumScratch.intersectsBox(m.bounds)) m.seen = stamp;
+              const drawn = stamp - m.seen <= KEEP_CALLS;
+              if (drawn !== m.drawn) { m.drawn = drawn; rewrite = true; }
+              if (drawn) sector.seen = stamp;
+            }
+          }
+          else if (intersects) { sector.seen = stamp; if (!sector.drawn) rewrite = true; }
           else if (sector.drawn && stamp - sector.seen > KEEP_CALLS) rewrite = true;
         }
         if (!rewrite) continue;
@@ -327,18 +441,34 @@ export function createVegetationBatcher(group: THREE.Group, sectorSize = 192, op
         shadow.updateMatrices(light);
         frustums.push(shadow.getFrustum().clone());
       }
-      for (const [definition, merged] of merges) {
-        if (!definition.shadowOnly) continue;
-        const list = merged.sectors.filter(sector => sector.count && (all || frustums.some(f => f.intersectsBox(sector.bounds))));
-        if (merged.dirty || list.length !== merged.sectors.filter(sector => sector.drawn).length || list.some(sector => !sector.drawn)) compact(merged, list);
-        merged.meshes[0].visible = merged.meshes[0].count > 0;
+      const inside = (bounds: THREE.Box3) => all || frustums.some(f => f.intersectsBox(bounds));
+      for (const merged of merges.values()) {
+        if (!merged.shadow) continue;
+        const list: Sector[] = [];
+        let rewrite = merged.shadowDirty;
+        for (const sector of merged.sectors) {
+          const intersects = sector.count > 0 && inside(sector.bounds);
+          let keep = intersects;
+          if (sector.members && (intersects || sector.casting)) {
+            keep = false;
+            for (let i = 0; i < sector.count; i++) {
+              const m = sector.members[i], drawn = intersects && inside(m.bounds);
+              if (drawn !== m.casting) { m.casting = drawn; rewrite = true; }
+              if (drawn) keep = true;
+            }
+          }
+          if (keep) list.push(sector);
+          if (keep !== sector.casting) { sector.casting = keep; rewrite = true; }
+        }
+        if (rewrite) { fill(merged.shadow, list, true); merged.shadowDirty = false; }
+        merged.shadow.visible = merged.shadow.count > 0;
       }
     },
     /** After a render of the scene: shadow-only meshes are visible again outside rendering (the sun's map is dealt out over frames
      *  by the casters it finds visible, shadows.ts). */
     restore() {
       if (!merging) return;
-      for (const [definition, merged] of merges) if (definition.shadowOnly) merged.meshes[0].visible = merged.meshes[0].count > 0;
+      for (const {shadow} of merges.values()) if (shadow) shadow.visible = shadow.count > 0;
     },
     dispose() {
       clear();

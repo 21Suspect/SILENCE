@@ -3,7 +3,7 @@
  * caller is told when the card is up (the engine wins the run there). Above every other overlay, as the death card is. The card's
  * elements are made the first time it plays.
  */
-export type EndingCardOptions = { title?: string; line?: string; fadeSeconds?: number; holdSeconds?: number };
+export type EndingCardOptions = { title?: string; line?: string; fadeSeconds?: number; holdSeconds?: number; replay?: () => void; delay?: () => number };
 
 export function createEndingCard(container: HTMLElement, options: EndingCardOptions = {}) {
   const doc = container.ownerDocument, fade = options.fadeSeconds ?? 3.2;
@@ -17,15 +17,27 @@ export function createEndingCard(container: HTMLElement, options: EndingCardOpti
     line.textContent = options.line ?? '';
     line.style.cssText = 'font-size:12px;color:#8b8c80;opacity:0;transition:opacity 2.4s ease 3s';
     el.appendChild(title); el.appendChild(line); container.appendChild(el);
+    if (options.replay) {
+      const again = doc.createElement('button'); again.textContent = 'New island';
+      again.style.cssText = 'background:transparent;color:#cec8b6;border:1px solid #625e51;padding:12px 23px;margin-top:38px;letter-spacing:.18em;text-transform:uppercase;font:inherit;cursor:pointer;visibility:hidden';
+      again.onclick = options.replay; el.appendChild(again);
+      el.ontransitionend = e => { if (shown && e.target === el) again.style.visibility = 'visible'; };
+    }
   }
   return {
     /** Fade out and show the card; `done` runs once the card is up. */
-    play(done?: () => void) {
+    play(done?: () => void, heading?: string, epilogue?: string) {
       if (shown) return; shown = true;
       if (!el) build();
+      if (heading) title.textContent = heading;
+      if (epilogue) line.textContent = epilogue;
+      const delay = options.delay?.() ?? 0;
+      el!.style.transitionDelay = delay + 's';
+      title.style.transitionDelay = delay + fade * .55 + 's';
+      line.style.transitionDelay = delay + fade + 's';
       el!.style.display = 'flex'; el!.style.pointerEvents = 'auto'; void el!.offsetWidth;
       el!.style.opacity = '1'; title.style.opacity = '1'; line.style.opacity = '1';
-      timer = setTimeout(() => { done?.(); }, (fade + (options.holdSeconds ?? 1.5)) * 1000);
+      timer = setTimeout(() => { done?.(); }, (delay + fade + (options.holdSeconds ?? 1.5)) * 1000);
     },
     get playing() { return shown; },
     reset() {

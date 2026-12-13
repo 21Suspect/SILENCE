@@ -1,4 +1,6 @@
 import { NOISE } from '../noise/noise-scale';
+import { RUN } from '../run/run';
+import { caseNote, inClosedCase, isCase, type CaseId, type PackingSlip } from '../run/field-cases';
 
 /**
  * The gameplay loop as a pure, deterministic reducer: no three.js, no DOM, no clock of its own, no randomness. Actions are plain
@@ -13,7 +15,20 @@ import { NOISE } from '../noise/noise-scale';
  * Every noise is placed on the scale in game/sim/noise/noise-scale.ts (loudness = distance heard within, in hundreds of metres).
  */
 export type PlayerId = string;
-export type ItemKind = 'fuse' | 'jerry' | 'backpack' | 'bulbs' | 'cable';
+export type RepairPart = 'patch' | 'cord' | 'belt' | 'wheel';
+export type ItemKind = 'fuse' | 'jerry' | 'backpack' | 'bulbs' | 'cable' | RepairPart;
+export type Exit = 'boat' | 'mine' | 'helicopter';
+export type Repairs = {
+  patch: boolean; cord: boolean; belt: boolean; wheel: boolean;
+  pulls: number; lastPull: number | null;
+  /** Absolute game hours. A stopped clock must stop both machines. */
+  drainedAt: number | null;
+  exit: Exit | null;
+};
+export const PUMP_HOURS = 1.75, STARTER_PULLS = 3, STARTER_SECONDS = 1.2;
+const freshRepairs = (): Repairs => ({ patch: false, cord: false, belt: false, wheel: false, pulls: 0, lastPull: null, drainedAt: null, exit: null });
+export const draining = (s: ObjectiveState) => s.repairs?.drainedAt != null && s.clock < s.repairs.drainedAt;
+export const drained = (s: ObjectiveState) => s.repairs?.drainedAt != null && s.clock >= s.repairs.drainedAt;
 /** Where a part can be banked: the chest at the cabin, the crate at the relay hut, the crate at the landing pad. */
 export type BankId = 'chest' | 'relay' | 'pad';
 export const BANKS: readonly BankId[] = ['chest', 'relay', 'pad'];
@@ -24,6 +39,9 @@ export type Item = {
   /** held: in the hand; packed: in the holder's backpack; worn: the backpack itself; used: fitted or burnt; banked: in a crate or the chest, out of the world. */
   status: 'world' | 'held' | 'packed' | 'worn' | 'used' | 'banked';
   holder?: PlayerId;
+  /** The strand's starter rope is looped through the rescue bell until its first pickup. */
+  bell?: boolean;
+  inCase?: CaseId;
   /** Set when a player put it down somewhere other than its home, or when the seed laid it on the ground beside its place. */
   at?: { x: number; z: number; y?: number };
   /** Which of the helicopter's parts this is (game/sim/run/parts.ts); the board talks about parts. */
@@ -52,12 +70,16 @@ export type ObjectiveState = {
   generator: { fuel: boolean; running: boolean; hours?: number; /** Pulls of the cord that did not catch since it last started (see PULL_CATCH); absent counts as none. */ pulls?: number };
   /** Whether the player has read the notice board by the cabin door once: until then the HUD sends them there. A state without it counts as read. */
   boardRead?: boolean;
+  /** Shared inspection history. A slip stays as written when the box was opened. */
+  searched?: CaseId[];
+  slips?: Partial<Record<CaseId, PackingSlip>>;
   /** Item id per fuse-box slot, null while empty. */
   fuseBox: (string | null)[];
   signalBy: PlayerId | null;
   phase: Phase;
   pad: PadState;
   helicopter: HelicopterState;
+  repairs: Repairs;
   /** The last game time the host told us, in absolute game hours (day * 24 + hour of day). */
   clock: number;
 };
@@ -65,7 +87,8 @@ export type ObjectiveState = {
 /** A place something can be carried: the hand, or a backpack slot (0 .. PACK_SLOTS - 1). */
 export type Slot = 'hand' | number;
 export type ObjectiveAction =
-  | { type: 'pickup'; player: PlayerId; item: string }
+  | { type: 'pickup'; player: PlayerId; item: string; quiet?: boolean }
+  | { type: 'search'; player: PlayerId; site: CaseId }
   /** Without this a player who grabbed a fuse first could never lift the jerry can. `slot` drops from the pack; the default is the hand. */
   | { type: 'drop'; player: PlayerId; at?: { x: number; z: number; y?: number }; slot?: Slot }
   /** Rearranging: whatever is at `from` goes to `to`, and whatever was at `to` comes back to `from`. Needs a backpack. */
@@ -90,6 +113,8 @@ export type ObjectiveAction =
   | { type: 'pad-lights'; player: PlayerId; on?: boolean }
   /** Get in the helicopter while it waits on the pad: the win. */
   | { type: 'board'; player: PlayerId }
+  | { type: 'fit'; player: PlayerId; part: RepairPart }
+  | { type: 'start-pump' | 'pull-outboard' | 'cast-off' | 'leave-mine'; player: PlayerId }
   /** The run's clock moved to `hours` (absolute game hours, never backwards). Nobody's doing, so no player is needed. */
   | { type: 'time'; hours: number };
 
@@ -97,13 +122,16 @@ export type RefusalReason =
   | 'unknown-action' | 'unknown-item' | 'unavailable' | 'hands-full' | 'empty-hands' | 'wrong-item'
   | 'already-fueled' | 'no-fuel' | 'already-running' | 'not-running' | 'no-power' | 'bad-slot' | 'slot-taken'
   | 'not-ready' | 'complete' | 'no-pack' | 'empty-slot'
-  | 'too-heavy' | 'bad-bank' | 'already-fitted' | 'no-bulbs' | 'no-cable' | 'already-lit' | 'not-lit' | 'bad-time' | 'no-helicopter';
+  | 'too-heavy' | 'bad-bank' | 'already-fitted' | 'no-bulbs' | 'no-cable' | 'already-lit' | 'not-lit' | 'bad-time' | 'no-helicopter'
+  | 'no-ground' | 'no-more-flights';
 
 export type ObjectiveEvent =
   /** What the creature AI listens to. The reducer knows places by name only; the runtime adds x/z. `sustained`: kept up, not a one-off. */
-  | { type: 'noise'; loudness: number; source: string; poi?: string; x?: number; z?: number; sustained?: boolean }
+  | { type: 'noise'; loudness: number; source: string; poi?: string; x?: number; z?: number; sustained?: boolean; hiker?: PlayerId }
   /** `to`: where it went, the hand or a pack slot (a backpack is worn, not carried, and has none). */
   | { type: 'picked-up'; player: PlayerId; item: string; kind: ItemKind; to?: Slot }
+  | { type: 'rescue-bell'; player: PlayerId; x: number; z: number; quiet: boolean }
+  | { type: 'case-opened'; player: PlayerId; site: CaseId; found?: ItemKind; note?: string }
   | { type: 'moved'; player: PlayerId; from: Slot; to: Slot }
   | { type: 'dropped'; player: PlayerId; item: string; kind: ItemKind; at?: { x: number; z: number; y?: number } }
   | { type: 'banked'; player: PlayerId; item: string; kind: ItemKind; bank: BankId }
@@ -125,6 +153,10 @@ export type ObjectiveEvent =
   | { type: 'helicopter-landed'; until: number }
   | { type: 'helicopter-left'; reason: 'dark-pad' | 'waited-out' | 'no-pad' }
   | { type: 'escaped'; player: PlayerId }
+  | { type: 'fitted'; player: PlayerId; part: RepairPart }
+  | { type: 'pump-started'; player: PlayerId }
+  | { type: 'drained' }
+  | { type: 'outboard'; player: PlayerId; pull: number }
   | { type: 'refused'; action: string; player?: PlayerId; reason: RefusalReason };
 
 export const FUSE_SLOTS = 3;
@@ -152,13 +184,18 @@ export const GENERATOR_FUEL_HOURS = 4, GENERATOR_REFUEL_MAX = 3.5;
 export const PACK_COLUMNS = 3, PACK_ROWS = 4, PACK_SLOTS = PACK_COLUMNS * PACK_ROWS;
 
 /** The hour of day the helicopter comes at: first light, so a night spent readying the pad ends with it. */
-export const DAWN_HOUR = 6;
+export const DAWN_HOUR = RUN.dawnHour;
+/** Absolute island time. Calls schedule the next dawn, so a last-night call
+ * can still land on day five. Only the sixth dawn ends the run. */
+export const canCallRescue = (hours: number) => hours < (RUN.days - 1) * 24 + DAWN_HOUR;
 /**
  * The pad's lights burn 90 game minutes per can of fuel, and only while switched on. Long enough to light them a little before
  * dawn and still cover the helicopter's circling and wait (25 minutes at most) with an hour of slack; short enough that lighting
  * them at dusk and walking away leaves nothing for the dawn, so the player has to be there, at the pad, at the right time.
  */
 export const PAD_FUEL_HOURS = 1.5;
+/** Thirty seconds allow for descent and boarding. Below this even a last-second switch is risky. */
+export const PAD_RESERVE = .5;
 /**
  * How long it circles over a dark pad before it gives up (15 game minutes), and how long it waits on a lit one (45: 45 s of play).
  * The wait has to outlast the drawn landing: from its orbit (70 m out, 45 m up) the helicopter takes 16.4 s to touch down
@@ -194,6 +231,7 @@ export function initialState(items: Record<string, Item> = legacyItems()): Objec
     phase: 'gather',
     pad: { bulbs: false, cable: false, fuel: 0, lit: false },
     helicopter: { status: 'none', arrives: null, until: null, calls: 0 },
+    repairs: freshRepairs(),
     clock: 0,
   };
 }
@@ -227,6 +265,12 @@ export const padNeeds = (state: ObjectiveState): ItemKind[] => {
 };
 /** Whether the pad has everything the lights need: bulbs, cable and fuel. */
 export const padReady = (state: ObjectiveState): boolean => state.pad.bulbs && state.pad.cable && state.pad.fuel > 0;
+/** Leave 40 seconds to light the pad and watch the approach. */
+export function watchUntil(s: ObjectiveState) {
+  const h = s.helicopter;
+  return h.status === 'inbound' && h.arrives !== null && h.arrives - s.clock > 1 && padReady(s) &&
+    s.pad.fuel >= PAD_RESERVE && !s.pad.lit && !s.generator.running && s.phase === 'signalSent' ? h.arrives - 40 / 60 : undefined;
+}
 /**
  * The carried thing the objective should talk about: the jerry can while a generator wants fuel, a fuse once the relay runs, the
  * bulbs or cable while the pad wants them, wherever carried (hand or backpack); otherwise what is in hand.
@@ -263,10 +307,13 @@ const copy = (s: ObjectiveState): ObjectiveState => ({
   generator: { ...s.generator, hours: s.generator.hours ?? (s.generator.fuel ? GENERATOR_FUEL_HOURS : 0) },
   fuseBox: s.fuseBox.slice(),
   boardRead: s.boardRead,
+  ...(s.searched ? { searched: s.searched } : {}),
+  ...(s.slips ? { slips: s.slips } : {}),
   signalBy: s.signalBy,
   phase: s.phase,
   pad: { ...(s.pad ?? { bulbs: false, cable: false, fuel: 0, lit: false }) },
   helicopter: { ...(s.helicopter ?? { status: 'none', arrives: null, until: null, calls: 0 }) },
+  repairs: { ...(s.repairs ?? freshRepairs()) },
   clock: s.clock ?? 0,
 });
 
@@ -285,6 +332,18 @@ export const nextDawn = (hours: number): number => {
   const today = Math.floor(hours / 24) * 24 + DAWN_HOUR;
   return today > hours ? today : today + 24;
 };
+
+/** Reposition the developer clock without freezing work until it catches up
+ * with the previous hour. Normal time actions still only advance the run. */
+export function rewindClock(state: ObjectiveState, hours: number): ObjectiveState {
+  if (!Number.isFinite(hours) || hours < 0 || hours >= state.clock || state.phase === 'escaped') return state;
+  const shift = (at: number | null) => at === null ? null : hours + (at - state.clock);
+  const { helicopter: h, repairs: r } = state;
+  const dawn = h.status === 'inbound' && h.arrives === nextDawn(state.clock);
+  return { ...state, clock: hours,
+    repairs: { ...r, lastPull: shift(r.lastPull), drainedAt: shift(r.drainedAt) },
+    helicopter: { ...h, until: shift(h.until), arrives: dawn ? nextDawn(hours) : shift(h.arrives) } };
+}
 
 export type Reduction = { state: ObjectiveState; events: ObjectiveEvent[] };
 
@@ -337,6 +396,17 @@ function settle(next: ObjectiveState, events: ObjectiveEvent[]): boolean {
   return here;
 }
 
+/** Re-open just enough fuel caches to keep a missed landing recoverable. A can held or
+ * banked by anyone still counts. Only replace item records when a cache actually reopens. */
+function restoreFuel(next: ObjectiveState) {
+  const need = Number(!next.generator.fuel) + Number(next.pad.fuel < PAD_RESERVE);
+  const cans = Object.entries(next.items).filter(([, i]) => i.kind === 'jerry');
+  let missing = need - cans.filter(([, i]) => i.status !== 'used').length;
+  for (const [id, i] of cans) if (missing > 0 && i.status === 'used') {
+    next.items = { ...next.items, [id]: { ...i, status: 'world' } }; missing--;
+  }
+}
+
 /**
  * Never throws, never mutates `state`. A refused or malformed action returns the
  * very same state object plus a single `refused` event, so callers can tell a
@@ -350,8 +420,14 @@ export function applyAction(state: ObjectiveState, action: ObjectiveAction): Red
     const hours = (a as { hours?: unknown }).hours, clock = state.clock ?? 0;
     if (typeof hours !== 'number' || !Number.isFinite(hours) || hours < clock) return refuse('bad-time');
     if (state.phase === 'escaped' || hours === clock) return { state, events: [] };
-    const next = copy(state), events: ObjectiveEvent[] = [];
+    // Time alone cannot change a pickup or a pack. Keep their references so the renderer can skip
+    // traversing every pickup and invalidating the shadow map on every clock tick.
+    const next = { ...state, generator: { ...state.generator, hours: generatorHours(state) }, pad: { ...state.pad }, helicopter: { ...state.helicopter }, repairs: state.repairs ?? freshRepairs() };
+    const events: ObjectiveEvent[] = [];
     const here = advance(next, hours, events);
+    if (draining(state) && drained(next)) events.push({ type: 'drained' });
+    if ((state.pad.fuel >= PAD_RESERVE && next.pad.fuel < PAD_RESERVE) ||
+        events.some(e => e.type === 'generator-dry' || (e.type === 'pad-lights' && !e.on))) restoreFuel(next);
     // Kept up while it flies or waits, and while the pad's generator runs: the host repeats these every tick it advances.
     if (here) events.push({ type: 'noise', loudness: NOISE.island, source: 'helicopter', poi: 'pad', sustained: true });
     if (next.pad.lit) events.push({ type: 'noise', loudness: NOISE.generator, source: 'pad-generator', poi: 'pad', sustained: true });
@@ -362,10 +438,23 @@ export function applyAction(state: ObjectiveState, action: ObjectiveAction): Red
   const held = state.carrying[player];
 
   switch (a.type) {
+    case 'search': {
+      const { site } = a as { site?: unknown };
+      if (!isCase(site) || state.searched?.includes(site)) return refuse('unavailable');
+      const next = copy(state);
+      next.searched = [...(state.searched ?? []), site];
+      const found = Object.values(state.items).find(i => i.inCase === site && i.status === 'world')?.kind;
+      const note = found ? undefined : caseNote(state.items, next.searched, site, Object.values(state.slips ?? {}));
+      if (note) next.slips = { ...state.slips, [site]: note };
+      return { state: next, events: [
+        { type: 'case-opened', player, site, found, note: note?.text },
+        { type: 'noise', loudness: NOISE.rattle, source: 'latch', poi: site },
+      ] };
+    }
     case 'pickup': {
       const id = (a as { item?: unknown }).item, item = typeof id === 'string' && Object.hasOwn(state.items, id) ? state.items[id] : undefined;
       if (!item) return refuse('unknown-item');
-      if (item.status !== 'world') return refuse('unavailable');
+      if (item.status !== 'world' || inClosedCase(item, state.searched)) return refuse('unavailable');
       const where = item.at ? { x: item.at.x, z: item.at.z } : { poi: item.poi };
       if (item.kind === 'backpack') {
         // Worn, not carried: it takes neither the hand nor a slot, and a second one is no use.
@@ -381,12 +470,15 @@ export function applyAction(state: ObjectiveState, action: ObjectiveAction): Red
       const slot = roomFor(state, player, item.kind);
       if (slot === -1) return refuse('hands-full');
       const next = copy(state), taken = next.items[id as string];
+      const bell = item.bell && item.at, quiet = (a as { quiet?: unknown }).quiet === true;
+      delete taken.bell; delete taken.inCase;
       taken.holder = player; delete taken.at;
       if (slot === 'hand') { taken.status = 'held'; next.carrying[player] = id as string; } else { taken.status = 'packed'; next.packs[player][slot] = id as string; }
-      return { state: next, events: [
-        { type: 'picked-up', player, item: id as string, kind: item.kind, to: slot },
-        { type: 'noise', loudness: pickupNoise(item.kind), source: 'pickup', ...where },
-      ] };
+      const events: ObjectiveEvent[] = [{ type: 'picked-up', player, item: id as string, kind: item.kind, to: slot }];
+      if (bell) events.push({ type: 'rescue-bell', player, x: bell.x, z: bell.z, quiet });
+      if (bell && !quiet) events.push({ type: 'noise', loudness: NOISE.island, source: 'rescue-bell', ...where });
+      else events.push({ type: 'noise', loudness: pickupNoise(item.kind), source: 'pickup', ...where });
+      return { state: next, events };
     }
     case 'drop': {
       const from = (a as { slot?: unknown }).slot ?? 'hand';
@@ -432,6 +524,7 @@ export function applyAction(state: ObjectiveState, action: ObjectiveAction): Red
       const next = copy(state), used = take(next, player, from);
       next.items[used].status = 'used'; delete next.items[used].holder;
       next.generator.fuel = true; next.generator.hours = GENERATOR_FUEL_HOURS; next.phase = phaseOf(next);
+      if (state.generator.fuel) restoreFuel(next);
       return { state: next, events: [
         { type: 'refueled', player, item: used },
         { type: 'noise', loudness: NOISE.refuel, source: 'refuel', poi: 'generator' },
@@ -490,7 +583,9 @@ export function applyAction(state: ObjectiveState, action: ObjectiveAction): Red
       if (state.phase !== 'powered') return refuse(state.generator.running ? 'not-ready' : 'no-power');
       const given = (a as { hours?: unknown }).hours, clock = state.clock ?? 0;
       if (given !== undefined && (typeof given !== 'number' || !Number.isFinite(given) || given < clock)) return refuse('bad-time');
-      const next = copy(state), events: ObjectiveEvent[] = [], now = (given as number | undefined) ?? clock;
+      const now = (given as number | undefined) ?? clock;
+      if (!canCallRescue(now)) return refuse('no-more-flights');
+      const next = copy(state), events: ObjectiveEvent[] = [];
       next.clock = now;
       const arrives = nextDawn(now);
       next.signalBy = player; next.phase = 'signalSent';
@@ -548,7 +643,7 @@ export function applyAction(state: ObjectiveState, action: ObjectiveAction): Red
     case 'pad-refuel': {
       const from = carriedSlot(state, player, 'jerry');
       if (from === undefined) return refuse('wrong-item');
-      if (state.pad.fuel > 0) return refuse('already-fueled');
+      if (state.pad.fuel >= PAD_RESERVE || state.pad.lit) return refuse('already-fueled');
       const next = copy(state), used = take(next, player, from);
       next.items[used].status = 'used'; delete next.items[used].holder; next.pad.fuel = PAD_FUEL_HOURS;
       return { state: next, events: [
@@ -575,9 +670,42 @@ export function applyAction(state: ObjectiveState, action: ObjectiveAction): Red
       settle(next, events);
       return { state: next, events };
     }
+    case 'fit': {
+      const part = (action as { part: RepairPart }).part;
+      if (part !== 'patch' && part !== 'cord' && part !== 'belt' && part !== 'wheel') return refuse('wrong-item');
+      if (state.repairs[part]) return refuse('already-fitted');
+      const from = carriedSlot(state, player, part);
+      if (from === undefined) return refuse('wrong-item');
+      const next = copy(state), used = take(next, player, from);
+      next.items[used].status = 'used'; delete next.items[used].holder; next.repairs[part] = true;
+      return { state: next, events: [{ type: 'fitted', player, part },
+        { type: 'noise', loudness: part === 'patch' ? NOISE.hammering : NOISE.rattle, source: 'fit-' + part,
+          poi: part === 'belt' ? 'pumphouse' : part === 'wheel' ? 'mine' : 'boat' }] };
+    }
+    case 'start-pump': {
+      if (!state.repairs.belt) return refuse('not-ready');
+      if (state.repairs.drainedAt !== null) return refuse('already-running');
+      const next = copy(state); next.repairs.drainedAt = next.clock + PUMP_HOURS;
+      return { state: next, events: [{ type: 'pump-started', player },
+        { type: 'noise', loudness: NOISE.island, source: 'pump-start', poi: 'pumphouse' }] };
+    }
+    case 'pull-outboard': {
+      const r = state.repairs;
+      if (!r.patch || !r.cord) return refuse('not-ready');
+      if (r.pulls >= STARTER_PULLS) return refuse('already-running');
+      if (r.lastPull !== null && (state.clock - r.lastPull) * 60 < STARTER_SECONDS - 1e-8) return refuse('not-ready');
+      const next = copy(state); next.repairs.lastPull = next.clock;
+      return { state: next, events: [{ type: 'outboard', player, pull: ++next.repairs.pulls },
+        { type: 'noise', loudness: NOISE.island, source: 'outboard', poi: 'boat' }] };
+    }
+    case 'leave-mine':
+    case 'cast-off':
     case 'board': {
-      if (state.helicopter.status !== 'landed') return refuse('no-helicopter');
+      if (a.type === 'board' && state.helicopter.status !== 'landed') return refuse('no-helicopter');
+      if (a.type === 'cast-off' && state.repairs.pulls < STARTER_PULLS) return refuse('not-ready');
+      if (a.type === 'leave-mine' && (!drained(state) || !state.repairs.wheel)) return refuse('not-ready');
       const next = copy(state);
+      next.repairs.exit = a.type === 'board' ? 'helicopter' : a.type === 'cast-off' ? 'boat' : 'mine';
       next.phase = 'escaped';
       return { state: next, events: [{ type: 'escaped', player }] };
     }

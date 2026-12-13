@@ -8,18 +8,23 @@
   "scripts": {
     "dev": "vite",
     "build": "vite build",
+    "precompress": "node tools/coop/precompress.mjs",
     "preview": "vite preview",
+    "start": "node tools/coop/serve.mjs --site",
+    "relay": "node tools/coop/serve.mjs",
     "typecheck": "tsc --noEmit",
     "test": "node --experimental-strip-types --no-warnings --test 'tests/**/*.test.mjs'",
     "lint": "eslint game tools tests vite.config.ts"
   },
   "dependencies": {
-    "three": "^0.180.0"
+    "three": "^0.180.0",
+    "ws": "^8.23.2"
   },
   "devDependencies": {
     "@types/node": "22.19.19",
     "@types/three": "^0.180.0",
     "eslint": "9.39.4",
+    "meshoptimizer": "0.22.0",
     "typescript": "5.9.3",
     "typescript-eslint": "8.59.3",
     "vite": "8.0.13"

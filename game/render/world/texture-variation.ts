@@ -61,6 +61,10 @@ export const textureVariationGLSL = `
     c.xy=patchRotate(c.xy,vec2(p.rc.x,-p.rc.y));
     return normalize(a*p.w.x+b*p.w.y+c*p.w.z);
   }
+`;
+
+/** Only the near terrain reads the two ground texture arrays together. */
+export const groundVariationGLSL = `
   // The ground layers read their patches through a height blend. The plain blend (cubed weights) lays two or three random crops
   // of the scan over one another wherever two or three weights are alive: a quarter to a third of the near ground shows over
   // 1.5 copies of the scan at once, 1.4 on average (measured by tools/ghosting). Here the taps' own heights (the colour's alpha)
@@ -78,21 +82,16 @@ export const textureVariationGLSL = `
   void shiftPatch(inout TexturePatch p,vec2 d){p.a+=patchRotate(d,p.ra);p.b+=patchRotate(d,p.rb);p.c+=patchRotate(d,p.rc);}
   // The same for one layer of a texture array (game/render/world/ground-layers.ts).
   vec4 samplePatchLayer(sampler2DArray source,inout TexturePatch p,float layer){
-    if(patchBand>0.){
-      // Most of a patch is one tap. A weight over .93 cannot lose to the others (they would need a height over a whole unit
-      // above its own, with the band at .16), so only that tap is read.
-      if(p.w.x>.93){p.w=vec3(1,0,0);return textureGrad(source,vec3(p.a,layer),patchRotate(p.dx,p.ra),patchRotate(p.dy,p.ra));}
-      if(p.w.y>.93){p.w=vec3(0,1,0);return textureGrad(source,vec3(p.b,layer),patchRotate(p.dx,p.rb),patchRotate(p.dy,p.rb));}
-      if(p.w.z>.93){p.w=vec3(0,0,1);return textureGrad(source,vec3(p.c,layer),patchRotate(p.dx,p.rc),patchRotate(p.dy,p.rc));}
-      vec4 a=textureGrad(source,vec3(p.a,layer),patchRotate(p.dx,p.ra),patchRotate(p.dy,p.ra));
-      vec4 b=textureGrad(source,vec3(p.b,layer),patchRotate(p.dx,p.rb),patchRotate(p.dy,p.rb));
-      vec4 c=textureGrad(source,vec3(p.c,layer),patchRotate(p.dx,p.rc),patchRotate(p.dy,p.rc));
-      patchHeightBlend(p,vec3(a.w,b.w,c.w));
-      return a*p.w.x+b*p.w.y+c*p.w.z;
-    }
-    return textureGrad(source,vec3(p.a,layer),patchRotate(p.dx,p.ra),patchRotate(p.dy,p.ra))*p.w.x
-      +textureGrad(source,vec3(p.b,layer),patchRotate(p.dx,p.rb),patchRotate(p.dy,p.rb))*p.w.y
-      +textureGrad(source,vec3(p.c,layer),patchRotate(p.dx,p.rc),patchRotate(p.dy,p.rc))*p.w.z;
+    // At band .16, a weight above .93 cannot lose. Keep one return path for
+    // ANGLE's HLSL compiler, which inlines this for all nine layer projections.
+    bool one=patchBand>0.&&max(max(p.w.x,p.w.y),p.w.z)>.93;
+    if(one)p.w=vec3(greaterThan(p.w,vec3(.93)));
+    vec4 a=vec4(0.),b=a,c=a;
+    if(!one||p.w.x>0.)a=textureGrad(source,vec3(p.a,layer),patchRotate(p.dx,p.ra),patchRotate(p.dy,p.ra));
+    if(!one||p.w.y>0.)b=textureGrad(source,vec3(p.b,layer),patchRotate(p.dx,p.rb),patchRotate(p.dy,p.rb));
+    if(!one||p.w.z>0.)c=textureGrad(source,vec3(p.c,layer),patchRotate(p.dx,p.rc),patchRotate(p.dy,p.rc));
+    if(!one&&patchBand>0.)patchHeightBlend(p,vec3(a.w,b.w,c.w));
+    return a*p.w.x+b*p.w.y+c*p.w.z;
   }
   /** A surface layer packed as normal x, normal y, roughness: the normal (xyz, z rebuilt) and the roughness (w). */
   vec4 samplePatchLayerSurface(sampler2DArray source,TexturePatch p,float layer){

@@ -14,6 +14,7 @@ import { perfOn } from '../../core/perf-flags';
  * `foliageLiteSwitch` is a uniform (1 the 2x2, 0 three's filter), so the two can be measured without a recompile.
  */
 export const foliageLiteSwitch = { value: perfOn('foliageLite') ? 1 : 0 };
+const alphaFirst = perfOn('foliageAlphaFirst');
 
 const shadowChunk = (() => {
   const source = THREE.ShaderChunk.shadowmap_pars_fragment;
@@ -32,4 +33,17 @@ const shadowChunk = (() => {
 export function foliageLite(shader: THREE.WebGLProgramParametersWithUniforms) {
   shader.uniforms.uFoliageLite = foliageLiteSwitch;
   shader.fragmentShader = `uniform float uFoliageLite;\n${shader.fragmentShader}`.replace('#include <shadowmap_pars_fragment>', shadowChunk);
+  // The scanned cards have RGB colour maps and separate opacity masks. A
+  // spruce spray covers just 13–30% of its atlas rectangle. Keep derivatives
+  // before the cutout and LOD tests, sample colour only where the leaf survives.
+  if (alphaFirst) shader.fragmentShader = shader.fragmentShader
+    .replace('#include <map_fragment>', `
+      #ifdef USE_MAP
+        vec2 leafDx=dFdx(vMapUv),leafDy=dFdy(vMapUv);
+      #endif`)
+    .replace('#include <roughnessmap_fragment>', `
+      #ifdef USE_MAP
+        diffuseColor.rgb*=textureGrad(map,vMapUv,leafDx,leafDy).rgb;
+      #endif
+      #include <roughnessmap_fragment>`);
 }

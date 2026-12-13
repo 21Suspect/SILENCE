@@ -916,6 +916,16 @@ def build_material(name):
         # Water darkens the rock in vertical lines below every ledge.
         wet = g.ramp(g.noise(g.stretch(pos, 7, 7, .35), 1.0, 5, .55), .52, .74)
         base = g.mix(g.math("MULTIPLY", wet, .7), base, (.32, .32, .3), "MULTIPLY")
+        if DEPTH_DARK:
+            # The shot face exposes grey mineral under the lichen. Interrupt
+            # the fresh stone with damp seams and iron staining at the joints.
+            bare = g.ramp(g.noise(pos, .68, 4, .58), .28, .58)
+            grey_face = g.node("ShaderNodeRGBToBW")
+            g.link(base, grey_face.inputs["Color"])
+            base = g.mix(g.math("MULTIPLY", bare, .82), base, grey_face.outputs[0])
+            stain = g.math("MULTIPLY", wet, g.ramp(warp, .52, .66))
+            base = g.mix(stain, base, (1.13, .72, .46), "MULTIPLY")
+            rough = g.math("SUBTRACT", rough, g.math("MULTIPLY", wet, .3))
         r = dict(r, moss=.85)
     elif proc == "endgrain":
         ring = g.node("ShaderNodeTexWave", wave_type="RINGS", rings_direction="SPHERICAL", wave_profile="SAW")
@@ -957,6 +967,12 @@ def build_material(name):
         # Inside a tunnel no sky reaches: the bake carries the darkness the runtime lighting cannot.
         ygame = g.math("MULTIPLY", height.outputs["Y"], -1.0)
         dark = g.ramp(ygame, DEPTH_DARK[0], DEPTH_DARK[1])
+        if proc == "rockbox":
+            # Only the adit is dark. The slope directly above the bore and the
+            # exposed sides of the spur can still see the sky.
+            inside = g.ramp(g.math("ABSOLUTE", height.outputs["X"]), 3.2, 1.7)
+            inside = g.math("MULTIPLY", inside, g.ramp(z, 4.1, 3.22))
+            dark = g.math("MULTIPLY", dark, inside)
         base = g.mix(g.math("MULTIPLY", dark, .985), base, (.0, .0, .0))
     # Damp, dark vertical streaks wherever rain has run.
     if r.get("streak"):
@@ -1456,7 +1472,7 @@ def build_rock(name, high_v, high_q, low_v, low_q, tex=2048, shots=None, collide
     albedo, normal, orm = bake_model(obj, {mat.name: metal}, tex, 18, high=high)
     bpy.data.objects.remove(high)
     finalise(obj, albedo, normal, orm)
-    export(obj, extra=[glass_object(model.name, panes)] if panes else ())
+    export(obj)
     if shots:
         preview(obj, name, shots)
     return dict(url=f"/world/{name}.glb", radius=radius, colliders=list(colliders), hooks=hooks or {})

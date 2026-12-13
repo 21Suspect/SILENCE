@@ -1,0 +1,14 @@
+{
+  "color": {
+    "source": "1ef4391bd4d0cdd2b0daf87296d02d86a5ca7e80f2c3661178cc5e0438e9d8f1",
+    "preview": "ce0639e92977bfa9590f59d9e149d060bc5462df7c1faf089ccbb67f09a56a64"
+  },
+  "normal": {
+    "source": "da3c86d3b336d82b81d457a0842d2cfdad77296ba9f16e9385e26fff60b50097",
+    "preview": "507b1986d42d5c2c8147d332c0d017695e78f3196a4bfebebb30d9e6f7c04bf8"
+  },
+  "orm": {
+    "source": "9cfd24cd386e6725a8e2250c0a092690786fde4bd62903be107038a2fdb87e10",
+    "preview": "e11515aaec5b28e921b7343c50bb7cb97997c4afdea846f8e2276e530305ae30"
+  }
+}

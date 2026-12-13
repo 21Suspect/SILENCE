@@ -31,6 +31,34 @@ test('a running generator is heard inside its reach: the creature runs there, ca
   assert.ok(moved > 120 * T.prowlSpeed * .6, `it keeps moving (${moved.toFixed(0)} m in two minutes)`);
 });
 
+test('a starter pull turning into a running outboard leads to a prowl and no duplicate call', () => {
+  const w = world(), at = { x: 25, z: 0 };
+  w.brain.hear({ ...at, source: 'outboard', loudness: NOISE.island, hiker: 'guest' });
+  assert.equal(count(w.run(.1).events, 'call'), 1);
+  w.brain.source('outboard', { ...at, loudness: NOISE.generator });
+  const heard = w.run(5);
+  assert.equal(w.brain.behaviour, 'prowl');
+  assert.equal(count(heard.events, 'call'), 0);
+});
+
+test('it follows a moving engine until it can no longer hear it, without calling again', () => {
+  const w = world();
+  w.brain.source('engine', GEN);
+  assert.equal(count(w.run(15).events,'call'), 1);
+  assert.equal(w.brain.behaviour, 'prowl');
+  w.brain.source('engine', { ...GEN, z: 90 });
+  const moved = w.run(1);
+  assert.equal(w.brain.behaviour, 'run');
+  assert.equal(count(moved.events,'call'), 0);
+  assert.equal(w.brain.inspect().target.z, 90);
+  w.brain.source('engine', { ...GEN, z: 80 });
+  w.step();
+  assert.equal(w.brain.inspect().target.z, 80);
+  w.brain.source('engine', { ...GEN, z: 500 });
+  w.step();
+  assert.equal(w.brain.inspect().target.z, 80, 'out of earshot it only has the old lead');
+});
+
 test('switched off, it searches where it is, and then moves on', () => {
   const w = world();
   w.brain.source('generator', GEN);

@@ -1,5 +1,7 @@
 import type { Surface } from '../sim/world/surface';
+import { perfOn } from '../core/perf-flags';
 import { crackleBuffer } from './creature-steps';
+import { impactBuffer } from './impacts';
 
 /**
  * The bicycle's own sounds, made rather than sampled: a bell (a thumb-lever bell's three quick strikes on a steel dome, its
@@ -46,12 +48,11 @@ export function rollMix(speed: number, surface: Surface, pedal: number) {
     rumble: g.rumble * s ** 1.3 * moving,
     // The chain only sounds while it turns (pedalling); off the pedals the freewheel takes over.
     chain: .028 * s ** .7 * p * moving, chainHz: chainHz(speed),
-    ratchet: .014 * s ** .6 * (1 - p) * moving, ratchetHz: ratchetHz(speed),
+    ratchet: .024 * s ** .6 * (1 - p) * moving, ratchetHz: ratchetHz(speed),
     bumps: g.bumps * s * moving,
   };
 }
 
-/** The bell's two partials (Hz): about 2.4 and 3.6 kHz (a ratio of about 1.5: a bell's, not a chord's), each moved a few percent by `random`. */
 /**
  * The bell's partials (Hz) and their levels: a struck steel dome rings at inharmonic ratios (about 1 : 2.7 : 4.1 for a shallow
  * bell), and its fundamental is a close pair, beating a few times a second, because the dome is never quite round. The first bell was
@@ -67,7 +68,7 @@ export function bellPartials(random: () => number = Math.random) {
   ] as const;
 }
 /** A thumb-lever bell: the clapper spins and strikes the dome three times in quick succession ("trrring"), then it rings out. */
-export const BELL = { attack: .003, decay: 1.25, level: .2, strikes: 3, strikeGap: .045 };
+export const BELL = { attack: .003, decay: 1.25, level: .117, strikes: 3, strikeGap: .045 };
 
 export function createBicycleAudio() {
   let context: AudioContext | undefined, out: AudioNode | undefined, lastT = 0, pedalNow = 1;
@@ -78,6 +79,32 @@ export function createBicycleAudio() {
     white: AudioBuffer;
   };
   let rolling: Rolling | undefined;
+  const retiring = new Set<Rolling>();
+  let noise: { white: AudioBuffer; pink: AudioBuffer } | undefined;
+
+  function detach(r: Rolling) {
+    retiring.delete(r);
+    for (const src of r.sources) { src.onended = null; src.disconnect(); }
+    for (const n of r.nodes) n.disconnect();
+  }
+  function stop() {
+    const r = rolling;
+    if (!r || !context) return;
+    rolling = undefined;
+    const now = context.currentTime;
+    for (const g of [r.tyre,r.grit,r.rumble,r.chain,r.ratchet]) g.gain.setTargetAtTime(0,now,.039);
+    retiring.add(r);
+    r.sources[0].onended = () => detach(r);
+    for (const src of r.sources) src.stop(now + .29);
+  }
+  function clear() {
+    if (rolling) retiring.add(rolling);
+    for (const r of retiring) {
+      for (const src of r.sources) src.stop();
+      detach(r);
+    }
+    rolling = undefined; noise = undefined; lastT = 0; pedalNow = 1;
+  }
 
   function noiseBuffer(c: BaseAudioContext, pink: boolean) {
     const length = c.sampleRate * 2, buffer = c.createBuffer(1, length, c.sampleRate), data = buffer.getChannelData(0);
@@ -88,7 +115,7 @@ export function createBicycleAudio() {
   function build() {
     if (rolling || !context || !out) return;
     const c = context, o = out, sources: AudioScheduledSourceNode[] = [], nodes: AudioNode[] = [];
-    const white = noiseBuffer(c, false), pink = noiseBuffer(c, true);
+    const { white,pink } = noise ??= {white:noiseBuffer(c,false),pink:noiseBuffer(c,true)};
     const loop = (buffer: AudioBuffer) => { const src = c.createBufferSource(); src.buffer = buffer; src.loop = true; sources.push(src); return src; };
     const filter = (type: BiquadFilterType, frequency: number, q: number) => { const f = c.createBiquadFilter(); f.type = type; f.frequency.value = frequency; f.Q.value = q; nodes.push(f); return f; };
     const gain = (value = 0) => { const g = c.createGain(); g.gain.value = value; nodes.push(g); return g; };
@@ -104,12 +131,12 @@ export function createBicycleAudio() {
     const chainVca = gain(.5), chainDepth = gain(.5), chainLfo = c.createOscillator(), chainBand = filter('bandpass', 2600, 1.3), chain = gain();
     chainLfo.type = 'square'; chainLfo.frequency.value = 20; chainLfo.connect(chainDepth).connect(chainVca.gain); sources.push(chainLfo);
     loop(white).connect(chainBand).connect(chainVca).connect(chain).connect(o);
-    const chainBody = c.createOscillator(), bodyLow = filter('lowpass', 420, .7), bodyLevel = gain(.22);
+    const chainBody = c.createOscillator(), bodyLow = filter('lowpass', 315, .7), bodyLevel = gain(.38);
     chainBody.type = 'sawtooth'; chainBody.frequency.value = 20; chainBody.connect(bodyLow).connect(bodyLevel).connect(chain); sources.push(chainBody);
     // The freewheel: bright ticks, one per pawl click, from a narrow pulse (twelve equal harmonics) gating high noise.
     const real = new Float32Array(13), imag = new Float32Array(13); for (let k = 1; k < 13; k++) real[k] = 1;
     const ratchetLfo = c.createOscillator(); ratchetLfo.setPeriodicWave(c.createPeriodicWave(real, imag)); ratchetLfo.frequency.value = 20; sources.push(ratchetLfo);
-    const ratchetVca = gain(0), ratchetDepth = gain(.09), ratchetHigh = filter('highpass', 3200, .7), ratchet = gain();
+    const ratchetVca = gain(0), ratchetDepth = gain(.88), ratchetHigh = filter('highpass', 2530, .7), ratchet = gain();
     ratchetLfo.connect(ratchetDepth).connect(ratchetVca.gain);
     loop(white).connect(ratchetHigh).connect(ratchetVca).connect(ratchet).connect(o);
     for (const src of sources) src.start();
@@ -127,6 +154,11 @@ export function createBicycleAudio() {
       src.onended = () => { src.disconnect(); f.disconnect(); g.disconnect(); };
     };
     knock('lowpass', 260, .7, level * 2.2, t, .09);
+    const rattle = c.createBufferSource(), gain = c.createGain();
+    rattle.buffer = impactBuffer(c,'frame'); rattle.playbackRate.value=.74+Math.random()*.41;
+    gain.gain.value=level*.68;
+    rattle.connect(gain).connect(out); rattle.start(t+.021);
+    rattle.onended=()=>{rattle.disconnect();gain.disconnect();};
     let at = t + .012;
     for (let k = 0; k < 3 + Math.floor(Math.random() * 2); k++) { knock('bandpass', 1400 + Math.random() * 1400, 3, level * .9 * .62 ** k, at, .025); at += .022 + Math.random() * .018; }
   }
@@ -135,26 +167,35 @@ export function createBicycleAudio() {
     /** Give it the game's audio context and the bus to play into (it can be called every frame; only the first, or a new context, counts). */
     attach(next: AudioContext | null | undefined, destination: AudioNode | null | undefined) {
       if (!next || !destination || (context === next && out === destination)) return;
-      context = next; out = destination; rolling = undefined;
+      clear(); context = next; out = destination;
     },
     /** One ring. Safe before audio is unlocked (it is skipped). */
-    bell(random: () => number = Math.random) {
+    bell(random: () => number = Math.random, at?: { x: number; y: number; z: number }) {
       if (!context || !out || context.state !== 'running') return false;
       const c = context, t0 = c.currentTime, partials = bellPartials(random);
+      const pan = at && c.createPanner();
+      if (pan && at) {
+        pan.panningModel = 'HRTF'; pan.refDistance = 5; pan.rolloffFactor = .85;
+        pan.positionX.value = at.x; pan.positionY.value = at.y; pan.positionZ.value = at.z;
+        pan.connect(out);
+      }
       for (let k = 0; k < BELL.strikes; k++) {
         // Each strike is a little weaker and a little late or early: a spun clapper, not a machine.
         const t = t0 + k * BELL.strikeGap * (.85 + random() * .3), strike = BELL.level * (1 - k * .22) * (.9 + random() * .2);
         const env = c.createGain();
         env.gain.setValueAtTime(0, t); env.gain.linearRampToValueAtTime(strike, t + BELL.attack);
         env.gain.exponentialRampToValueAtTime(.0004, t + BELL.attack + BELL.decay);
-        env.connect(out!);
+        env.connect(pan ?? out!);
         partials.forEach((p, i) => {
           const osc = c.createOscillator(), g = c.createGain();
           osc.type = 'sine'; osc.frequency.value = p.frequency; g.gain.setValueAtTime(p.level, t);
           // The upper partials die sooner, as in a struck bell.
           if (i >= 2) g.gain.exponentialRampToValueAtTime(.005, t + BELL.attack + BELL.decay * (i === 2 ? .45 : .2));
           osc.connect(g).connect(env); osc.start(t); osc.stop(t + BELL.attack + BELL.decay + .1);
-          osc.onended = () => { osc.disconnect(); g.disconnect(); if (i === partials.length - 1) env.disconnect(); };
+          osc.onended = () => {
+            osc.disconnect(); g.disconnect();
+            if (i === partials.length - 1) { env.disconnect(); if (k === BELL.strikes - 1) pan?.disconnect(); }
+          };
         });
       }
       return true;
@@ -164,7 +205,11 @@ export function createBicycleAudio() {
      * coasting (0).
      */
     roll(speed: number, surface: Surface, pedal = 1) {
-      if (!context || !out || context.state !== 'running') return;
+      if (!context || !out) return;
+      // Eight looping sources on the bike. The engine sends a single zero-speed
+      // frame on dismount, sometimes after suspending the audio clock.
+      if (perfOn('idleBikeAudio') && speed <= (rolling ? .2 : .25)) { stop(); return; }
+      if (context.state !== 'running') return;
       build();
       if (!rolling) return;
       const t = context.currentTime, dt = Math.min(.25, Math.max(0, t - lastT)); lastT = t;
@@ -181,11 +226,7 @@ export function createBicycleAudio() {
       if (m.bumps > 0 && Math.random() < m.bumps * dt) bump(.03 + .03 * Math.random() * Math.min(1, speed / CRUISE));
     },
     dispose() {
-      if (rolling) {
-        for (const src of rolling.sources) { try { src.stop(); } catch { /* already stopped */ } src.disconnect(); }
-        for (const n of rolling.nodes) n.disconnect();
-        rolling = undefined;
-      }
+      clear();
       context = undefined; out = undefined;
     },
   };

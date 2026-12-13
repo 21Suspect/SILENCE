@@ -101,16 +101,17 @@ test('banking: a part put in a crate or the chest is out of the world and stays 
 });
 const heldOf = s => s.carrying[me];
 
-test('the board names each part and its area, never the spot, and says what is banked or fitted', () => {
+test('the board names the required parts, hides search areas and records known progress', () => {
   const s0 = initialState(world());
   const lines = boardLines(s0);
   assert.deepEqual(lines, [
-    '# For the call (relay hut)', 'Fuse 1: around the mine', 'Fuse 2: around the lookout', 'Fuse 3: around the logging camp', 'Fuel for the generator: around the camp',
-    '# For the landing pad', 'Bulbs: around the chapel', 'Cable: around the well', 'Fuel for the pad lights: around the ruin',
+    '# For the call (relay hut)', 'Fuse 1: missing', 'Fuse 2: missing', 'Fuse 3: missing', 'Fuel for the generator: missing',
+    '# For the landing pad', 'Bulbs: missing', 'Cable: missing', 'Fuel for the pad lights: missing',
   ]);
   assert.ok(lines.every(l => !/\d\d|\d\.\d/.test(l)), 'no coordinates on the board (only the fuse numbers)');
   const placed = { ...world(), 'pad-bulbs': { kind: 'bulbs', poi: 'chapel', status: 'world', part: 'pad-bulbs', poiId: 'chapel', at: { x: 301.2, z: 238.9 } } };
-  assert.ok(boardLines(initialState(placed)).includes('Bulbs: around the chapel'), 'the ground spot stays off the board');
+  assert.deepEqual(boardLines(initialState(placed)), lines);
+  assert.deepEqual(boardLines(initialState({ ...placed, 'pad-bulbs': { ...placed['pad-bulbs'], poi: 'mine', poiId: 'mine' } })), lines);
   let s = run(s0, pick('pad-bulbs'));
   assert.ok(boardLines(s).includes('Bulbs: carried'));
   s = run(s, { type: 'deposit', player: me, bank: 'chest' });
@@ -136,6 +137,38 @@ test('the call schedules the helicopter for the next dawn', () => {
   assert.equal(applyAction(initialState(world()), t(-1)).state.clock, 0);
   assert.equal(applyAction(run(initialState(world()), t(5)), t(4)).events[0].reason, 'bad-time');
   assert.equal(applyAction(initialState(world()), t(NaN)).events[0].reason, 'bad-time');
+});
+
+test('day five accepts the last inbound flight, but the radio cannot schedule the sixth dawn', async()=>{
+  const { RUN } = await import('../../../game/sim/run/run.ts');
+  const { notebook, routeProgress } = await import('../../../game/sim/objectives/guide.ts');
+  const { radioPrompt } = await import('../../../game/sim/objectives/objective-text.ts');
+  const last = 24 * (RUN.days - 1) + RUN.dawnHour;
+  const read = state => notebook({ state, route:'helicopter', me, torch:true, briefed:true });
+  const onTime = callAt(last - 1/60);
+  assert.equal(onTime.helicopter.arrives,last);
+  const landed=run(padReady(onTime),lights,t(last));
+  assert.equal(landed.helicopter.status,'landed');
+  assert.match(read(landed).title,/Board the helicopter/);
+  assert.equal(run(landed,{type:'board',player:you}).phase,'escaped');
+  const hovering=run(onTime,t(last));
+  assert.match(read(hovering).title,/pad lights/);
+  const missed=run(hovering,t(last+HELI_CIRCLE_HOURS+.01));
+  assert.equal(missed.helicopter.status,'gone');
+  assert.match(read(missed).title,/No more rescue/);
+  assert.match(routeProgress(missed,me,'helicopter').join(' '),/boat or the mine/);
+  const powered=run(missed,{ type:'pull-start',player:me,roll:0 });
+  assert.equal(powered.phase,'powered');
+  assert.match(radioPrompt(powered),/boat or the mine/);
+  assert.equal(objectiveText(powered).title,read(missed).title);
+  for (const [source,hours] of [[powered,undefined],[O.rewindClock(powered,last-.01),last],[powered,last+18]]){
+    const r=applyAction(source,{type:'transmit',player:you,hours});
+    assert.equal(r.state,source);
+    assert.deepEqual(r.events,[{type:'refused',action:'transmit',player:you,reason:'no-more-flights'}]);
+  }
+  const earlier=O.rewindClock(powered,last-.01);
+  assert.match(radioPrompt(earlier),/call the helicopter/);
+  assert.equal(run(earlier,{type:'transmit',player:me}).helicopter.arrives,last);
 });
 
 test('the pad: bulbs, cable and fuel, and the lights cannot go on without all three', () => {

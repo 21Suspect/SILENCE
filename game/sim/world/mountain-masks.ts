@@ -2,10 +2,10 @@
  * Geology masks for the mountains' shading, read from the final heightfield rather than painted with noise: real mountains are
  * forest, scree, rock and snow where the slope, the drainage and the cliffs put them, and a noise mask draws none of that (the
  * first surface's smooth olive ramp up every massif was the noise tree line). Pure maths over a square grid of heights; the
- * island's range bakes it once at load in a worker (render/world/mountain-bake-worker.ts), the far range per vertex.
+ * island's range bakes it once at load in a worker (render/world/mountain-bake-worker.ts).
  *
  * Four channels, 0..255:
- *   R ridge   the erosion filter's ridge map (erosion-filter.ts), 128 neutral: low on gully lines, high on ridge lines.
+ *   R ridge   local convexity on the finished terrain, 128 neutral: low on gully lines, high on ridge lines.
  *   G flow    drainage: how much of the slope above drains through here (multiple-flow routing, log scale). Gullies, couloirs
  *             and the chutes avalanches run down are the high values; ridges and summits are 0.
  *   B debris  rock fallen from the cliffs above: carried down the fall line from every face steeper than about 55 degrees and
@@ -100,11 +100,11 @@ export function gaussian(h: Float32Array, n: number, sigma: number) {
 }
 
 /**
- * The four masks for an n x n grid of heights `step` metres apart, with the erosion filter's ridge map alongside (-1..1, 0 where
+ * The four masks for an n x n grid of heights `step` metres apart, with the ridge map alongside (-1..1, 0 where
  * there is none) and `active` saying which cells are mountain (drainage is only routed there). RGBA bytes, row by row.
  */
-export function mountainMasks(h: Float32Array, ridge: Float32Array, n: number, step: number, active: (k: number) => boolean) {
-  const order = downhillOrder(h), slopes = gridSlopes(h, n, step);
+export function mountainMasks(h: Float32Array, ridge: Float32Array, n: number, step: number, active: (k: number) => boolean, slopes = gridSlopes(h, n, step)) {
+  const order = downhillOrder(h);
   const flow = flowAccumulation(h, n, active, order), debris = debrisFans(h, n, step, slopes, order);
   const mean = gaussian(h, n, 40 / step), out = new Uint8Array(n * n * 4);
   // Drainage as convergence: the log of the area drained against its mean over the land round it (Gaussian, 24 m). Taken alone,

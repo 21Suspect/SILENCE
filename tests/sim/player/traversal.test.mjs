@@ -124,7 +124,7 @@ test('the traversal simulation uses the movement constants game/core/engine.ts a
   // The walking and sprint speeds live in the stamina model (game/sim/player/stamina.ts); the engine steers between them with its blend.
   const stamina = readFileSync(new URL('../../../game/sim/player/stamina.ts', import.meta.url), 'utf8');
   assert.deepEqual(number(stamina, /walkSpeed: ([\d.]+),\s*sprintSpeed: ([\d.]+)/, 'the walking and sprint speeds'), [ENGINE.walk, ENGINE.hurry]);
-  assert.ok(/moveSpeed=crouch\?[\d.]+:gaitSpeed\(run\.blend\)/.test(engine), 'the engine no longer takes its ground speed from the stamina model; update this test');
+  assert.ok(/moveSpeed=carrying\?1\.65:crouch\?[\d.]+:gaitSpeed\(run\.blend\)/.test(engine), 'the engine no longer takes its ground speed from the stamina model; update this test');
   assert.deepEqual(number(engine, /moveCharacter\(player,velocity\.x\*dt,velocity\.z\*dt,crouch\?[\d.]+:([\d.]+),movementGround,collisions\)/, 'the standing height passed to moveCharacter'), [ENGINE.height]);
   assert.deepEqual(number(engine, /damp\(player\.y,next\.y,(\d+),dt\)/, 'the height damping'), [ENGINE.yDamp]);
   assert.deepEqual(number(engine, /Math\.exp\(-dt\*\(temp\.lengthSq\(\)>0\?([\d.]+):([\d.]+)\)\)/, 'the velocity easing'), [ENGINE.accel, ENGINE.decel]);

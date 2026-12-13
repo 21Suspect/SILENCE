@@ -18,6 +18,7 @@ export const CHUFF = { thump: [74, 38] as const, thumpLength: .13, puff: 520, le
 export type PullChuff = { at: number; gain: number; pitch: number };
 export type PullPlan = {
   caught: boolean;
+  outboard?: boolean;
   /** Seconds the cord's zip lasts, and the times (s) its pawl clicks, getting closer together. */
   zip: number; ticks: number[];
   /** Each chuff of the engine turning over: when (s from the start of the pull), how hard (0 to 1) and its pitch (a multiple of the thump). */
@@ -30,7 +31,7 @@ export type PullPlan = {
 };
 
 /** The pawl's clicks: the rate rises from CORD.ratchet[0] to [1] over the zip, so the clatter speeds up as the cord comes out. */
-export function ratchetTimes(length = CORD.length, [from, to] = CORD.ratchet): number[] {
+export function ratchetTimes(length = CORD.length, [from, to]:readonly [number,number] = CORD.ratchet): number[] {
   const out: number[] = [];
   // Phase is the integral of the rate; a click each time it crosses a whole number.
   const phase = (t: number) => from * t + (to - from) * t * t / (2 * length);
@@ -76,6 +77,24 @@ export function pullPlan(caught: boolean, pull = 1, random: () => number = Math.
   return { caught, zip, ticks, chuffs, brr: { from, to: last + .6, fromHz: 7, toHz: firingHz('generator'), level: .34 }, humAt: chuffs[count - 3].at, end: last + .7 };
 }
 
+/** The launch has a much smaller starter and a twin turning into wet exhaust. The
+ * missed compression strokes die before the cord can rewind for the next pull. */
+export function outboardPull(caught: boolean, pull = 1, random: () => number = Math.random): PullPlan {
+  const zip = .203 + random() * .028, ticks = ratchetTimes(zip, [21, 67]);
+  const period = 1 / firingHz('outboard');
+  const count = caught ? 9 : pull > 1 ? 4 : 3;
+  const chuffs: PullChuff[] = [];
+  let at = zip + .015;
+  for (let i=0; i<count; i++) {
+    const f = i / (count-1);
+    chuffs.push({at, gain: (caught ? .42 + .37*f : .71 - .43*f) * (.93 + .14*random()),
+      pitch: (caught ? 1.21 + .32*f : 1.32 - .41*f) * (.95+.1*random()) });
+    at += caught ? Math.max(period, .112 * Math.pow(.72,i)) : (.108 + .041*i) * (.9 + .2*random());
+  }
+  const last = chuffs.at(-1)!.at;
+  return { caught, outboard:true, zip, ticks, chuffs, humAt: caught ? last - .04 : undefined, end:last+.32 };
+}
+
 /** The gaps between a plan's chuffs, in seconds. */
 export const chuffGaps = (plan: PullPlan): number[] => plan.chuffs.slice(1).map((c, i) => c.at - plan.chuffs[i].at);
 
@@ -103,7 +122,7 @@ export function buildPull(context: BaseAudioContext, plan: PullPlan, out: AudioN
   // The cord: noise whose band sweeps up as it is pulled out, and a swish of rope on the housing under it.
   const zip = c.createBufferSource(), zipBand = c.createBiquadFilter(), zipGain = c.createGain();
   zip.buffer = noise; zipBand.type = 'bandpass'; zipBand.Q.value = 1.3;
-  zipBand.frequency.setValueAtTime(CORD.from, when); zipBand.frequency.exponentialRampToValueAtTime(CORD.to, when + plan.zip);
+  zipBand.frequency.setValueAtTime(plan.outboard ? 710 : CORD.from, when); zipBand.frequency.exponentialRampToValueAtTime(plan.outboard ? 3340 : CORD.to, when + plan.zip);
   zipGain.gain.setValueAtTime(.0001, when); zipGain.gain.exponentialRampToValueAtTime(CORD.level, when + plan.zip * .85); zipGain.gain.exponentialRampToValueAtTime(.0001, when + plan.zip + .03);
   zip.connect(zipBand).connect(zipGain).connect(out); nodes.push(zipBand, zipGain); run(zip, when, when + plan.zip + .05);
   for (const t of plan.ticks) band('highpass', 3000 + (t / plan.zip) * 1800, .8, CORD.click, .001, .012, when + t, t * 3);
@@ -112,9 +131,15 @@ export function buildPull(context: BaseAudioContext, plan: PullPlan, out: AudioN
   // The chuffs: each a compression stroke, a low thump with a puff of dull noise and a metal tick, strongest first when it fails.
   for (const ch of plan.chuffs) {
     const at = when + ch.at, g = CHUFF.level * ch.gain;
-    tone('sine', CHUFF.thump[0] * ch.pitch, CHUFF.thump[1] * ch.pitch, CHUFF.thumpLength, g, .004, CHUFF.thumpLength + .05, at);
+    const length = plan.outboard ? .074 : CHUFF.thumpLength;
+    tone('sine', CHUFF.thump[0] * ch.pitch, CHUFF.thump[1] * ch.pitch, length, g, .004, length + .05, at);
     band('lowpass', CHUFF.puff * (.7 + ch.gain * .5), .7, g * .8, .004, .1, at, ch.at * 5);
     band('bandpass', 1900, 2, g * .1, .002, .03, at + .004, ch.at * 7);
+  }
+  if (plan.outboard) {
+    const spit = when + plan.chuffs.at(-1)!.at;
+    band('bandpass', 810, .6, .18, .023, .23, spit, .2);
+    band('highpass', 2320, .8, .041, .035, .18, spit+.025, .61);
   }
   // The brr of a diesel that has caught: a deep saw gated at its own firing rate as it comes up to speed, lower than the bicycle's chain.
   if (plan.brr) {

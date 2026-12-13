@@ -4,7 +4,7 @@ import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js';
 import { SimplifyModifier } from 'three/addons/modifiers/SimplifyModifier.js';
 import { WORLD_RADIUS, biomeAt, noise, structureClearance } from '../../sim/world/world';
 import { createEcology, type Flora, type GrownPlant } from '../../sim/world/ecology';
-import type { LayoutCell } from '../../sim/world/placement';
+import type { LayoutCell, LayoutTree } from '../../sim/world/placement';
 import { createVegetationBatcher, type VegetationBatchDefinition } from './vegetation-batches';
 import { createSlice, runSlice, runToEnd, type Slice } from '../../core/time-slice';
 import { perfOn } from '../../core/perf-flags';
@@ -20,7 +20,10 @@ type Plant = {
 };
 type GroundCover = { fine: Plant[]; tussock: Plant[]; ivy: Plant[]; rosette: Plant[]; meadow: Plant[] };
 /** `variants`: a level whose variants are one draw (mergeVariants), the variant a plant's own; `parts` its variants as they were. */
-type Batch = VegetationBatchDefinition & { variants?: number; parts?: Batch[] };
+type Batch = VegetationBatchDefinition & {
+  variants?: number; parts?: Batch[];
+  reach?: { radius:number; wind:number; brush:number; centerY:number; halfY:number };
+};
 
 function hash(x: number, z: number, salt = 0) {
   let n = Math.imul(x | 0, 374761393) ^ Math.imul(z | 0, 668265263) ^ Math.imul(salt, 1274126177);
@@ -195,6 +198,8 @@ export function createUndergrowth(
   exclusion: (x: number, z: number) => number,
   /** The forest layout's 32 m cells (trees, rocks, logs, stumps): the plants grow round them. */
   layoutCell: (cx: number, cz: number) => LayoutCell,
+  rootEdge: (tree: LayoutTree, angle: number) => number,
+  staged = false,
 ) {
   const group = new THREE.Group();
   group.name = 'Photographic forest understory';
@@ -210,9 +215,13 @@ export function createUndergrowth(
   // they swap when it is whole; rebuilt in one go, the ring cost 8 to 60 ms every 4 m of walking.
   const buffers = [new THREE.Group(), new THREE.Group()];
   buffers[1].visible = false; group.add(buffers[0], buffers[1]);
-  const batchers = [createVegetationBatcher(buffers[0]), createVegetationBatcher(buffers[1])];
+  const cullPlants = perfOn('plantCull');
+  const sharePrograms = perfOn('plantPrograms');
+  const leanPayload = perfOn('forestPayload');
+  const options = { shareStatic: perfOn('vegetationShare'), merge: () => cullPlants };
+  const batchers = [createVegetationBatcher(buffers[0], undefined, options), createVegetationBatcher(buffers[1], undefined, options)];
   let shown = 0, target = 0, vegetation = batchers[0], job: Generator<void, void, void> | undefined;
-  const slice = createSlice(3), warmSlice = createSlice(1.5);
+  const playSlice = createSlice(3), startupSlice = createSlice(15), warmSlice = createSlice(1.5);
   let definitionSerial = 0;
   const timeUniform = { value: 0 };
   const eyeUniform = { value: new THREE.Vector3(0, 2, 12) };
@@ -221,7 +230,7 @@ export function createUndergrowth(
   const STREAM_STEP=3.5, STREAM_BUFFER=4.5, FERN_LOD_START=12, FERN_LOD_END=16, TUSSOCK_LOD=[6,9] as const;
   const warmCells: {cx:number;cz:number;key:string;distance2:number}[] = [];
   const lastPosition = new THREE.Vector3(Infinity, 0, Infinity);
-  let disposed = false, loaded = false;
+  let disposed = false, loaded = false, failed = false;
   // Where every fern, tussock, shrub, herb and celandine grows, and how dense the short grass is: game/sim/world/ecology.ts.
   const ecology = createEcology({ heightAt, exclusion, biomeAt, layoutCell, radius: WORLD_RADIUS }, CELL);
 
@@ -236,9 +245,13 @@ export function createUndergrowth(
   function prepareMaterial(source: THREE.MeshStandardMaterial, alpha: THREE.Texture, distance: number, breeze: number, fernLOD?:'near'|'far', band: readonly [number, number] = [FERN_LOD_START, FERN_LOD_END], rootShade = true) {
     const material = source.clone();
     const reflected=distance!==GRASS_RANGE, ditherRange={value:false};
+    // The species and their two detail levels differ in four numbers and the
+    // side of the dither band. Reuse the compiled lighting program for all of them.
+    const shape = new THREE.Vector4(distance, breeze, band[0], band[1]);
+    const far = sharePrograms ? 'uPlantFar' : fernLOD === 'far' ? 'true' : 'false';
     // Albedo photographed in daylight must not be emitted again as light.
     // The previous emissive copy bypassed tree shadows and made every tuft glow.
-    material.color.set(0xe2e5d1);
+    material.color.set(0xfaf5e2);
     material.emissiveMap = null;
     material.emissive.set(0x000000);
     material.emissiveIntensity = 0;
@@ -252,6 +265,9 @@ export function createUndergrowth(
     material.depthWrite = true;
     material.roughness = .92;
     material.metalness = 0;
+    // The packed roughness map is also bound as metalness in the source files.
+    // The shader would sample it a second time and multiply the result by zero.
+    if (leanPayload) material.metalnessMap = null;
     material.normalScale.set(.55, .55);
     // Every map uses the unmodified source mesh UVs; the separate mask shares glTF orientation.
     for (const value of Object.values(material)) if (value instanceof THREE.Texture) trackedTexture(value);
@@ -259,10 +275,18 @@ export function createUndergrowth(
       shader.uniforms.uUnderstoryTime = timeUniform;
       shader.uniforms.uUnderstoryEye = eyeUniform;shader.uniforms.uInstanceCull = instanceCullSwitch;
       if(reflected)shader.uniforms.uUnderstoryDither=ditherRange;
-      const fernVarying=fernLOD?'varying float vFernBlend;':'';
+      if (sharePrograms) {
+        shader.uniforms.uPlantShape = { value: shape };
+        if (fernLOD) shader.uniforms.uPlantFar = { value: fernLOD === 'far' };
+      }
+      const fernVarying=fernLOD?'varying float vFernBlend;' + (sharePrograms ? 'uniform bool uPlantFar;' : ''):'';
+      const range = sharePrograms ? 'uPlantShape.x' : distance.toFixed(1);
+      const wind = sharePrograms ? 'uPlantShape.y' : breeze.toFixed(3);
+      const bandEdges = sharePrograms ? 'uPlantShape.z,uPlantShape.w' : `${band[0].toFixed(1)},${band[1].toFixed(1)}`;
       shader.vertexShader = `
         uniform float uUnderstoryTime;
         uniform vec3 uUnderstoryEye;
+        ${sharePrograms ? 'uniform vec4 uPlantShape;' : ''}
         ${INSTANCE_CULL_HEADER}
         attribute vec2 plantSlope;
         attribute vec3 plantSoil;
@@ -275,9 +299,9 @@ export function createUndergrowth(
         #ifdef USE_INSTANCING
           vec2 awayFromPlayer=instanceMatrix[3].xz-uUnderstoryEye.xz;
           float distanceFromEye=length(awayFromPlayer);
-          vPlantFade=1.-smoothstep(${(distance-7).toFixed(1)},${distance.toFixed(1)},distanceFromEye);
-          ${fernLOD?`vFernBlend=smoothstep(${band[0].toFixed(1)},${band[1].toFixed(1)},distanceFromEye);`:''}
-          if(vPlantFade<=0.${fernLOD==='near'?'||vFernBlend>=1.':fernLOD==='far'?'||vFernBlend<=0.':''}){
+          vPlantFade=1.-smoothstep(${range}-7.,${range},distanceFromEye);
+          ${fernLOD?`vFernBlend=smoothstep(${bandEdges},distanceFromEye);`:''}
+          if(vPlantFade<=0.${fernLOD?`||(${far}?vFernBlend<=0.:vFernBlend>=1.)`:''}){
             gl_Position=vec4(2.,2.,2.,1.);return;
           }
         #endif
@@ -294,8 +318,8 @@ export function createUndergrowth(
           float h = max(0., position.y);
           float wind = sin(uUnderstoryTime*.77 + plantRoot.x*.27 + plantRoot.z*.19);
           float flutter = sin(uUnderstoryTime*2.3 + plantRoot.x*.71 + h*19.);
-          transformed.x += (wind*.7 + flutter*.15) * h*h * ${breeze.toFixed(3)};
-          transformed.z += cos(uUnderstoryTime*.59 + plantRoot.z*.34) * h*h * ${(breeze * .35).toFixed(3)};
+          transformed.x += (wind*.7 + flutter*.15) * h*h * ${wind};
+          transformed.z += cos(uUnderstoryTime*.59 + plantRoot.z*.34) * h*h * ${wind}*.35;
           float brush=1.-smoothstep(.2,.8,distanceFromEye);
           vec3 pushWorld=vec3(awayFromPlayer.x,0.,awayFromPlayer.y)/max(distanceFromEye,.08)*h*plantScaleY*.72*brush;
           mat3 plantBasis=mat3(instanceMatrix);
@@ -307,7 +331,7 @@ export function createUndergrowth(
           vPlantSoil = plantSoil;
         #else
           vPlantFade=1.; vPlantRootShade=1.; vPlantSoil=vec3(.08,.07,.025);
-          ${fernLOD?`vFernBlend=${fernLOD==='near'?'0.':'1.'};`:''}
+          ${fernLOD?`vFernBlend=${far}?1.:0.;`:''}
         #endif
       `);
       shader.fragmentShader = `varying vec3 vPlantSoil; varying float vPlantRootShade; varying float vPlantFade; ${fernVarying}${reflected?'uniform bool uUnderstoryDither;':''}\n${lodDitherGLSL}\n${shader.fragmentShader}`
@@ -320,7 +344,7 @@ export function createUndergrowth(
           if(diffuseColor.a<.003||lodFadeDiscard(1.,vPlantFade))discard;
         `)
         .replace('#include <alphahash_fragment>', reflected?`
-          ${fernLOD?`if(vFernBlend>0.&&vFernBlend<1.&&getAlphaHashThreshold(vPosition)${fernLOD==='near'?'<':'>='}vFernBlend)discard;`:''}
+          ${fernLOD?`if(vFernBlend>0.&&vFernBlend<1.&&((getAlphaHashThreshold(vPosition)<vFernBlend)!=${far}))discard;`:''}
           if(uUnderstoryDither&&vPlantFade<1.&&vPlantFade<getAlphaHashThreshold(vPosition))discard;
         `:'')
         .replace('#include <color_fragment>', `
@@ -337,28 +361,44 @@ export function createUndergrowth(
           void RE_Direct_Plant(const in IncidentLight directLight,const in vec3 geometryPosition,const in vec3 geometryNormal,const in vec3 geometryViewDir,const in vec3 geometryClearcoatNormal,const in PhysicalMaterial material,inout ReflectedLight reflectedLight){
             RE_Direct_Physical(directLight,geometryPosition,geometryNormal,geometryViewDir,geometryClearcoatNormal,material,reflectedLight);
             float backlight=max(0.,dot(-geometryNormal,directLight.direction));
-            reflectedLight.directDiffuse+=material.diffuseColor*directLight.color*backlight*.075*vPlantRootShade;
+            reflectedLight.directDiffuse+=material.diffuseColor*directLight.color*backlight*.105*vPlantRootShade;
           }
           #undef RE_Direct
           #define RE_Direct RE_Direct_Plant
         `);
       foliageLite(shader);
     };
-    material.customProgramCacheKey = () => `silence-understory-streamed-v2-${distance}-${breeze}-${fernLOD??''}-${band[0]}-${band[1]}-${rootShade}`;
+    material.customProgramCacheKey = () => sharePrograms
+      ? `silence-understory-shared-v1-${reflected}-${!!fernLOD}-${rootShade}`
+      : `silence-understory-streamed-v2-${distance}-${breeze}-${fernLOD??''}-${band[0]}-${band[1]}-${rootShade}`;
     materials.push(material);
     return material;
   }
 
   /** `cast`: the plant casts a sun shadow (its alpha cut out, as three.js does for alpha-tested materials). Only the near copies
    * cast: within the 12 to 20 m their bands reach, a fern's or shrub's shadow on the moss is what sits it in the floor. */
-  function batch(geometry: THREE.BufferGeometry, material: THREE.MeshStandardMaterial, capacity: number, layer?: number, name = 'Understory vegetation', cast = false): Batch {
+  function batch(geometry: THREE.BufferGeometry, material: THREE.MeshStandardMaterial, capacity: number, layer?: number, name = 'Understory vegetation', cast = false, breeze?: number): Batch {
     geometry.computeBoundingSphere();
     const slopes = new THREE.InstancedBufferAttribute(new Float32Array(capacity * 2), 2);
     slopes.setUsage(THREE.DynamicDrawUsage);
     geometry.setAttribute('plantSlope', slopes);
     const soil=new THREE.InstancedBufferAttribute(new Float32Array(capacity*3),3);soil.setUsage(THREE.DynamicDrawUsage);geometry.setAttribute('plantSoil',soil);
     geometries.push(geometry);
-    return {id:`undergrowth-${definitionSerial++}`,geometry,material,capacity,layer,name,radius:2,spatial:false,castShadow:cast};
+    const b: Batch = {id:`undergrowth-${definitionSerial++}`,geometry,material,capacity,layer,name,radius:2,spatial:false,castShadow:cast};
+    // Test the scanned plants individually. A fern has over a thousand triangles,
+    // whereas testing every patch of fine grass would cost more than it saves.
+    if (breeze !== undefined && cullPlants) {
+      let radius2 = 0, top = 0, bottom = 0;
+      const p = geometry.getAttribute('position');
+      for (let i=0;i<p.count;i++) {
+        radius2 = Math.max(radius2, p.getX(i)**2 + p.getZ(i)**2);
+        top = Math.max(top, p.getY(i)); bottom = Math.min(bottom, p.getY(i));
+      }
+      // Wind travels at most hypot(.85,.35) * breeze * height², and a passing player can brush tips away.
+      b.reach = {radius: Math.sqrt(radius2), wind: breeze * top * top, brush: top * .72, centerY: (top+bottom)*.5, halfY: (top-bottom)*.5};
+      b.cullMembers = true;
+    }
+    return b;
   }
 
   /**
@@ -442,17 +482,45 @@ export function createUndergrowth(
   });
   const leafSet = (folder: string) => Promise.all([leafTexture(folder, 'color.jpg', true), leafTexture(folder, 'alpha.png'), leafTexture(folder, 'normal.jpg')])
     .then(([color, alpha, normal]) => ({ color, alpha, normal }));
+  async function fineGrassSource() {
+    const asset = 'grass_medium_02';
+    if (!leanPayload) {
+      const { meshes, alpha } = await source(asset);
+      for (const mesh of meshes) mesh.geometry.dispose();
+      return { material: meshes[0].material, alpha };
+    }
+    // grassPatch generates all three geometry levels. The five original meshes
+    // and their 272 KB buffer never enter the scene. Keep the glTF's UV origin,
+    // repeat sampler and full-resolution maps, including the roughness channel.
+    const [map, normalMap, roughnessMap, alpha] = await Promise.all([
+      leafTexture(asset, `textures/${asset}_diff_1k.jpg`, true),
+      leafTexture(asset, `textures/${asset}_nor_gl_1k.jpg`),
+      leafTexture(asset, `textures/${asset}_arm_1k.jpg`),
+      leafTexture(asset, 'alpha.png'),
+    ]);
+    for (const texture of [map, normalMap, roughnessMap]) {
+      texture.flipY = false;
+      texture.wrapS = texture.wrapT = THREE.RepeatWrapping;
+    }
+    alpha.flipY = false;
+    const material = new THREE.MeshStandardMaterial({name: asset, map, normalMap, roughnessMap, side: THREE.DoubleSide});
+    return { material, alpha };
+  }
   let leafSets: { color: THREE.Texture; alpha: THREE.Texture; normal: THREE.Texture }[] = [];
   const leavesReady = Promise.all([leafSet('ivy_leaves'), leafSet('rosette_leaves'), leafSet('meadow_blades')]).then(sets => { leafSets = sets; });
-  const ready = leavesReady.then(() => Promise.all([source('grass_medium_02'), source('fern_02'), source('grass_medium_01', 'grass_medium_01.glb'),
-    source('celandine_01', 'celandine_01.glb'), source('shrub_01', 'shrub_01.glb'), source('shrub_04', 'shrub_04.glb')]).then(sources => {
+  // The models and the separate leaf atlases have no dependencies on one another.
+  const modelsReady = Promise.all([source('fern_02'), source('grass_medium_01', 'grass_medium_01.glb'),
+    source('celandine_01', 'celandine_01.glb'), source('shrub_01', 'shrub_01.glb'), source('shrub_04', 'shrub_04.glb')]);
+  const ready = Promise.all([leavesReady, modelsReady, fineGrassSource()]).then(([, sources, grass]) => {
     if (disposed) {
+      grass.material.dispose();
       for (const { meshes } of sources) for (const mesh of meshes) { mesh.geometry.dispose(); mesh.material.dispose(); }
       for (const texture of textureSet) texture.dispose();
       return;
     }
-    const [grass, fern, lushGrass, celandine, herb, shrub] = sources;
-    const fineMaterial = prepareMaterial(grass.meshes[0].material, grass.alpha, 33, 1.4);
+    const [fern, lushGrass, celandine, herb, shrub] = sources;
+    const fineMaterial = prepareMaterial(grass.material, grass.alpha, GRASS_RANGE, 1.4);
+    grass.material.dispose();
     const leafMaterial = (set: typeof leafSets[number]) => {
       // No roughness map: the scans were shot fresh and glossy (ivy reads .3), and lying nearly flat they mirrored the bright
       // sky as grey-white flakes. Leaves on a forest floor carry a film of dust and damp; matte is right at this distance.
@@ -481,7 +549,7 @@ export function createUndergrowth(
     const farFernMaterial = prepareMaterial(fern.meshes[0].material, fern.alpha, FERN_RANGE, .17,'far');
     // One exposure/albedo scale across low grass and taller clumps prevents
     // identical atlas regions becoming abruptly brighter at a species/LOD edge.
-    fernMaterial.color.set(0xe0e7ce);
+    fernMaterial.color.set(0xf2f5d7);
     farFernMaterial.color.copy(fernMaterial.color);
     const simplifier = new SimplifyModifier();
     // Individually bowed blades retain exact photographs, veins, mottling, and alpha silhouettes.
@@ -504,10 +572,10 @@ export function createUndergrowth(
     for (const mesh of lushGrass.meshes) {
       const geometry = mesh.geometry.clone();
       geometry.translate(0, .004, 0);
-      tussocks.push(batch(geometry, grassMaterial, 480, undefined, 'Understory tussock', true));
+      tussocks.push(batch(geometry, grassMaterial, 480, undefined, 'Understory tussock', true, .6));
       // A scanned tussock is up to 1,660 triangles and some 900 stand within 20 m: over a million triangles, more than
       // every tree in view. Past a few metres it is drawn from a copy with about a quarter of them.
-      farTussocks.push(batch(gridSimplify(geometry, .26), farGrassMaterial, 480));
+      farTussocks.push(batch(gridSimplify(geometry, .26), farGrassMaterial, 480, undefined, undefined, false, .6));
     }
     for (const sourceMesh of fern.meshes) {
       const geometry = sourceMesh.geometry.clone();
@@ -518,8 +586,8 @@ export function createUndergrowth(
       // 2 million in all: the largest thing in the frame. Snapping the points to a coarse grid instead draws the same
       // frond outlines, which at that range are a few pixels wide, with about a fifth of the triangles.
       const lowDetail = perfOn('fernLod') ? gridSimplify(geometry, .2) : simplifier.modify(geometry, Math.floor(geometry.attributes.position.count * .66));
-      ferns.push(batch(geometry, fernMaterial, 400, undefined, 'Understory fern', true));
-      farFerns.push(batch(lowDetail, farFernMaterial, 1400));
+      ferns.push(batch(geometry, fernMaterial, 400, undefined, 'Understory fern', true, .17));
+      farFerns.push(batch(lowDetail, farFernMaterial, 1400, undefined, undefined, false, .17));
     }
     // The other plants of the floor, each with a full copy near and a grid-simplified one further out that dissolve
     // into each other across `band`, like the ferns.
@@ -531,8 +599,8 @@ export function createUndergrowth(
       for (const mesh of from.meshes) {
         const geometry = mesh.geometry.clone();
         geometry.translate(0, -.006, 0);
-        entry.near.push(batch(geometry, near, capacity, undefined, name, true));
-        entry.far.push(batch(gridSimplify(geometry, .22), far, capacity * 2, undefined, `${name} distant`));
+        entry.near.push(batch(geometry, near, capacity, undefined, name, true, breeze));
+        entry.far.push(batch(gridSimplify(geometry, .22), far, capacity * 2, undefined, `${name} distant`, false, breeze));
       }
       kinds.push(entry);
     };
@@ -547,10 +615,11 @@ export function createUndergrowth(
     loaded = true;
     group.userData.ready = true;
     lastPosition.set(Infinity, 0, Infinity);
-  })).catch(error => {
+  }).catch(error => {
     // Loading failures remain visible to diagnostics; they never create game HUD content.
     console.error('SILENCE: botanical assets could not be loaded.', error);
     group.userData.error = String(error);
+    failed = true;
   });
 
   function makePlant(x: number, z: number, ix: number, iz: number, salt: number, kind: number, size: number, biome = biomeAt(x,z)): Plant {
@@ -633,12 +702,35 @@ export function createUndergrowth(
       if(Math.hypot(plant.sx,plant.sz)<.65)cell.tussock.push(plant);
     }
   }
+  // The ecology leaves a gap for the whole root plate. Ivy and young tufts
+  // occupy a few sheltered pockets against its actual outline. Each tree belongs
+  // to a single 6.4 m patch, so the same pocket is never planted twice at a seam.
+  function rootCover(cx: number, cz: number, cell: GroundCover) {
+    const trees = layoutCell(Math.floor(cx / 5), Math.floor(cz / 5)).trees;
+    for (const tree of trees) {
+      if (Math.floor(tree.x / CELL) !== cx || Math.floor(tree.z / CELL) !== cz) continue;
+      const seed = tree.seed, cover = hash(seed, 0, 318);
+      if (cover < .2) continue;
+      const side = tree.yaw + hash(seed, 0, 319) * 2.4;
+      for (let i=0; i<Math.floor(3 + 6 * cover); i++) {
+        const angle = side + (hash(seed, i, 320) - .5) * 1.8 + (i > 4 ? 2.75 : 0);
+        const radius = rootEdge(tree, angle) + .05 + hash(seed, i, 321) * .32;
+        const x = tree.x + Math.cos(angle) * radius, z = tree.z + Math.sin(angle) * radius;
+        if (exclusion(x,z) > .58 || (WORLD_V2 && structureClearance(x,z) < .35)) continue;
+        const tuft = i === 0 || (i === 5 && cover > .84);
+        const size = (tuft ? .44 : .79) + hash(seed, i, 322) * .48;
+        const plant = makePlant(x, z, seed, i, 325, Math.floor(hash(seed, i, 324) * (tuft ? 3 : 4)), size);
+        if (Math.hypot(plant.sx, plant.sz) < .68) (tuft ? cell.tussock : cell.ivy).push(plant);
+      }
+    }
+  }
   /** Builds rows of the cell until it is complete (returned) or `budget` is used up (undefined; call again to carry on). */
   function growGroundCover(cx: number, cz: number, key: string, budget?: Slice): GroundCover | undefined {
     let partial = partialCover.get(key);
     if (!partial) { partial = { cell: { fine: [], tussock: [], ivy: [], rosette: [], meadow: [] }, row: 0 }; partialCover.set(key, partial); }
     while (partial.row <= 20) {
-      if (partial.row < 20) groundCoverRow(cx, cz, partial.row, partial.cell); else tussockRow(cx, cz, partial.cell);
+      if (partial.row < 20) groundCoverRow(cx, cz, partial.row, partial.cell);
+      else { tussockRow(cx, cz, partial.cell); rootCover(cx, cz, partial.cell); }
       partial.row++;
       if (partial.row <= 20 && budget?.over()) return undefined;
     }
@@ -675,15 +767,21 @@ export function createUndergrowth(
   const color=new THREE.Color();
   function place(plant:Plant,batches:Batch[],fineBlade=false){
     const b=batches[plant.kind%batches.length];
-    const handle=vegetation.allocate(b,plant.x,plant.z,2,plant.y); if(!handle)return;
+    const sx=plant.size,sy=plant.size*(fineBlade?Math.min(1.1,plant.stretch):plant.stretch);
+    const r=b.reach;
+    const handle=r?vegetation.allocate(b,plant.x,plant.z,(r.radius+r.wind)*sx+r.brush*sy+.02,plant.y+r.centerY*sy,
+      r.halfY*sy+r.radius*sx*(Math.abs(plant.sx)+Math.abs(plant.sz))+.02):vegetation.allocate(b,plant.x,plant.z,2,plant.y);
+    if(!handle)return;
     const i=handle.index,offset=i*16,a=handle.mesh.instanceMatrix.array;
     // Cached orientation and direct typed-array writes avoid quaternion/matrix
     // work for thousands of unchanged plants whenever the visible ring refreshes.
-    const sx=plant.size,sy=plant.size*(fineBlade?Math.min(1.1,plant.stretch):plant.stretch);
     a[offset]=plant.cosine*sx;a[offset+2]=-plant.sine*sx;
     a[offset+5]=sy;a[offset+8]=plant.sine*sx;a[offset+10]=plant.cosine*sx;
     a[offset+12]=plant.x;a[offset+13]=plant.y;a[offset+14]=plant.z;a[offset+15]=1;
-    color.setRGB(plant.tint*(.94+plant.dry*.2),plant.tint*(1-plant.dry*.08),plant.tint*(.86-plant.dry*.18));handle.mesh.setColorAt(i,color);
+    // Drier patches bleach towards straw. A few rust-coloured fronds and
+    // alternating pale and dark tufts break up colonies of the same scan.
+    const wear=plant.dry+.55*Math.max(0,plant.sine*2-1.42), warmth=(plant.stretch-1)*.52;
+    color.setRGB(plant.tint*(1.06+warmth+wear*.39),plant.tint*(1.05-wear*.12),plant.tint*(.93-warmth*.35-wear*.21));handle.mesh.setColorAt(i,color);
     if(b.variants)(handle.mesh.geometry.getAttribute('plantVariant') as THREE.InstancedBufferAttribute).setX(i,plant.kind%b.variants);
     const slopes=handle.mesh.geometry.getAttribute('plantSlope') as THREE.InstancedBufferAttribute;
     const soil=handle.mesh.geometry.getAttribute('plantSoil') as THREE.InstancedBufferAttribute;
@@ -693,7 +791,7 @@ export function createUndergrowth(
     const variation=.86+plant.tint*.14;
     soil.setXYZ(i,plant.soilR*variation,plant.soilG*variation,plant.soilB*variation);
   }
-  function* refresh(player: THREE.Vector3, sliced: boolean): Generator<void, void, void> {
+  function* refresh(player: THREE.Vector3, sliced: boolean, slice: Slice): Generator<void, void, void> {
     vegetation.begin();
     warmCells.length = 0;
     const cx0 = Math.floor(player.x / CELL), cz0 = Math.floor(player.z / CELL);
@@ -772,6 +870,10 @@ export function createUndergrowth(
   }
   return {
     ready,
+    // Include the whole outer cell and the ecology raster's 6 m search for nearby trees and fallen timber.
+    layoutRadius: FERN_RANGE + STREAM_BUFFER + Math.SQRT2 * (CELL + 6),
+    get planted() { return failed || Number.isFinite(lastPosition.x); },
+    get batches() { return batchers[shown]; },
     /** The far plants' sources (far-plants.ts), once loaded: each kind's own models and materials and the range it is drawn to.
      *  The celandine is left out: 40 cm plants are under a pixel past their 26 m. */
     get impostorSource() {
@@ -787,10 +889,11 @@ export function createUndergrowth(
     update(time: number, player: THREE.Vector3, deferRefresh = false) {
       timeUniform.value = time; eyeUniform.value.copy(player);
       if (!loaded || disposed) return;
+      const starting = staged && !Number.isFinite(lastPosition.x), slice = starting ? startupSlice : playSlice;
       if (job) {
         // The ring on screen covers the view while the player is within STREAM_BUFFER of where it was built; past that (a very
         // low frame rate) the rest of the new one is built now rather than show bare ground at the edge.
-        if (player.distanceToSquared(lastPosition) > STREAM_BUFFER ** 2) { runToEnd(job); job = undefined; }
+        if (!starting && player.distanceToSquared(lastPosition) > STREAM_BUFFER ** 2) { runToEnd(job); job = undefined; }
         else if (runSlice(job, slice)) job = undefined;
         return;
       }
@@ -802,9 +905,9 @@ export function createUndergrowth(
       if (moved > STREAM_STEP ** 2) {
         const sliced = perfOn('slicedRefresh');
         target = sliced ? 1 - shown : shown; vegetation = batchers[target];
-        job = refresh(player.clone(), sliced);
-        // The first ring, and a jump of tens of metres, are built at once: the ring on screen is no use there.
-        if (!sliced || !Number.isFinite(moved) || moved > 40 * 40) { runToEnd(job); job = undefined; }
+        job = refresh(player.clone(), sliced, slice);
+        // A long jump needs a whole ring immediately. The first ring can be built in slices behind the loading veil.
+        if (!sliced || (!starting && moved > 40 * 40)) { runToEnd(job); job = undefined; }
         else if (runSlice(job, slice)) job = undefined;
       } else {
         // Spread the next ring's grass generation over ordinary frames, a few rows at a time.
@@ -814,8 +917,8 @@ export function createUndergrowth(
     },
     dispose() {
       disposed = true;
-      // Sector wrappers detach shared static vertex/index attributes before
-      // disposing their geometries; release them before the source geometries.
+      // Return the streamed copies first. Disposing the source releases all
+      // wrappers that still refer to its shared vertices and indices.
       job = undefined; for (const batcher of batchers) batcher.dispose();
       for (const geometry of geometries) geometry.dispose();
       for (const material of materials) material.dispose();

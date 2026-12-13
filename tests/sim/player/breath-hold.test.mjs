@@ -58,6 +58,17 @@ test('winded, it can only be held for three seconds', () => {
   assert.ok(Math.abs(holdTime(1 / 60, true) - 3) < .03);
 });
 
+test('recovering stamina mid-hold cannot refill a winded breath', () => {
+  const b = createBreathHold();
+  b.update(.1, true, true);
+  const left = b.state.left;
+  assert.equal(b.capacity, 3);
+  assert.ok(b.update(.1, true, false).left < left);
+  run(b, 3, true);
+  assert.equal(b.state.held, false);
+  assert.ok(b.state.recovering > 0);
+});
+
 test('getting winded mid-hold cuts it short', () => {
   const b = createBreathHold(); run(b, 4, true);
   assert.equal(b.update(1 / 60, true, true).gasp, true, 'already past three seconds');

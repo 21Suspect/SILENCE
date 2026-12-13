@@ -1,3 +1,6 @@
+import { contactEnvelope } from './field-mix';
+import { impactBuffer, type Impact } from './impacts';
+
 /**
  * How the Listener sounds as it moves (docs/gameplay-plan.md, "It sounds like it moves"): what a footfall is made of, chosen by the
  * surface under the foot, the speed and the leg (footfallPlan, pure), and the voice that plays it (buildFootfall, Web Audio). Eight
@@ -233,18 +236,24 @@ function voiceKit(k: Kit) {
   let end = k.when;
   const envelope = (from: AudioNode, level: number, attack: number, length: number, at = k.when) => {
     const env = c.createGain();
-    env.gain.setValueAtTime(.00001, at); env.gain.exponentialRampToValueAtTime(Math.max(.0001, level), at + attack);
-    env.gain.exponentialRampToValueAtTime(.00001, at + attack + length);
+    contactEnvelope(env.gain,at,attack,attack+length,level);
     from.connect(env).connect(k.out); nodes.push(env);
     return at + attack + length + .02;
   };
-  const start = (source: AudioScheduledSourceNode, at: number, stop: number) => { source.start(at); source.stop(stop); sources.push(source); stops.set(source, stop); end = Math.max(end, stop); };
+  const start = (source: AudioScheduledSourceNode, at: number, stop: number, offset?: number) => {
+    if (offset === undefined) source.start(at);
+    else (source as AudioBufferSourceNode).start(at,offset);
+    source.stop(stop); sources.push(source); stops.set(source, stop); end = Math.max(end, stop);
+  };
   /** Band of noise: `type` filter at `frequency`, enveloped. */
   const noise = (type: BiquadFilterType, frequency: number, q: number, level: number, attack: number, length: number, at = k.when, rate = 1) => {
     const source = c.createBufferSource(), filter = c.createBiquadFilter();
     source.buffer = k.noise; source.playbackRate.value = rate; filter.type = type; filter.frequency.value = frequency; filter.Q.value = q;
     source.connect(filter); nodes.push(filter);
-    start(source, at, envelope(filter, level, attack, length, at));
+    // Legs often hit within a few milliseconds. Each needs its own piece of the
+    // noise so two claw tips landing together don't play an identical transient.
+    const stop = envelope(filter, level, attack, length, at);
+    start(source, at, stop, Math.random()*Math.max(0,k.noise.duration-(stop-at)*rate));
   };
   /** A tone gliding from `from` to `to`. */
   const tone = (type: OscillatorType, from: number, to: number, glide: number, level: number, attack: number, length: number, at = k.when) => {
@@ -358,7 +367,14 @@ export function createBrush(context: BaseAudioContext, out: AudioNode, noise: Au
       level.gain.setTargetAtTime(brushLevel(speed, surface) * (.5 + random()), at, .05);
       grains.playbackRate.setTargetAtTime(lerp(.75, 1.45, smooth(speed, 0, 9)) * (.85 + random() * .3), at, .08);
     },
-    stop(at = context.currentTime) { level.gain.setTargetAtTime(0, at, .05); grains.stop(at + .5); air.stop(at + .5); },
+    stop(at = context.currentTime, done?: () => void) {
+      level.gain.setTargetAtTime(0, at, .05);
+      air.onended = () => {
+        for (const n of [grains,air,band,hiss,hissLevel,level]) n.disconnect();
+        done?.();
+      };
+      grains.stop(at + .5); air.stop(at + .5);
+    },
     nodes: [grains, air, band, hiss, hissLevel, level] as AudioNode[],
   };
 }
@@ -367,14 +383,15 @@ function crackle(v: ReturnType<typeof voiceKit>, buffer: AudioBuffer, frequency:
   const source = v.c.createBufferSource(), filter = v.c.createBiquadFilter();
   source.buffer = buffer; source.playbackRate.value = rate; filter.type = 'bandpass'; filter.frequency.value = frequency; filter.Q.value = q;
   source.connect(filter); v.nodes.push(filter);
-  v.start(source, at, v.envelope(filter, level, attack, length, at));
+  const end = v.envelope(filter,level,attack,length,at);
+  v.start(source,at,end,Math.random()*Math.max(0,buffer.duration-(end-at)*rate));
 }
 
 /** The body creaking as it runs: two joints grinding (stick-slip crackle through a hollow band) with a low groan under them. */
 export function buildCreak(context: BaseAudioContext, plan: { gain: number; frequency: number }, out: AudioNode, noise: AudioBuffer, when: number): Voice {
   const v = voiceKit({ context, out, noise, when }), cr = crackleBuffer(context);
-  crackle(v, cr, plan.frequency * 1.6, 2.2, plan.gain * 1.4, .02, .18, when, .55 + Math.random() * .2);
-  crackle(v, cr, plan.frequency * 2.6, 3, plan.gain * .8, .015, .12, when + .09, .7 + Math.random() * .2);
+  crackle(v, cr, plan.frequency * 1.6, 2.2, plan.gain * 3.9, .02, .18, when, .55 + Math.random() * .2);
+  crackle(v, cr, plan.frequency * 2.6, 3, plan.gain * 2.1, .015, .12, when + .09, .7 + Math.random() * .2);
   v.tone('sine', plan.frequency * .3, plan.frequency * .24, .25, plan.gain * .25, .04, .2);
   return v.finish();
 }
@@ -384,9 +401,24 @@ export function buildScratch(context: BaseAudioContext, out: AudioNode, noise: A
   const v = voiceKit({ context, out, noise, when }), cr = crackleBuffer(context, random);
   for (let i = 0; i < 3; i++) {
     const at = when + i * (.2 + random() * .08), length = .16 + random() * .08;
-    crackle(v, cr, 1500 + random() * 700, 1.4, .28, .02, length, at, .9 + random() * .4);
-    v.noise('bandpass', 2600 + random() * 900, 1.2, .04, .01, length * .8, at);
-    v.tone('sine', 140, 90, length, .05, .005, length * .6, at);
+    // The paw catches low, then the nail drags and chatters along the grain.
+    // In a cabin the old high band measured -63 dBFS and disappeared under our pulse.
+    const nail = context.createBufferSource(), wood = context.createBiquadFilter(), force = context.createGain();
+    nail.buffer = cr; nail.loop = true;
+    nail.playbackRate.setValueAtTime(1.96+random()*.42,at);
+    nail.playbackRate.exponentialRampToValueAtTime(.42+random()*.2,at+length);
+    wood.type = 'bandpass'; wood.Q.value = 1.8;
+    wood.frequency.setValueAtTime(1020+random()*260,at);
+    wood.frequency.exponentialRampToValueAtTime(2310,at+length);
+    force.gain.setValueAtTime(0,at);
+    force.gain.linearRampToValueAtTime(1.59,at+.013);
+    force.gain.linearRampToValueAtTime(2,at+length*.71);
+    force.gain.linearRampToValueAtTime(0,at+length);
+    nail.connect(wood).connect(force).connect(out); v.nodes.push(wood,force);
+    v.start(nail,at,at+length+.02,random()*.4);
+    v.noise('bandpass', 2600 + random() * 900, 1.2, .082, .069, length * .8, at);
+    v.noise('bandpass', 964 + random() * 390, 2, .117, .044, length * .51, at + .07);
+    v.tone('sine', 140, 90, length, .052, .005, length * .6, at);
   }
   return v.finish();
 }
@@ -394,11 +426,22 @@ export function buildScratch(context: BaseAudioContext, out: AudioNode, noise: A
 /** A door forced or a bar broken: the leaf thrown back against the wall, splinters, the boards ringing. */
 export function buildCrash(context: BaseAudioContext, out: AudioNode, noise: AudioBuffer, when: number, random: () => number = Math.random): Voice {
   const v = voiceKit({ context, out, noise, when }), cr = crackleBuffer(context, random);
-  v.tone('sine', 95, 38, .35, .5, .003, .45);
-  v.noise('lowpass', 700, .8, .45, .003, .45);
-  crackle(v, cr, 2400, 1, .5, .002, .3, when + .015, 1.3);
-  v.noise('highpass', 2200, .7, .14, .003, .25, when + .02);
-  v.tone('sine', 230 + random() * 60, 220, .5, .12, .004, .5, when + .01);   // the boards ringing
-  v.tone('sine', 120, 70, .2, .3, .003, .25, when + .32);                   // the leaf hitting the wall
+  const hit = (kind:Impact,delay:number,strength:number,rate:number) => {
+    const src=context.createBufferSource(), gain=context.createGain();
+    src.buffer=impactBuffer(context,kind); src.playbackRate.value=rate;
+    gain.gain.value=strength; src.connect(gain).connect(out); v.nodes.push(gain);
+    v.start(src,when+delay,when+delay+src.buffer.duration/rate);
+  };
+  v.tone('sine', 95, 38, .35, .32, .003, .36);
+  v.noise('lowpass', 794, .8, .55, .003, .41);
+  hit('timber',.007,.65,.82);
+  hit('latch',.054,.32,.71);
+  crackle(v, cr, 2400, 1, 1.74, .026, .3, when + .015, 1.3);
+  v.noise('highpass', 2200, .7, .26, .009, .25, when + .02);
+  hit('timber',.31,.43,1.14);
+  v.tone('sine', 120, 70, .2, .22, .003, .25, when + .32);
+  for (const [t,level] of [[.147,.25],[.38,.157],[.45,.086],[.537,.054]]) {
+    hit('stone',t+random()*.018,level,.57+random()*.36);
+  }
   return v.finish();
 }

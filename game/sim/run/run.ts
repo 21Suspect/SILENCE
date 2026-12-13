@@ -36,6 +36,16 @@ export const RUN = {
   backwardsEpsilon: 1e-6,
 } as const;
 
+/** Shorten the first morning only while no machinery or starter timing depends
+ * on the clock. A developer clock override always runs at the requested rate. */
+export function runClockRate(day: number, hour: number, machines: number, pulls: number, cycleSpeed = 1) {
+  return day === 1 && hour >= RUN.startHour && hour < 16.5 && cycleSpeed === 1 && !machines && !pulls ? 2.5 : cycleSpeed;
+}
+
+/** Entry protection is measured in active seconds so a fast morning still grants a full head start. */
+export const openingGrace = (day: number, hour: number, seconds: number) =>
+  day === 1 && seconds < 75 && hour >= RUN.startHour && hour < RUN.duskHour - RUN.sleepFromBeforeDusk;
+
 export type RunStatus = 'running' | 'won' | 'lost';
 export type RunEvent = { type: 'dawn'; day: number } | { type: 'dusk'; day: number } | { type: 'lost' };
 

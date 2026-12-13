@@ -27,7 +27,7 @@ function world({ seed = 1, hours = NIGHT, day = 1, at = { x: 0, z: 0, yaw: 0 }, 
     const dt = o.dt ?? .05, d = Math.hypot(self.x - player.x, self.z - player.z);
     const out = brain.tick({
       dt, hours: o.hours ?? state.hours, day: o.day ?? state.day, weather: o.weather, creature: { ...self }, player,
-      beamOnIt: o.beam ?? false, reach: o.reach ?? Math.max(0, d - 1.1),
+      beamOnIt: o.beam ?? false, reach: o.reach ?? Math.max(0, d - 1.1), clearReach: o.clearReach, warningSeconds: o.warningSeconds,
     });
     const target = out.intent.target;
     if (o.move !== false && target && out.intent.speed > 0) {
@@ -192,6 +192,195 @@ test('very loud by being kept up: a faint sound flagged sustained is run to', ()
 });
 
 // --- Redirecting ------------------------------------------------------------------------------------------------
+
+test('a pebble can draw a search without revealing the silent hiker standing beside it', () => {
+  const w = world();
+  w.player = { x: 0, z: 2, breathHeld: true };
+  w.noise(NOISE.alarm, 0, 3, { source: 'stone' });
+  const o = w.step();
+  assert.equal(w.brain.lastSound, 'stone');
+  assert.equal(w.brain.inspect().perceived, 0);
+  assert.notEqual(o.behaviour, 'strike');
+  w.noise(NOISE.sprintStep, 0, 2, { source: 'footstep' }); w.step({ reach: 10 });
+  assert.ok(w.brain.inspect().perceived > 0);
+  w.brain.switchHiker();
+  assert.equal(w.brain.inspect().perceived, 0);
+});
+
+test('one hiker making noise does not reveal the silent friend next to them', () => {
+  const w = world();
+  w.player = { x: 1.5, z: 0, hiker: 'guest', breathHeld: true };
+  w.brain.hear({ source: 'footstep', x: 1.8, z: 0, loudness: NOISE.walkStep, hiker: 'local' });
+  assert.equal(w.step().perceives, false);
+  assert.equal(w.brain.heardHiker('local', w.player), true);
+  assert.equal(w.brain.heardHiker('guest', w.player), false);
+  w.brain.switchHiker();
+  w.player = { ...w.player, hiker: 'local' };
+  assert.equal(w.step().behaviour, 'strike');
+  w.brain.reset(); assert.equal(w.brain.heardHiker('local', w.player), false);
+});
+
+test('only consecutive loud footsteps by one nearby runner build to a charge', () => {
+  const stride = (w, hiker, x = 14, loudness = NOISE.sprintStep) => {
+    w.brain.hear({ source: 'footstep', loudness, x, z: 0, hiker });
+    return w.run(.3, { move: false }).out;
+  };
+  const near = world(), far = world(), split = world(), walker = world();
+  for (let i = 1; i <= T.sprintSteps; i++) {
+    const step = stride(near, 'solo', 9 + i);
+    assert.equal(step.behaviour, i < T.sprintSteps ? 'trot' : 'run');
+    assert.equal(stride(far, 'solo', 32).behaviour, 'trot');
+    assert.equal(stride(split, i % 2 ? 'guest' : 'host').behaviour, 'trot');
+    assert.equal(stride(walker, 'solo', 14, NOISE.walkStep).behaviour, 'drift');
+  }
+  assert.equal(stride(near, 'solo', 15, NOISE.walkStep).behaviour, 'run', 'one tired step is still a trail');
+  near.brain.hear({ source: 'stone', loudness: NOISE.alarm, x: -18, z: 0, hiker: 'solo' });
+  assert.equal(near.step().behaviour, 'trot', 'a thrown stone can divert the charge');
+  assert.equal(near.brain.lastSound, 'stone');
+  near.run(1, { move: false });
+  assert.equal(stride(near, 'solo').behaviour, 'trot', 'silence breaks the pattern');
+});
+
+test('a packet of steps together cannot stand in for a runner, and a crouch ends the charge', () => {
+  const w = world();
+  const step = { source: 'footstep', loudness: NOISE.sprintStep, x: 5, z: 0, hiker: 'guest' };
+  for(let i=0;i<8;i++)w.brain.hear(step);
+  assert.equal(w.run(.3, { move: false }).out.behaviour, 'trot');
+  for(let i=1;i<T.sprintSteps;i++){w.brain.hear(step);w.run(.3,{move:false});}
+  assert.equal(w.brain.behaviour,'run');
+  w.brain.hear({ ...step, loudness: NOISE.crouchStep });
+  assert.equal(w.step().behaviour, 'drift');
+});
+
+test('a stale unreachable sound turns into a local search, and an inaccessible patrol point can be skipped', () => {
+  const at = { x: 0, z: 0, yaw: 0, speed: 2 }, w = world({ at });
+  w.noise(NOISE.island, 10, 0, { source: 'siren' });
+  w.run(T.keptUp + T.blockedSeconds + .5, { move: false });
+  assert.equal(w.brain.behaviour, 'search');
+  assert.deepEqual(w.brain.inspect().target, { x: 0, z: 0 });
+  w.noise(NOISE.bell, -12);
+  assert.equal(w.step().behaviour,'trot','a fresh sound breaks off the search');
+  const patrol = world({ at, round: () => [{ x: 60, z: 0 }, { x: -25, z: 5 }] });
+  patrol.run(T.blockedSeconds + .5, { move: false });
+  assert.deepEqual(patrol.brain.inspect().roundGoal, { x: -25, z: 5 });
+});
+
+test('a wall blocks the catch, one warning precedes contact, and holding breath cancels it', () => {
+  const w = world();
+  w.player = { x: 1.5, z: 0 };
+  const close = { reach: .25, move: false, warningSeconds: .48 };
+  assert.equal(count(w.run(1, { ...close, clearReach: false }).events, 'strike'), 0);
+  const alarm = w.run(.32, close);
+  assert.equal(count(alarm.events, 'warning'), 1);
+  assert.equal(count(alarm.events, 'strike'), 0);
+  w.player = { ...w.player, breathHeld: true };
+  assert.equal(count(w.run(.7, close).events, 'strike'), 0);
+  w.player = { ...w.player, breathHeld: false };
+  const result = w.run(.55, close);
+  assert.equal(count(result.events, 'warning'), 1);
+  assert.equal(count(result.events, 'strike'), 1);
+});
+
+test('a steady beam acquired during the warning can stop the grab', () => {
+  const w = world();
+  w.player = { x: 1.5, z: 0 };
+  const close = { reach: .25, move: false, warningSeconds: .48 };
+  w.step(close);
+  const result = w.run(1, { ...close, beam: true });
+  assert.equal(count(result.events, 'flinch'), 1);
+  assert.equal(count(result.events, 'strike'), 0);
+});
+
+test('a quiet hold on the intake makes it test the edges, regardless of where the silent player goes', () => {
+  const a = world(), b = world(), close = { warningSeconds: .78 };
+  for (const w of [a, b]) {
+    w.player = { x: 2, z: 0 };
+    assert.equal(count(w.run(.23, close).events, 'warning'), 1);
+  }
+  a.player = { x: 2, z: 0, breathHeld: true };
+  b.player = { x: -7, z: 3, breathHeld: true };
+  let cues = 0;
+  for (let frame = 0; frame < 110; frame++) {
+    const first = a.step(close), second = b.step(close);
+    assert.deepEqual(first.intent, second.intent);
+    assert.deepEqual(first.gaze, second.gaze);
+    assert.equal(first.perceives, false);
+    cues += count(first.events, 'clicks');
+  }
+  assert.equal(cues, 1);
+  assert.ok(dist(a.player, a.self) > 5, 'clear of breathing range before the hold expires');
+  a.player = { x: 2, z: 0, breathHeld: false };
+  assert.equal(count(a.run(2, close).events, 'strike'), 0);
+});
+
+test('a fresh step during the intake is still audible when holding breath', () => {
+  const w = world(), close = { warningSeconds: .78 };
+  w.player = { x: 2, z: 0 };
+  w.run(.21, close);
+  w.player = { x: 2, z: 0, breathHeld: true };
+  w.noise(NOISE.walkStep, 2, 0, { source: 'footstep' });
+  assert.equal(count(w.run(.8, close).events, 'strike'), 1);
+});
+
+test('a lamp that saves a friend determines recoil, even when the nearest player is elsewhere', () => {
+  const w = world(), source = { x: 0, y: 1.6, z: -6 };
+  w.player = { x: 10, z: 0 };
+  const tick = () => w.brain.tick({ dt: .05, hours: 22, creature: { ...w.self }, player: w.player,
+    beamOnIt: true, beamOrigin: source, reach: Infinity });
+  for (let i = 0; i < 8; i++) tick();
+  assert.deepEqual(w.brain.lamp, source);
+  source.x = 5;
+  const pinned = tick();
+  assert.ok(pinned.flinching);
+  assert.equal(pinned.gaze.x, -6);
+  assert.equal(w.brain.lamp.x, 0, 'the point where the beam hit stays fixed');
+});
+
+test('recovery gives the creature time to move after restarting, even under a steady beam', () => {
+  const w = world(), beam = { beam: true };
+  w.noise(.95, 55, 0);
+  const first = w.run(T.stunPin + T.stunSlow + T.stunHeld[0] + T.stunStart + .2, beam);
+  assert.equal(count(first.events, 'flinch'), 1);
+  assert.ok(first.events.some(e => e.type === 'stun' && e.phase === 'over'));
+  assert.equal(count(w.run(T.stunGrace - .3, beam).events, 'flinch'), 0);
+  assert.equal(count(w.run(.7, beam).events, 'flinch'), 1);
+});
+
+test('simultaneous signals lead to the loudest audible location regardless of packet order', () => {
+  const a = world(), b = world();
+  for (const [w, dir] of [[a, 1], [b, -1]]) {
+    for (const x of [dir * 8, -dir * 8]) w.noise(x > 0 ? NOISE.bell : NOISE.walkStep, x, 0, { source: x > 0 ? 'bell' : 'step' });
+    w.step(); assert.equal(w.brain.lastSound, 'bell');
+  }
+  assert.deepEqual(a.brain.inspect().target, b.brain.inspect().target);
+});
+
+test('equal volume signals favor the closer one even when network packets arrive reversed', () => {
+  const a = world(), b = world();
+  for (const [w, dir] of [[a, 1], [b, -1]]) {
+    for (const x of [dir * 8 + 4, -dir * 8 + 4]) w.noise(NOISE.bell, x, 0, { source: 'bell' });
+    w.step();
+    assert.ok(w.brain.inspect().target.x < 0);
+  }
+  assert.deepEqual(a.brain.inspect().target, b.brain.inspect().target);
+});
+
+test('search alternates listening and widening probes without tracking a quiet player', () => {
+  const a = world(), b = world();
+  a.player = { x: -40, z: 0 }; b.player = { x: 40, z: 0 };
+  for (const w of [a, b]) w.noise(NOISE.alarm, 7, 0, { source: 'stone' });
+  let pauses = 0, walks = 0, far = 0;
+  for (let i = 0; i < 300; i++) {
+    const x = a.step(), y = b.step();
+    assert.deepEqual(x.intent, y.intent);
+    if (x.behaviour !== 'search') continue;
+    if (x.intent.speed > 0) {
+      walks++;
+      far = Math.max(far, dist(a.brain.inspect().target, x.intent.target));
+    } else pauses++;
+  }
+  assert.ok(walks > 40 && pauses > 20 && far > 3);
+});
 
 test('a second noise of the same or a louder grade always redirects it: this is how a player leads it away', () => {
   const w = world(); w.noise(NOISE.bell, 60, 0); w.run(2);

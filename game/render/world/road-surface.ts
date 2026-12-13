@@ -1,4 +1,4 @@
-import { roadZ, roadSlope, ROAD_NORM } from '../../sim/world/world-noise';
+import { roadZ, roadSlope, ROAD_NORM, ROAD_PLAN } from '../../sim/world/world-noise';
 import { ROAD, roadArcTable } from '../../sim/world/road-profile';
 import { ROAD_CROSSING, BRIDGE_HALF_SPAN } from '../../sim/world/world-layout';
 
@@ -15,23 +15,38 @@ import { ROAD_CROSSING, BRIDGE_HALF_SPAN } from '../../sim/world/world-layout';
  * In the road's own coordinates `a` is metres across from the centre line and `s` metres along it. A noisy pixel footprint
  * (`fp`, metres) fades the finest detail with distance so nothing shimmers.
  */
-export function roadSurface() {
-  const arc = roadArcTable(roadZ, roadSlope).map(v => v.toFixed(3)).join(',');
+export function roadSurface(geography = '', maxUniforms = 0) {
+  const arc = roadArcTable(roadZ, roadSlope).map(v => v.toFixed(3));
+  // Two constant arrays of 521 dynamically indexed entries were expensive for
+  // ANGLE to compile. Put each point, arc and arc derivative in one uniform
+  // vector when there is room. Keep the usual shader on smaller GPUs.
+  let table: Float32Array | undefined;
+  const declaration = /const float ROAD_PLAN\[\d+\]=float\[\d+\]\([^)]*\);/;
+  if (ROAD_PLAN && maxUniforms >= ROAD.arcCount + 256 && declaration.test(geography)) {
+    table = new Float32Array(ROAD.arcCount * 4);
+    for (let i = 0; i < ROAD.arcCount; i++) {
+      table[i * 4] = ROAD_PLAN.z[i];
+      table[i * 4 + 1] = Number(arc[i]);
+      table[i * 4 + 2] = Math.hypot(1, roadSlope(ROAD.arcFrom + i * ROAD.arcStep));
+    }
+    geography = geography.replace(declaration, `uniform vec4 uTerrainRoad[${ROAD.arcCount}];`)
+      .replace(/ROAD_PLAN\[([^\]]+)\]/g, 'uTerrainRoad[$1].x');
+  }
   const functions = `
   const float ROAD_HALF=${ROAD.half.toFixed(2)};
   // The bridge carries the road at a fixed level; the ground it spans (the stream bed and its banks) is metres below the deck.
   const float BRIDGE_X=${ROAD_CROSSING.x.toFixed(2)};
   const float BRIDGE_LEVEL=${ROAD_CROSSING.level.toFixed(2)};
   const float BRIDGE_HALF=${BRIDGE_HALF_SPAN.toFixed(2)};
-  const float ROAD_ARC[${ROAD.arcCount}]=float[${ROAD.arcCount}](${arc});
+  ${table ? 'uniform int uRoadSteps;' : `const float ROAD_ARC[${ROAD.arcCount}]=float[${ROAD.arcCount}](${arc.join(',')});`}
   // Arc length of the centre line up to x: the paint is laid out along the road, so it neither stretches nor smears on the diagonals.
   // The table is uniform in x, so on the steep stretches its nodes lie far apart along the road: a cubic through the length and
   // the exact rate of growth (sqrt(1+slope^2)) at both ends of the cell, as roadArcAt in road-profile.ts does.
   float roadArc(float x){
     float u=clamp((x-(${ROAD.arcFrom.toFixed(1)}))/${ROAD.arcStep.toFixed(1)},0.,${(ROAD.arcCount - 1.001).toFixed(3)});int i=int(u);float t=u-float(i);
-    float d0=length(vec2(1.,roadPlanGen(${ROAD.arcFrom.toFixed(1)}+float(i)*${ROAD.arcStep.toFixed(1)}).y)),d1=length(vec2(1.,roadPlanGen(${ROAD.arcFrom.toFixed(1)}+float(i+1)*${ROAD.arcStep.toFixed(1)}).y));
+    ${table ? 'float d0=uTerrainRoad[i].z,d1=uTerrainRoad[i+1].z;' : `float d0=length(vec2(1.,roadPlanGen(${ROAD.arcFrom.toFixed(1)}+float(i)*${ROAD.arcStep.toFixed(1)}).y)),d1=length(vec2(1.,roadPlanGen(${ROAD.arcFrom.toFixed(1)}+float(i+1)*${ROAD.arcStep.toFixed(1)}).y));`}
     float t2=t*t,t3=t2*t;
-    return (2.*t3-3.*t2+1.)*ROAD_ARC[i]+(t3-2.*t2+t)*${ROAD.arcStep.toFixed(1)}*d0+(3.*t2-2.*t3)*ROAD_ARC[i+1]+(t3-t2)*${ROAD.arcStep.toFixed(1)}*d1;
+    return (2.*t3-3.*t2+1.)*${table?'uTerrainRoad[i].y':'ROAD_ARC[i]'}+(t3-2.*t2+t)*${ROAD.arcStep.toFixed(1)}*d0+(3.*t2-2.*t3)*${table?'uTerrainRoad[i+1].y':'ROAD_ARC[i+1]'}+(t3-t2)*${ROAD.arcStep.toFixed(1)}*d1;
   }
   // Where a ground point lies on the road: a across from the centre line (towards +z), s along it, t the road's direction. The
   // nearest point of the centre line is found by Gauss-Newton steps from the foot of the perpendicular to the tangent, exactly as
@@ -44,7 +59,7 @@ export function roadSurface() {
     float dz=p.y-c.x;
     if(abs(dz)>${(ROAD.reach * ROAD_NORM).toFixed(1)})return false;
     float xc=p.x+dz*c.y/(1.+c.y*c.y);
-    for(int k=0;k<3;k++){c=roadPlanGen(xc);xc-=((xc-p.x)+(c.x-p.y)*c.y)/(1.+c.y*c.y);}
+    for(int k=0;k<${table?'uRoadSteps':'3'};k++){c=roadPlanGen(xc);xc-=((xc-p.x)+(c.x-p.y)*c.y)/(1.+c.y*c.y);}
     c=roadPlanGen(xc);
     float r=inversesqrt(1.+c.y*c.y);
     a=((p.y-c.x)-c.y*(p.x-xc))*r;
@@ -107,7 +122,7 @@ export function roadSurface() {
     vec2 i=floor(q),f=fract(q);float d1=9.,d2=9.;
     for(int y=-1;y<=1;y++)for(int x=-1;x<=1;x++){
       vec2 g=vec2(float(x),float(y)),r=g+patchHash(i+g)-f;float d=dot(r,r);
-      if(d<d1){d2=d1;d1=d;}else if(d<d2){d2=d;}
+      d2=min(d2,max(d1,d));d1=min(d1,d);
     }
     return sqrt(d2)-sqrt(d1);
   }
@@ -243,5 +258,5 @@ export function roadSurface() {
         detailNormal=mix(detailNormal,normalize(roadDetail),road);
       }`;
 
-  return { functions, mask, colour, roughness, normal };
+  return { functions, mask, colour, roughness, normal, geography, table };
 }

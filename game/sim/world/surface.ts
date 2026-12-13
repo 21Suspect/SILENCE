@@ -5,7 +5,7 @@
  * The order matters for cost and for truth: water first (a wet point is wet whatever lies under it), then the road (a cheap
  * distance), then the worn footpaths, then the beach, then forest against open ground. About a dozen cheap lookups, fine every frame.
  */
-import { roadDistance, trailDistanceV2, vegetationExclusion, branchPathWidth } from './world';
+import { roadDistance, trailDistanceV2, trailPresence, pathDistance, pathWidth, vegetationExclusion, branchPathWidth } from './world';
 import { waterDepthAt } from './water-depth';
 import { coastDistance, beachWidth } from './coastal-geography';
 import { ROAD } from './road-profile';
@@ -23,6 +23,8 @@ export const FOREST_BELOW = .25;
 export function surfaceAt(x: number, z: number): Surface {
   if (waterDepthAt(x, z) > WATER_DEPTH) return 'water';
   if (roadDistance(x, z) < ROAD.footstep) return 'road';
+  // The long strand trail is a curve in the terrain shader, separate from the spur polylines.
+  if (trailPresence(x, z) > .2 && pathDistance(x, z) < pathWidth(z) + PATH_MARGIN) return 'path';
   if (trailDistanceV2(x, z) < branchPathWidth(x, z) + PATH_MARGIN) return 'path';
   const shore = coastDistance(x, z);
   if (shore > 0 && shore < beachWidth(x, z)) return 'beach';

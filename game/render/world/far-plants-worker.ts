@@ -22,7 +22,7 @@ function hash(x: number, z: number, salt = 0) {
 const smooth01 = (x: number, a: number, b: number) => { const t = Math.min(1, Math.max(0, (x - a) / (b - a))); return t * t * (3 - 2 * t); };
 const patch = (x: number, z: number) => .5 + Math.sin(x * .17 + Math.sin(z * .11) * 1.9) * .23 + Math.cos(z * .21 - x * .073) * .19;
 
-self.addEventListener('message', (event: MessageEvent<Request>) => {
+export function handle(event: MessageEvent<Request>) {
   const { heights, n, step, x0, cx, cz } = event.data;
   const at = gridHeights(heights, n, step, x0, x0);
   const layout = createNaturalLayout({ heightAt: at, exclusion: vegetationExclusion, biomeAt, riverX, riverPresence, roadZ, radius: WORLD_RADIUS });
@@ -81,4 +81,4 @@ self.addEventListener('message', (event: MessageEvent<Request>) => {
     if (c % 400 === 399) flush(false);
   }
   flush(true);
-});
+}

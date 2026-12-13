@@ -1,13 +1,13 @@
 import {RESOLUTIONS,DEFAULT_RESOLUTION} from './quality';
-export const defaultBindings={forward:'KeyW',back:'KeyS',left:'KeyA',right:'KeyD',sprint:'ShiftLeft',crouch:'ControlLeft',interact:'KeyE',fullscreen:'KeyF',rise:'Space',drop:'KeyQ',breath:'KeyB',bell:'KeyZ',map:'KeyM'};
+export const defaultBindings={forward:'KeyW',back:'KeyS',left:'KeyA',right:'KeyD',sprint:'ShiftLeft',crouch:'ControlLeft',interact:'KeyE',fullscreen:'KeyF',rise:'Space',drop:'KeyQ',breath:'KeyB',bell:'KeyZ',map:'KeyM',lure:'KeyR',ping:'KeyT'};
 export type Action=keyof typeof defaultBindings;
-export type Settings={/** 2 since the resolution gained Auto (readSettings). */settingsVersion:number;quality:'low'|'medium'|'high'|'custom';/** Rows to render (720, 1080, 1440), 0 for the screen's own pixels, or -1 for Auto (game/core/quality.ts). */resolution:number;shadows:number;shadowRate:number;waterDetail:number;fog:number;/** Screen-space ambient occlusion: 0 off, 1 medium, 2 high (game/render/post/ambient-occlusion.ts). */ambientOcclusion:number;reflections:number;aa:number;anisotropy:number;/** Most frames a second to draw; 0 draws one for every refresh of the screen. */frameCap:number;fov:number;sensitivity:number;masterVolume:number;ambienceVolume:number;creatureVolume:number;objectiveHints:boolean;/** The frame-time corner (game/ui/perf-overlay.ts). */perfOverlay:boolean;bindings:Record<Action,string>};
+export type Settings={/** 2 since the resolution gained Auto (readSettings). */settingsVersion:number;quality:'low'|'medium'|'high'|'custom';/** Rows to render (720, 1080, 1440), 0 for the screen's own pixels, or -1 for Auto (game/core/quality.ts). */resolution:number;shadows:number;shadowRate:number;waterDetail:number;fog:number;/** Screen-space ambient occlusion: 0 off, 1 medium, 2 high (game/render/post/ambient-occlusion.ts). */ambientOcclusion:number;reflections:number;aa:number;anisotropy:number;/** Most frames a second to draw; 0 draws one for every refresh of the screen. */frameCap:number;fov:number;sensitivity:number;masterVolume:number;ambienceVolume:number;creatureVolume:number;objectiveHints:boolean;reducedMotion:boolean;/** The frame-time corner (game/ui/perf-overlay.ts). */perfOverlay:boolean;bindings:Record<Action,string>};
 /** The three sound sliders, in percent. 100 is the game's own mix; the slider sets how far below it you want it. */
 export const volumeKeys=['masterVolume','ambienceVolume','creatureVolume'] as const;
 export type VolumeKey=typeof volumeKeys[number];
 /** Slider percent to gain. Squared, so the steps feel even to the ear: 50% is a quarter of the power, and 100% leaves the mix untouched. */
 export const volumeGain=(percent:number)=>{const v=Math.max(0,Math.min(100,percent))/100;return v*v;};
-export const defaults=():Settings=>({settingsVersion:2,quality:'high',resolution:DEFAULT_RESOLUTION,shadows:4096,shadowRate:0,waterDetail:2,fog:1,ambientOcclusion:2,reflections:768,aa:4,anisotropy:16,frameCap:60,fov:69,sensitivity:1,masterVolume:100,ambienceVolume:100,creatureVolume:100,objectiveHints:true,perfOverlay:false,bindings:{...defaultBindings}});
+export const defaults=():Settings=>({settingsVersion:2,quality:'high',resolution:DEFAULT_RESOLUTION,shadows:4096,shadowRate:0,waterDetail:2,fog:1,ambientOcclusion:2,reflections:768,aa:4,anisotropy:16,frameCap:60,fov:69,sensitivity:1,masterVolume:100,ambienceVolume:100,creatureVolume:100,objectiveHints:true,reducedMotion:typeof matchMedia!=='undefined'&&matchMedia('(prefers-reduced-motion: reduce)').matches,perfOverlay:false,bindings:{...defaultBindings}});
 export function validKey(code:string){return /^(Key[A-Z]|Digit[0-9]|ShiftLeft|ShiftRight|ControlLeft|ControlRight|Space|ArrowUp|ArrowDown|ArrowLeft|ArrowRight)$/.test(code);}
 export function bindKey(settings:Settings,action:Action,code:string){
  if(!validKey(code))return false;
@@ -28,6 +28,7 @@ export function readSettings(value:string|null){const result=defaults();try{cons
  for(const key of volumeKeys)if(Number.isFinite(data[key]))result[key]=Math.round(Math.max(0,Math.min(100,data[key])));
  /** The objective corner: on unless the player turned it off. Anything but a real boolean keeps the default. */
  if(typeof data.objectiveHints==='boolean')result.objectiveHints=data.objectiveHints;
+ if(typeof data.reducedMotion==='boolean')result.reducedMotion=data.reducedMotion;
  if(typeof data.perfOverlay==='boolean')result.perfOverlay=data.perfOverlay;
  if(data.bindings){
  const actions=Object.keys(defaultBindings) as Action[],codes=new Set<string>();

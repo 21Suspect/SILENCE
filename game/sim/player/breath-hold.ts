@@ -53,8 +53,8 @@ export type BreathHoldState = {
 const MAX_STEP = .1;
 
 export function createBreathHold(tuning: BreathHoldTuning = BREATH_HOLD) {
-  let held = false, heldFor = 0, recovering = 0, needsRelease = false, gasp = false;
-  const limit = (winded: boolean) => (winded ? tuning.windedSeconds : tuning.holdSeconds);
+  let held = false, heldFor = 0, recovering = 0, needsRelease = false, gasp = false, short = false;
+  const limit = (winded: boolean) => (short || winded ? tuning.windedSeconds : tuning.holdSeconds);
   const loudness = () => (held ? 0 : tuning.breathNoise);
   const state = (winded = false): BreathHoldState => ({
     held, left: held ? Math.max(0, limit(winded) - heldFor) : 0, gasp, recovering,
@@ -68,6 +68,8 @@ export function createBreathHold(tuning: BreathHoldTuning = BREATH_HOLD) {
       gasp = false;
       if (!wantsHold) needsRelease = false;
       if (held) {
+        // Recovering stamina during a hold must not refill the breath indicator.
+        short ||= winded;
         if (!wantsHold) { held = false; heldFor = 0; recovering = tuning.recoverSeconds; }
         else {
           heldFor += dt;
@@ -75,14 +77,15 @@ export function createBreathHold(tuning: BreathHoldTuning = BREATH_HOLD) {
         }
       } else {
         recovering = Math.max(0, recovering - dt);
-        if (wantsHold && recovering <= 0 && !needsRelease) { held = true; heldFor = dt; }
+        if (wantsHold && recovering <= 0 && !needsRelease) { held = true; short = winded; heldFor = dt; }
       }
       return state(winded);
     },
     /** The loudness of the breathing now (0 while held), for callers that do not step this model. */
     get loudness() { return loudness(); },
     /** Waking up: breathing normally, nothing held. */
-    reset() { held = false; heldFor = 0; recovering = 0; needsRelease = false; gasp = false; },
+    get capacity() { return limit(false); },
+    reset() { held = false; heldFor = 0; recovering = 0; needsRelease = false; gasp = false; short = false; },
     get state() { return state(); },
   };
 }

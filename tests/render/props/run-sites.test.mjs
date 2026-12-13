@@ -7,6 +7,28 @@ const { heightAt } = await import('../../../game/sim/world/world.ts');
 const sites = await import('../../../game/render/props/run-sites.ts');
 const { placeLocal, POI_PLACEMENTS, LANDING_PAD } = layout;
 
+test('room slots stand apart on the cabin floor, facing another hiker across the table', async () => {
+  const { bedWakePoint, indoorsAt } = await import('../../../game/render/props/world-v2.ts');
+  const { solidContact } = await import('../../../game/sim/world/collision.ts');
+  const { colliders } = (await import('../../../game/data/world-assets.json')).default.cabin;
+  const cabin = POI_PLACEMENTS.find(p => p.id === 'cabin'), chest = sites.chestSite(heightAt);
+  const wakes = [0, 1, 2, 3].map(bedWakePoint);
+  const c = Math.cos(cabin.yaw), s = Math.sin(cabin.yaw);
+  assert.deepEqual(wakes[0], bedWakePoint());
+  for (const [i, a] of wakes.entries()) {
+    assert.ok(indoorsAt(a.x, a.z));
+    const dx = a.x - cabin.x, dz = a.z - cabin.z;
+    for (const col of colliders) {
+      if (col.maxY <= .43 || col.minY > 2.12) continue;
+      assert.ok(solidContact(col, dx * c - dz * s, dx * s + dz * c, .30).depth <= 0, 'inside ' + col.tag);
+    }
+    assert.ok(Math.hypot(a.x - chest.x, a.z - chest.z) > 1);
+    const b = wakes[i ? 0 : 1], range = Math.hypot(a.x - b.x, a.z - b.z);
+    assert.ok(((a.x - b.x) * Math.sin(a.yaw) + (a.z - b.z) * Math.cos(a.yaw)) / range > .9);
+    for (const other of wakes) if (a !== other) assert.ok(Math.hypot(a.x - other.x, a.z - other.z) > 1.4);
+  }
+});
+
 test('the landing pad is a place of its own, and its ground is level under the whole 12 m slab', () => {
   const pad = POI_PLACEMENTS.find(p => p.id === 'landing-pad');
   assert.ok(pad, 'the layout places it'); assert.equal(pad.asset, 'helipad');

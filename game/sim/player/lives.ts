@@ -1,5 +1,7 @@
+import { CAPTURE } from './capture';
+
 /**
- * Three lives, as a pure reducer, and the timing of being taken. No DOM, no clock: game/core/engine.ts feeds it.
+ * Legacy three-life reducer. The island uses game/sim/run/run.ts for the five shared days.
  *
  * Being caught costs a life: the player wakes at the cabin with the night further along, and whatever they were
  * carrying lies where they fell. The third time it keeps them and the night starts again.
@@ -34,27 +36,31 @@ export function deathCard(state: LivesState, outcome: DeathOutcome): { title: st
 /** Seconds into being taken at which each thing happens. */
 export const GRAB = {
   /** The camera is turned to its face over this long: quick, but a turn the eye can follow. */
-  wrench: .45,
+  wrench: CAPTURE.wrench,
   /** The camera is dragged in toward its face from pullFrom until the cut, and stops this far short of it (metres). */
-  pullFrom: .3, standOff: .66,
-  /** Hard cut to black, with the face filling the view. */
-  black: 1.0,
+  pullFrom: .12, standOff: .55,
+  /** Cut the recording after the camera and the hiker have come to rest. */
+  black: CAPTURE.black,
   /** While black: drop the player at the cabin and move the creature away. */
-  respawn: 1.6,
+  respawn: 3.58,
   /** The card fades in, holds, and fades out. */
-  cardIn: 1.9, cardHold: 4.6, cardOut: 5.3,
+  cardIn: 3.72, cardHold: 6, cardOut: 6.55,
   /** Eyes open: the black lifts. */
-  wake: 5.5, done: 7,
+  wake: 6.65, done: 7.85,
 } as const;
 
+/** Resting at the bed fades out immediately. It doesn't wait for a capture. */
+const SLEEP = { ...GRAB, black: 1.14, respawn: 1.6, cardIn: 1.9, cardHold: 4.6, cardOut: 5.3, wake: 5.5, done: 7 };
+
 /** What the screen shows at time t of a grab: wrench 0-1, black 0-1 (1 is solid), card 0-1. */
-export function grabTimeline(t: number) {
+export function grabTimeline(t: number, sleeping = false) {
+  const scene = sleeping ? SLEEP : GRAB;
   const ramp = (v: number, a: number, b: number) => Math.max(0, Math.min(1, (v - a) / (b - a)));
   return {
     wrench: ramp(t, 0, GRAB.wrench),
-    black: t < GRAB.black ? 0 : t < GRAB.wake ? 1 : 1 - ramp(t, GRAB.wake, GRAB.done),
-    card: t < GRAB.cardIn ? 0 : t < GRAB.cardHold ? ramp(t, GRAB.cardIn, GRAB.cardIn + .6) : 1 - ramp(t, GRAB.cardHold, GRAB.cardOut),
-    respawn: t >= GRAB.respawn,
-    done: t >= GRAB.done,
+    black: t < scene.black ? (sleeping ? ramp(t,0,scene.black) : 0) : t < scene.wake ? 1 : 1 - ramp(t, scene.wake, scene.done),
+    card: t < scene.cardIn ? 0 : t < scene.cardHold ? ramp(t, scene.cardIn, scene.cardIn + .6) : 1 - ramp(t, scene.cardHold, scene.cardOut),
+    respawn: t >= scene.respawn,
+    done: t >= scene.done,
   };
 }

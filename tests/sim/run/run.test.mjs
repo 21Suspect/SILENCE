@@ -1,6 +1,19 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { createRun, RUN } from '../../../game/sim/run/run.ts';
+import { createRun, RUN, openingGrace, runClockRate } from '../../../game/sim/run/run.ts';
+
+test('the first quiet morning is shorter without speeding up timers, other days or a clock override', () => {
+  assert.equal(runClockRate(1, RUN.startHour, 0, 0), 2.5);
+  assert.equal(runClockRate(1, 16.49, 0, 0), 2.5);
+  for (const args of [[1, 16.5, 0, 0], [1, 6, 0, 0], [2, 8, 0, 0], [1, 9, 1, 0], [1, 9, 0, 1]]) {
+    assert.equal(runClockRate(...args), 1);
+  }
+  for (const rate of [0, .5, 6]) assert.equal(runClockRate(1, 7, 0, 0, rate), rate);
+  assert.ok(openingGrace(1, 10, 74));
+  assert.ok(!openingGrace(1, 10, 75));
+  assert.ok(!openingGrace(2, 7, 0));
+  assert.ok(!openingGrace(1, 23, 12));
+});
 
 // Drive the engine's clock like the game does: a wrapping 0-24 hour, advanced by dtSeconds real seconds per step
 // (1 game hour per real minute).

@@ -13,9 +13,23 @@ import { createImpostorAtlas, impostorMaterial, impostorCasterMaterial, buildImp
  */
 /** Where each set comes in (metres from the eye): the island's trees where the streamed ones go (forest.ts fadeInstances 83 to
  *  98 m), the range's where a flat tree is a few dozen pixels. */
-const DEV_TREE_HAND = import.meta.env.DEV && typeof location !== 'undefined' ? Number(new URLSearchParams(location.search).get('tree-hand')) || 0 : 0;
-const ISLAND_FADE: readonly [number, number] = import.meta.env.DEV && typeof location !== 'undefined' && location.search.includes('impostor-ab') ? [0, .5] : DEV_TREE_HAND ? [DEV_TREE_HAND - 15, DEV_TREE_HAND] : [83, 98];
+const DEV_TREE_HAND = import.meta.env?.DEV && typeof location !== 'undefined' ? Number(new URLSearchParams(location.search).get('tree-hand')) || 0 : 0;
+const ISLAND_FADE: readonly [number, number] = import.meta.env?.DEV && typeof location !== 'undefined' && location.search.includes('impostor-ab') ? [0, .5] : DEV_TREE_HAND ? [DEV_TREE_HAND - 15, DEV_TREE_HAND] : [83, 98];
 const RANGE_FADE = [110, 160] as const;
+// The sun usually refreshes the map first. With a paused clock, or on teleport, check after a fifth of the fade band.
+// Walking through the valley, looking round and climbing in the helicopter never require a new pass.
+export function rangeShadowMoved(trees: Float32Array, eye: THREE.Vector3, last: THREE.Vector3) {
+  const [near, far] = RANGE_FADE;
+  if ((eye.x - last.x) ** 2 + (eye.z - last.z) ** 2 < ((far - near) / 5) ** 2) return false;
+  let changed = false;
+  for (let i = 0; i < trees.length; i += 4) {
+    const x = trees[i], z = trees[i + 2];
+    const before = (x - last.x) ** 2 + (z - last.z) ** 2, after = (x - eye.x) ** 2 + (z - eye.z) ** 2;
+    if (Math.min(before, after) < far * far && Math.max(before, after) > near * near) { changed = true; break; }
+  }
+  last.copy(eye);
+  return changed;
+}
 // Dev: ?impostor-ab shows the island's impostors from the eye out, so with the streamed forest hidden they can be compared tree for
 // tree with the real ones at the same pose (the look must be the same, only the detail lower).
 /** The forest's models are 31 m tall at a height factor of 1 (forest.ts). */
@@ -43,6 +57,10 @@ export function createFarForest(scene: THREE.Scene, renderer: THREE.WebGLRendere
   const islandMaterial = impostorMaterial(atlas, scene, eyeUniform, { ...look, fadeIn: ISLAND_FADE }, farShadow, 'tree');
   const rangeMaterial = impostorMaterial(atlas, scene, eyeUniform, { ...look, fadeIn: RANGE_FADE }, farShadow, 'tree');
   const caster = farShadow ? impostorCasterMaterial(atlas, farShadow.sun) : undefined;
+  // The range's extra stands have no near model. An unconditional caster left disembodied tree shadows on the mine wall.
+  const rangeCaster = farShadow ? impostorCasterMaterial(atlas, farShadow.sun, { eye, band: RANGE_FADE }) : undefined;
+  const lastCast = eye.clone();
+  if (rangeCaster) rangeCaster.onBeforeRender = () => { lastCast.copy(eye); };
   let island: FarForestData | undefined, range: { trees: Float32Array; horizons: Uint8Array } | undefined;
   const built: ReturnType<typeof buildImpostors>[] = [], near: number[] = [];
   let builtIsland = false, builtRange = false;
@@ -64,7 +82,7 @@ export function createFarForest(scene: THREE.Scene, renderer: THREE.WebGLRendere
       const kind = r < .25 + .3 * (1 - Math.min(1, Math.max(0, (y - 30) / 60))) ? Math.floor(r * 8) % 2 : 2 + Math.floor(r * 8) % 2;
       items.push({ x, y: y - .4, z, yaw: hash(x - z * .71) * Math.PI * 2, height: h, width: source.girth(kind, h, h * (.85 + .3 * hash(z * .53 + x))) * 1.12, model: source.modelOf(kind, Math.floor(hash(x * 2.1 + z) * 1000)) });
     }
-    built.push(buildImpostors(scene, items, d.horizons, rangeMaterial, 'Distant forest on the range', { caster, farShadow })); near.push(RANGE_FADE[0]);
+    built.push(buildImpostors(scene, items, d.horizons, rangeMaterial, 'Distant forest on the range', { caster: rangeCaster, farShadow })); near.push(RANGE_FADE[0]);
   }
 
   return {
@@ -78,6 +96,7 @@ export function createFarForest(scene: THREE.Scene, renderer: THREE.WebGLRendere
     update() {
       // A chunk wholly inside the streamed forest's range has all its trees drawn streamed: skipped.
       built.forEach((b, i) => b.cull(eye, near[i]));
+      if (builtRange && range && farShadow && rangeShadowMoved(range.trees, eye, lastCast)) farShadow.invalidate();
       if ((!island && !range) || (!atlas.baked && !atlas.ready())) return;
       if (!atlas.baked) {
         atlas.bake();
@@ -87,6 +106,6 @@ export function createFarForest(scene: THREE.Scene, renderer: THREE.WebGLRendere
       if (range && !builtRange) { buildRange(range); builtRange = true; }
     },
     get treeCount() { return (island ? island.trees.length / FAR_TREE_STRIDE : 0) + (range ? range.trees.length / 4 : 0); },
-    dispose() { for (const b of built) b.dispose(); caster?.dispose(); islandMaterial.dispose(); rangeMaterial.dispose(); atlas.dispose(); },
+    dispose() { for (const b of built) b.dispose(); caster?.dispose(); rangeCaster?.dispose(); islandMaterial.dispose(); rangeMaterial.dispose(); atlas.dispose(); },
   };
 }

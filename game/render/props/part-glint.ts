@@ -1,5 +1,6 @@
 import * as THREE from 'three';
 import { lineOfSight } from './interaction';
+import { inClosedCase, type CaseId } from '../../sim/run/field-cases';
 
 /** Reach of the torch's catch and of daylight's, in metres: a part lying out twinkles inside these and nowhere else. */
 export const GLINT_TORCH_RANGE = 28, GLINT_DAY_RANGE = 12;
@@ -29,7 +30,7 @@ const GLASS: readonly [number, number, number, number] = [.85, .94, 1, 1.25], CL
 export function glintTint(kind: string) { return kind === 'bulbs' ? GLASS : kind === 'backpack' ? CLOTH : METAL; }
 
 type Located = { x: number; y: number; z: number };
-type GlintItem = { status: string; kind: string; at?: { x: number; y?: number; z: number }; hook?: string; poiId?: string };
+type GlintItem = { status: string; kind: string; at?: { x: number; y?: number; z: number }; hook?: string; poiId?: string; inCase?: CaseId };
 type Slot = { key: unknown; pos: THREE.Vector3; fade: number; phase: number; seen: number; checked: number; clear: boolean; kind: string; live: boolean };
 
 /**
@@ -70,12 +71,12 @@ export function createPartGlint(o: {
 
   return {
     /** `viewScale` is half the view height in pixels times the projection's y scale, as the ambient layer is given it. */
-    update(f: { dt: number; time: number; darkness: number; torchOn: boolean; viewScale: number; items: Record<string, GlintItem> }) {
+    update(f: { dt: number; time: number; darkness: number; torchOn: boolean; viewScale: number; items: Record<string, GlintItem>; searched?: readonly string[] }) {
       if (disposed) return;
       eye.copy(o.camera.position); o.camera.getWorldDirection(dir);
       for (const id in f.items) {
         const item = f.items[id];
-        if (item.status !== 'world') continue;
+        if (item.status !== 'world' || inClosedCase(item, f.searched)) continue;
         let slot = slots.get(id);
         const key = item.at ?? item.hook;
         if (!slot || slot.key !== key) {

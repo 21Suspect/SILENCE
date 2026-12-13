@@ -12,22 +12,22 @@ export const NOON: Key = {
   // Neutral to a touch warm: the cool shadow tint and the near-zero white balance read as a cold blue forest.
   // The anchor is the whole day's exposure, the wood, open ground and rooms alike: at 5.8 (where the old metering eye settled
   // looking into the wood) a sunlit clearing (the pad, the road, the beach) burned near white, "blinding" in play (2026-11-29).
-  minExposure: .4, maxExposure: 9, anchor: 4.4, bias: 0, temperature: .1, tint: 0, saturation: .98, contrast: 1.1,
-  shadows: [.99, 1, 1], highlights: [1.03, 1, .96], scotopic: 0, vignette: .1, grain: 0, bloom: .04,
+  minExposure: .4, maxExposure: 9, anchor: 4.4, bias: 0, temperature: .04, tint: -.04, saturation: .88, contrast: 1.065,
+  shadows: [.91, 1.02, 1.02], highlights: [1.07, 1.01, .93], scotopic: 0, vignette: .17, grain: 0, bloom: .053,
 };
 export const GOLDEN: Key = {
   // Kept at 10: the user compared the morning at 10 and at 6.2 (2026-11-29) and found 10 right and 6.2 too dark; only noon was
   // too bright (see NOON).
-  minExposure: .4, maxExposure: 14, anchor: 10, bias: 0, temperature: .35, tint: -.12, saturation: 1, contrast: 1.08,
-  shadows: [.99, .99, 1], highlights: [1.06, .99, .92], scotopic: 0, vignette: .12, grain: 0, bloom: .06,
+  minExposure: .4, maxExposure: 14, anchor: 10, bias: 0, temperature: .36, tint: -.04, saturation: .92, contrast: 1.07,
+  shadows: [.92, 1.01, 1.055], highlights: [1.12, .99, .85], scotopic: 0, vignette: .18, grain: 0, bloom: .068,
 };
 export const NIGHT: Key = {
   // The night's exposure decides how readable a moonlit wood is without the torch. Nothing closes it for a lamp or for the torch:
   // the cabin's lantern is set to read at it (prop-materials.ts), and the torch's light is soft up close (flashlight.ts TORCH_NEAR).
   // Blue, short of the first night key (white balance -.3, blue shadows, blue rod shift: a night frame 2.7 times bluer than red).
   // Neutral-warm (.86) read plain grey and 1.3 not blue enough; this key with the rod shift gives about 1.8.
-  minExposure: .4, maxExposure: 90, anchor: 90, bias: 0, temperature: -.12, tint: 0, saturation: .9, contrast: 1.06,
-  shadows: [.97, .99, 1.06], highlights: [1.02, 1, .97], scotopic: 1, vignette: .18, grain: 0, bloom: .08,
+  minExposure: .4, maxExposure: 90, anchor: 90, bias: 0, temperature: -.10, tint: -.075, saturation: .90, contrast: 1.035,
+  shadows: [.85, 1.07, 1.095], highlights: [1.04, 1.01, .94], scotopic: 1, vignette: .25, grain: 0, bloom: .073,
 };
 
 function blend(a: Key, b: Key, t: number): Key {

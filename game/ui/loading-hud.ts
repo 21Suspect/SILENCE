@@ -16,6 +16,7 @@ const FADE = 700;
 export function createLoadingHud(container: HTMLElement) {
   const doc = container.ownerDocument, make = (tag = 'div') => doc.createElement(tag);
   const root = make(), older = make(), old = make(), row = make(), text = make('span'), pct = make('span'), track = make(), fill = make();
+  root.className = 'sl-loading';
   root.setAttribute('role', 'progressbar');
   root.setAttribute('aria-label', 'Loading');
   root.setAttribute('aria-valuemin', '0');
@@ -53,6 +54,8 @@ export function createLoadingHud(container: HTMLElement) {
       if (!next || next === label || now - changedAt < DWELL) return;
       if (label) { trail2 = trail1; trail1 = label; older.textContent = trail2; old.textContent = trail1; }
       label = next; text.textContent = label; changedAt = now;
+      text.setAttribute('data-stage', /shaders?|compiling/i.test(label) ? 'Preparing light' :
+        /load|^model|^texture|upload/i.test(label) ? 'Loading the island' : /ready/i.test(label) ? label : 'Preparing the forest');
     },
     /** Loading is over: the bar fills, the corner fades out. Later `update`s are ignored. */
     finish() {

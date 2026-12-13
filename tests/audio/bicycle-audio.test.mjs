@@ -28,7 +28,7 @@ test('the chain whirs at the rate its links meet the teeth while pedalling; coas
   assert.ok(coast.ratchetHz > coast.chainHz, 'its clicks come quicker than the links');
 });
 
-test('the bell has two inharmonic partials near 2.4 and 3.6 kHz that differ a little each ring', () => {
+test('the bell has a beating fundamental and inharmonic partials that differ a little each ring', () => {
   const rings = Array.from({ length: 20 }, () => a.bellPartials());
   for (const [one, beat, second, third] of rings) {
     assert.ok(one.frequency > 2300 && one.frequency < 2500, String(one.frequency));
@@ -45,4 +45,36 @@ test('the bell has two inharmonic partials near 2.4 and 3.6 kHz that differ a li
 test('with no audio context nothing rings and nothing throws', () => {
   const audio = a.createBicycleAudio();
   assert.equal(audio.bell(), false); audio.roll(5, 'road'); audio.dispose();
+});
+
+test('a dismounted bike stops its eight loops and reuses the noise buffers on the next ride',()=>{
+  const sources=[],buffers=[];
+  const param=()=>({value:0,setTargetAtTime(v){this.value=v;}});
+  const node=()=>({connect(to){return to;},disconnect(){this.closed=true;}});
+  const source=()=>{
+    const s={...node(),playbackRate:param(),frequency:param(),start(){},stop(t){this.stopAt=t;},setPeriodicWave(){}};
+    sources.push(s);return s;
+  };
+  const c={currentTime:0,state:'running',sampleRate:24000,createGain:()=>({...node(),gain:param()}),
+    createPeriodicWave(){},createBufferSource:source,createOscillator:source,
+    createBiquadFilter:()=>({...node(),frequency:param(),Q:param()}),
+    createBuffer:(_,n)=>{const b={getChannelData:()=>new Float32Array(n)};buffers.push(b);return b;}};
+  const audio=a.createBicycleAudio();
+  audio.attach(c,node());audio.roll(0,'road');
+  assert.equal(sources.length,0);
+  audio.roll(5,'road');audio.roll(5,'road');
+  assert.equal(sources.length,8);
+  assert.equal(buffers.length,3);
+  c.state='suspended';
+  audio.roll(0,'road');
+  assert.ok(sources.every(s=>s.stopAt>0&&s.stopAt<.4));
+  c.state='running';
+  audio.roll(5,'road');
+  assert.equal(buffers.length,3);
+  assert.equal(sources.length,16);
+  sources[0].onended();
+  assert.ok(sources.slice(0,8).every(s=>s.closed));
+  assert.ok(sources.slice(8).every(s=>!s.closed));
+  audio.dispose();
+  assert.ok(sources.every(s=>s.closed));
 });

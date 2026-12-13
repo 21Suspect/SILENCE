@@ -1,7 +1,7 @@
 import '../../helpers/register-ts-hooks.mjs';
 import test from 'node:test';
 import assert from 'node:assert/strict';
-const { createBicycle, BICYCLE } = await import('../../../game/sim/player/bicycle.ts');
+const { createBicycle, BICYCLE, cabinBikeBay } = await import('../../../game/sim/player/bicycle.ts');
 const { STAMINA } = await import('../../../game/sim/player/stamina.ts');
 const { NOISE, hears } = await import('../../../game/sim/noise/noise-scale.ts');
 
@@ -14,6 +14,21 @@ const run = (b, seconds, input, surface, dt = 1 / 60) => {
   for (let t = 0; t < seconds - 1e-9; t += dt) { r = b.update(dt, input, surface); if (r.noise) noises.push(r.noise); }
   return { r, noises };
 };
+
+test('four assigned cabin spaces leave a clear path to the steps and notice board',()=>{
+  const bays=[0,1,2,3].map(cabinBikeBay);
+  for(const [x,z] of bays){
+    // Outer bounds of each model on its kickstand, including both mudguards.
+    const halfWidth=.37,halfLength=.96;
+    assert.ok(x+halfWidth<-.7-.65,'clear of the step centreline');
+    assert.ok(x-halfWidth>-5.7+.58,'clear of the board centreline');
+    assert.ok(z-halfLength>5.42+.45,'no mudguard touches the stairs');
+    assert.ok(z-halfLength>4.7+1.1,'walk between the board and row');
+    for (const [other] of bays) if (other!==x) assert.ok(Math.abs(other-x)>2*halfWidth);
+    assert.ok(halfLength+.5<BICYCLE.reach,'can interact from in front');
+  }
+  assert.equal(new Set(bays.map(b=>b[0])).size,4);
+});
 
 test('top speeds: faster than a sprint everywhere it can be ridden, fastest on the road, and never as fast as the Listener', () => {
   const { roadSpeed: ROAD, pathSpeed: PATH, roughSpeed: ROUGH } = BICYCLE;
@@ -79,6 +94,49 @@ test('loaded: 25 m on tracks, still 45 m off them', () => {
   assert.ok(run(b, 10, GO, 'road').noises.every(x => x === NOISE.loadedBicyclePath));
   assert.ok(run(b, 10, GO, 'forest').noises.every(x => x === NOISE.bicycleRough));
   assert.ok(NOISE.loadedBicyclePath > NOISE.bicyclePath * 3);
+});
+
+test('direct mounting and pre-strapping a can give the same speed, rattle and return to hand', () => {
+  for (const prestrap of [true,false]) {
+    const b=createBicycle(HOME);
+    if(prestrap)assert.equal(b.strap('jerry','call-fuel'),true);
+    assert.ok(b.mount(HOME,'road',0));
+    assert.equal(b.syncRack(HOME,'call-fuel','jerry'),prestrap?undefined:'rack');
+    assert.equal(b.loadId,'call-fuel');
+    const {r,noises}=run(b,8,GO,'road');
+    assert.ok(Math.abs(r.speed-BICYCLE.roadSpeed*BICYCLE.loadedFactor)<.01);
+    assert.ok(noises.length>0&&noises.every(n=>n===NOISE.loadedBicyclePath));
+    assert.ok(b.dismount());
+    assert.equal(b.loadId,undefined);assert.equal(b.loadKind,null);
+    assert.equal(b.syncRack(HOME,'call-fuel','jerry'),undefined,'stepping off keeps the can in hand');
+    assert.equal(b.loadKind,null);
+  }
+});
+
+test('walking away, water and dawn free the rack without creating another can',()=>{
+  const b=createBicycle(HOME);
+  b.strap('jerry','call-fuel');
+  assert.equal(b.syncRack({...HOME,x:HOME.x+BICYCLE.reach},'call-fuel','jerry'),undefined);
+  assert.equal(b.syncRack({...HOME,x:HOME.x+BICYCLE.reach+.01},'call-fuel','jerry'),'hand');
+  assert.equal(b.loadKind,null);assert.equal(b.loadId,undefined);
+  assert.ok(b.mount(HOME,'road',0));
+  b.syncRack(HOME,'call-fuel','jerry');b.update(1/60,GO,'water');
+  assert.equal(b.mounted,false);assert.equal(b.loadKind,null);assert.equal(b.loadId,undefined);
+  b.strap('jerry','call-fuel');b.home();
+  assert.equal(b.loadKind,null);assert.equal(b.loadId,undefined);
+});
+
+test('a guest reconnecting on the same bicycle does not keep a load returned to the chest',()=>{
+  const b=ridden();
+  b.syncRack(HOME,'call-fuel','jerry');
+  assert.equal(b.syncRack(HOME,undefined,undefined),undefined);
+  assert.equal(b.loadId,undefined);assert.equal(b.loadKind,null);
+  assert.equal(b.syncRack(HOME,'cord',undefined),undefined);
+  assert.equal(b.loadId,undefined);
+  assert.equal(b.syncRack(HOME,'pad-fuel','jerry'),'rack');
+  assert.equal(b.loadId,'pad-fuel');
+  assert.equal(b.syncRack(HOME,'call-fuel','jerry'),'rack');
+  assert.equal(b.loadId,'call-fuel');
 });
 
 test('the pulse rate is the same at 30, 60 and 144 steps a second', () => {

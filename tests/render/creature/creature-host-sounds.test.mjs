@@ -20,7 +20,7 @@ const { createEncounters } = await import('../../../game/render/creature/encount
 const quietly = async f => { const e = console.error, w = console.warn; console.error = console.warn = () => {}; try { return await f(); } finally { console.error = e; console.warn = w; } };
 const senses = (o = {}) => ({ vx: 0, vz: 0, sprinting: false, crouching: false, flashlightOn: false, inWater: false, onLadder: false, indoors: false, ...o });
 
-async function stage({ seed = 3, buildings, doors, lair } = {}) {
+async function stage({ seed = 3, buildings, doors, lair, solids = [] } = {}) {
   const scene = new THREE.Scene(), calls = [], trace = [];
   const audio = new Proxy({}, { get: (_, kind) => (...args) => { calls.push({ kind, args }); return kind === 'creatureReveal' || kind === 'stalkCue'; } });
   const player = new THREE.Vector3(), forward = new THREE.Vector3(0, 0, -1);
@@ -32,7 +32,7 @@ async function stage({ seed = 3, buildings, doors, lair } = {}) {
   };
   aim(new THREE.Vector3(0, 0, -1));
   const encounters = await quietly(async () => {
-    const e = createEncounters(scene, () => 0, audio, { nearby: () => [] }, () => view, undefined, { seed, opening: false, buildings, doors, lair, trace: ev => trace.push(ev) });
+    const e = createEncounters(scene, () => 0, audio, { nearby: () => solids }, () => view, undefined, { seed, opening: false, buildings, doors, lair, trace: ev => trace.push(ev) });
     for (let i = 0; i < 100 && !e.modelStatus().ready; i++) await new Promise(r => setTimeout(r, 50));
     return e;
   });
@@ -62,6 +62,19 @@ test('each foot that lands is heard from where it landed: all eight legs, louder
   // The creature's own sounds are not noises it listens for: the only thing it ever heard is the siren (and, close, the breath).
   const heard = s.trace.filter(e => e.type === 'heard');
   assert.ok(heard.length >= 1 && heard.every(e => e.source === 'siren' || e.source === 'breath'), `heard: ${[...new Set(heard.map(e => e.source))]}`);
+});
+
+test('a guest hears one reveal from their own view and local ground sounds from the replicated rig', async () => {
+  const s=await stage({solids:[{kind:'box',tag:'bridge deck',x:0,z:-16,halfX:6,halfZ:6,yaw:0,minY:-.2,maxY:0}]});
+  const body={visible:true,x:0,y:0,z:-16,yaw:0,speed:8,behaviour:'run',stun:'none',grabbing:false};
+  for(let i=0;i<12;i++)s.encounters.follow(body,1/30,i/30,1,s.player);
+  assert.equal(s.calls.filter(c=>c.kind==='creatureReveal').length,1);
+  assert.ok(s.calls.some(c=>c.kind==='creatureMove'&&c.args[2]==='wood'));
+  assert.ok(s.calls.some(c=>c.kind==='creatureCreak'));
+  body.cues=[{id:7,kind:'warning',at:.4,x:0,y:1,z:-16}];
+  for(let i=12;i<16;i++)s.encounters.follow(body,1/30,i/30,1,s.player);
+  assert.equal(s.calls.filter(c=>c.kind==='warning').length,1,'snapshot redundancy does not replay a warning');
+  s.encounters.dispose();
 });
 
 test('a running source on the host: it comes to a generator and the source is its own; switched off, it searches', async () => {
@@ -108,6 +121,30 @@ test('a building under siege: it comes, scratches and knocks at the shut door, f
   assert.ok(s.trace.some(e => e.type === 'forceDoor') && s.trace.some(e => e.type === 'doorTell'));
   // (This bare test world has no walls for the navigation to stop it at, so how close it came is not asserted here: the brain's ring is, in creature-siege.test.mjs.)
   assert.ok(Number.isFinite(nearest));
+});
+
+test('closing a solid door during the intake cancels the grab before the opening cache refreshes', async () => {
+  const d=fakeDoors(),solids=[],leaf={kind:'box',tag:'door',x:-.7,z:4.4,halfX:.65,halfZ:.1,yaw:0,minY:0,maxY:2.6};
+  d.door.open=d.door.target=1;
+  const s=await stage({buildings:[CABIN],doors:d.doors,lair:{x:-.7,z:24},solids});
+  s.player.set(-.7,0,3.8);
+  s.encounters.hear({ loudness: 20, source: 'siren', x: s.player.x, z: s.player.z });
+  const step = () => {
+    s.lookAway();
+    s.encounters.hear({ loudness: .45, source: 'footstep', x: s.player.x, z: s.player.z });
+    return s.frame({ breathHeld:true, indoors:true });
+  };
+  for(let i=0;i<30*10&&!s.encounters.feedback().contact;i++)step();
+  assert.ok(s.encounters.feedback().contact,'armed through the open doorway');
+  for(let i=0;i<15;i++)step();
+  // The door mesh is already shut but the snapshot for brain openings is still open.
+  solids.push(leaf);
+  assert.equal(step().senses.lineOfSight,false);
+  assert.equal(s.encounters.feedback().contact,false);
+  d.door.open=d.door.target=0;
+  for(let i=0;i<30;i++)step();
+  assert.equal(s.encounters.takeStrike(),false);
+  s.encounters.dispose();
 });
 
 test('through the open doorway: a player within 2.5 m of it, making a noise, is taken; one deeper in is not', async () => {

@@ -6,6 +6,7 @@
  * near enough that two places never claim the same ground (the nearest wins).
  */
 import { POI_PLACEMENTS, type PoiPlacement } from './world-layout';
+import { SKIFF } from './field-sites';
 
 export type Place = {
   /** The placement id it is built on (the relay hut stands for the mast and generator beside it). */
@@ -20,6 +21,7 @@ export type Place = {
 /** Placement id: the name, and whether it is one the run is built round. */
 const NAMES: Record<string, { name: string; key?: boolean }> = {
   'cabin': { name: 'the cabin', key: true },
+  'trailhead-board': { name: 'the trailhead' },
   'relay-hut': { name: 'the relay hut', key: true },
   'landing-pad': { name: 'the landing pad', key: true },
   'lookout': { name: 'the lookout' },
@@ -41,7 +43,7 @@ const NAMES: Record<string, { name: string; key?: boolean }> = {
 
 /** The asset names objective items carry (`item.poi`), to the placement id of their place. */
 const ASSET_PLACE: Record<string, string> = {
-  cabin: 'cabin', hut: 'relay-hut', mast: 'relay-hut', generator: 'relay-hut', helipad: 'landing-pad', lookout: 'lookout',
+  cabin: 'cabin', noticeboard: 'trailhead-board', hut: 'relay-hut', mast: 'relay-hut', generator: 'relay-hut', helipad: 'landing-pad', lookout: 'lookout',
   logstack: 'logging-camp', camp: 'hunter-camp', chapel: 'chapel', mine: 'mine', well: 'well', ruin: 'ruin', pumphouse: 'pumphouse',
   shrine: 'shrine', graves: 'graves', watertower: 'watertower', effigy: 'fold', deerstand: 'hide', busstop: 'busstop', roadbridge: 'road-bridge',
 };
@@ -65,7 +67,8 @@ export function buildPlaces(placements: readonly PoiPlacement[]): Place[] {
   return out;
 }
 
-export const PLACES: readonly Place[] = buildPlaces(POI_PLACEMENTS);
+export const PLACES: readonly Place[] = [...buildPlaces(POI_PLACEMENTS),
+  { ...SKIFF, id: 'boat', name: 'the boat', title: 'The boat', radius: 21, key: true }];
 
 /** The place (x, z) is in: the nearest whose reach covers it, or undefined out in the woods. */
 export function placeAt(x: number, z: number, places: readonly Place[] = PLACES): Place | undefined {

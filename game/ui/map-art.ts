@@ -11,7 +11,8 @@ import { landform } from '../sim/world/world-landform';
 import { riverX, roadZ, treeDensity, waterHeightAt, noise } from '../sim/world/world-noise';
 import { biomeAt } from '../sim/world/world';
 import { WORLD_SEED } from '../sim/world/world-flags';
-import { ROAD_ENDS, TRAIL_LINES, ROAD_CROSSING } from '../sim/world/world-layout';
+import { FORDS, ROAD_ENDS, TRAIL_LINES, ROAD_CROSSING } from '../sim/world/world-layout';
+import { MAIN_PATH } from '../sim/world/field-sites';
 import { PLACES } from '../sim/world/places';
 import { MAP_BOUNDS, SHORT_NAMES, contourSegments, makeProjection, placeLabels, type Box, type LabelSpot, type MapBounds } from '../sim/world/map-shapes';
 
@@ -106,7 +107,7 @@ function* sampleData(s: Slicer): Generator<void, MapData> {
   // Forest, heath and sand marks on a jittered grid, kept off the road, river, lake, paths and the places' own clearings.
   const trees: number[] = [], heath: number[] = [], sand: number[] = [], STEP = 7;
   const trailCells = new Set<number>();
-  for (const t of TRAIL_LINES) for (const [x, z] of t) trailCells.add(Math.floor(x / 6) * 100003 + Math.floor(z / 6));
+  for (const t of [MAIN_PATH, ...TRAIL_LINES]) for (const [x, z] of t) trailCells.add(Math.floor(x / 6) * 100003 + Math.floor(z / 6));
   for (let z = B.z0; z < B.z1; z += STEP) {
     for (let x = B.x0; x < B.x1; x += STEP) {
       const jx = x + (noise(x * 1.7, z * 1.3) - .5) * STEP * 1.6, jz = z + (noise(x * 1.1 + 7, z * 2.1) - .5) * STEP * 1.6;
@@ -353,11 +354,27 @@ export function* renderMap(data: MapData, o: RenderOptions, s: Slicer): Generato
     pts.forEach(([x, z], n) => { const [cx, cy] = p.toCanvas(x, z); if (n) g.lineTo(cx, cy + dy * k * u); else g.moveTo(cx, cy + dy * k * u); });
     g.stroke(); g.setLineDash([]);
   };
+  // The old print omitted the island's main footpath. The short spurs by the cabin and
+  // the well looked like dead ends where they meet it.
+  const trailInk = '#874120';
+  line(MAIN_PATH, 3.8, 'rgba(255,239,197,.8)'); line(MAIN_PATH, 2.1, trailInk);
   // The road is bold: a ruled double line with a pale fill, over everything but the names.
   line(data.road, 4.2, ink); line(data.road, 2, roadFill);
   for (const e of ROAD_ENDS) { const [x, y] = p.toCanvas(e.x, e.z); g.lineWidth = 2.2 * k * u; g.strokeStyle = ink; g.beginPath(); g.moveTo(x, y - 6 * k * u); g.lineTo(x, y + 6 * k * u); g.stroke(); }
   { const [x, y] = p.toCanvas(ROAD_CROSSING.x, ROAD_CROSSING.z); g.lineWidth = 1.3 * k * u; g.strokeStyle = ink; g.beginPath(); for (const d of [-4, 0, 4]) { g.moveTo(x + d * k * u, y - 6 * k * u); g.lineTo(x + d * k * u, y + 6 * k * u); } g.stroke(); }
   for (const t of TRAIL_LINES) line(t.filter((_, n) => n % 2 === 0 || n === t.length - 1), 1.5, PATH, [4, 3.5]);
+  const ford = (x: number, y: number, angle: number) => {
+    g.save(); g.translate(x, y); g.rotate(angle); g.lineCap = 'round';
+    for (const side of [-1, 1]) {
+      g.beginPath(); g.moveTo(side * 6 * k, -3 * k); g.lineTo(side * 6 * k, 3 * k);
+      g.strokeStyle = roadFill; g.lineWidth = 3.6 * k; g.stroke();
+      g.strokeStyle = WATER; g.lineWidth = 1.9 * k; g.stroke();
+    }
+    g.fillStyle = WATER; g.strokeStyle = roadFill; g.lineWidth = k;
+    for (const d of [-3, 0, 3]) { g.beginPath(); g.arc(d * k, 0, 1.55 * k, 0, Math.PI * 2); g.fill(); g.stroke(); }
+    g.restore();
+  };
+  for (const f of FORDS) ford(...p.toCanvas(f.x, f.z), Math.atan2(f.dz, f.dx));
   yield;
 
   // --- furniture: on the sheet a ruled strip down the right holds the title, the legend, the compass and the scale, so none of it covers land;
@@ -406,16 +423,24 @@ export function* renderMap(data: MapData, o: RenderOptions, s: Slicer): Generato
     type Row = { lines: string[]; sample: (x: number, y: number, w: number) => void };
     const ringSeed = 5.5;
     const rows: Row[] = [
+      { lines: ['Case searched'], sample: (x, y, w) => {
+        const cx = x + w / 2;
+        g.strokeStyle = '#215244'; g.lineWidth = 2.2 * k; g.beginPath();
+        g.moveTo(cx - 6 * k, y); g.lineTo(cx - 2 * k, y + 5 * k); g.lineTo(cx + 6 * k, y - 6 * k); g.stroke();
+      } },
+      { lines: ['Main trail'], sample: (x, y, w) => { g.strokeStyle = trailInk; g.lineWidth = 2.1 * k; g.beginPath(); g.moveTo(x, y); g.lineTo(x + w, y); g.stroke(); } },
+      { lines: ['Shallow crossing'], sample: (x, y, w) => ford(x + w / 2, y, 0) },
       { lines: ['Road'], sample: (x, y, w) => { g.strokeStyle = ink; g.lineWidth = 4.2 * k; g.beginPath(); g.moveTo(x, y); g.lineTo(x + w, y); g.stroke(); g.strokeStyle = roadFill; g.lineWidth = 2 * k; g.stroke(); } },
       { lines: ['Path'], sample: (x, y, w) => { g.strokeStyle = PATH; g.lineWidth = 1.5 * k; g.setLineDash([4 * k, 3.5 * k]); g.beginPath(); g.moveTo(x, y); g.lineTo(x + w, y); g.stroke(); g.setLineDash([]); } },
       { lines: ['River, stream'], sample: (x, y, w) => { g.strokeStyle = WATER; for (let i = 0; i < 8; i++) { g.lineWidth = (.8 + i * .3) * k; g.beginPath(); g.moveTo(x + i * w / 8, y + Math.sin(i) * k); g.lineTo(x + (i + 1) * w / 8, y + Math.sin(i + 1) * k); g.stroke(); } } },
       { lines: ['Lake, sea'], sample: (x, y, w) => { g.fillStyle = 'rgb(168,192,198)'; g.fillRect(x, y - 5 * k, w, 10 * k); g.strokeStyle = WATER; g.lineWidth = 1.3 * k; g.strokeRect(x, y - 5 * k, w, 10 * k); } },
-      { lines: ['Contours,', '10 m (50 m bold)'], sample: (x, y, w) => { g.strokeStyle = CONTOUR; g.lineWidth = .7 * k; g.beginPath(); g.moveTo(x, y - 4 * k); g.lineTo(x + w, y - 4 * k); g.stroke(); g.lineWidth = 1.3 * k; g.beginPath(); g.moveTo(x, y + 4 * k); g.lineTo(x + w, y + 4 * k); g.stroke(); } },
+      { lines: ['Contours every 10 m'], sample: (x, y, w) => { g.strokeStyle = CONTOUR; g.lineWidth = .7 * k; g.beginPath(); g.moveTo(x, y - 4 * k); g.lineTo(x + w, y - 4 * k); g.stroke(); g.lineWidth = 1.3 * k; g.beginPath(); g.moveTo(x, y + 4 * k); g.lineTo(x + w, y + 4 * k); g.stroke(); } },
       // As the forest is drawn now: the green-grey wash with a few small filled crowns on it (no longer open circles).
       { lines: ['Forest'], sample: (x, y, w) => { g.fillStyle = 'rgba(96,112,84,.16)'; g.fillRect(x, y - 5 * k, w, 10 * k); g.fillStyle = 'rgba(62,88,50,.55)'; g.beginPath(); for (const [dx, dy] of [[.15, -2], [.45, 2.5], [.75, -1.5], [.92, 2]]) { g.moveTo(x + w * dx + 1.6 * k, y + dy * k); g.arc(x + w * dx, y + dy * k, 1.6 * k, 0, Math.PI * 2); } g.fill(); } },
       { lines: ['Key place'], sample: (x, y, w) => { const cx = x + w / 2, rr = 5.2 * k; g.fillStyle = ink; g.fillRect(cx - rr, y - rr + 2 * k, rr * 2, rr * 2); g.beginPath(); g.moveTo(cx, y - rr + 2 * k); g.lineTo(cx, y - rr * 2.4 + 2 * k); g.lineTo(cx + rr * 1.6, y - rr * 1.9 + 2 * k); g.lineTo(cx, y - rr * 1.4 + 2 * k); g.fill(); } },
       { lines: ['Named place'], sample: (x, y, w) => { const cx = x + w / 2; g.strokeStyle = ink; g.fillStyle = ink; g.lineWidth = 1.3 * k; g.beginPath(); g.arc(cx, y, 3.6 * k, 0, Math.PI * 2); g.stroke(); g.beginPath(); g.arc(cx, y, 1.3 * k, 0, Math.PI * 2); g.fill(); } },
-      { lines: ['A part the board', 'says is here'], sample: (x, y, w) => { g.lineCap = 'round'; pencilLoop(g, x + w / 2, y, 11 * k, ringSeed, k); } },
+      { lines: ['Gear left behind'], sample: (x, y, w) => { g.lineCap = 'round'; pencilLoop(g, x + w / 2, y, 8.5 * k, ringSeed, k); } },
+      { lines: ['Dropped gear'], sample: (x, y, w) => { g.fillStyle = '#793720'; g.fillRect(x + w / 2 - 3 * k, y - 3 * k, 6 * k, 6 * k); } },
       { lines: ['You are here'], sample: (x, y, w) => { drawCross(g, x + w / 2, y, 6 * k, k, HERE_SEED, HERE_INK); } },
     ];
     const titleH = 26 * k, rowH = (r: Row) => (r.lines.length > 1 ? 30 : 19) * k;
@@ -431,7 +456,7 @@ export function* renderMap(data: MapData, o: RenderOptions, s: Slicer): Generato
       r.lines.forEach((t, i) => g.fillText(t, lx + 56 * k, cy + (i - (r.lines.length - 1) / 2) * 12.5 * k));
       g.textBaseline = 'alphabetic'; y += h;
     }
-    compass(sx + sw - 44 * k, H - 54 * k, 30 * k);
+    compass(sx + sw - 44 * k, H - 47 * k, 24 * k);
     scaleBar(sx + pad, H - 30 * k);
   } else {
     const cw = 188 * u * k, ch = 58 * u * k, cx0 = 30 * k, cy0 = 30 * k, cr = 34 * u * k, ccx = W - cr - 40 * k, ccy = H - cr - 42 * k;
@@ -572,8 +597,24 @@ export function paintPencil(g: CanvasRenderingContext2D, sheet: MapSheet, ringId
       if (!sheet.labels.spots.has(place.id)) { const sp = sheet.labels.extra(place.id); if (sp) sheet.labels.drawById(place.id, sp, g); }
     }
   }
-  if (here) {
-    const v = sheet.view, [cx, cy] = proj.toCanvas(Math.min(v.x1, Math.max(v.x0, here.x)), Math.min(v.z1, Math.max(v.z0, here.z)));
-    drawCross(g, cx, cy, 6.5 * u * k, k * Math.max(.8, u), HERE_SEED, HERE_INK);
+  if (here) paintHere(g, sheet, here);
+}
+
+/** Separate the player's pencil strokes from the ink of a building or a
+ * searched case directly underneath. Preserve the paper between the strokes. */
+export function paintHere(g: CanvasRenderingContext2D, sheet: MapSheet, here: { x: number; z: number }, heading?: number) {
+  const { view: v, proj, k, u } = sheet;
+  const [x, y] = proj.toCanvas(Math.min(v.x1, Math.max(v.x0, here.x)), Math.min(v.z1, Math.max(v.z0, here.z)));
+  const r = Math.max(5.5, 6.5 * u) * k;
+  g.save(); g.translate(x, y); g.lineCap = 'round'; g.lineJoin = 'round';
+  g.strokeStyle = '#f6e8cd'; g.lineWidth = 4.7 * k;
+  g.beginPath(); g.moveTo(-r, -.9*r); g.lineTo(r, 1.1*r); g.moveTo(.9*r, -r); g.lineTo(-1.1*r, r); g.stroke();
+  drawCross(g, 0, 0, r, k * Math.max(.9, u), HERE_SEED, HERE_INK);
+  if (heading !== undefined) {
+    g.rotate(-heading);
+    g.beginPath(); g.moveTo(0, -19*k); g.lineTo(-4.3*k, -9*k); g.lineTo(0, -10.6*k); g.lineTo(4.3*k, -9*k);
+    g.closePath(); g.strokeStyle = '#f6e8cd'; g.lineWidth = 2.4*k; g.stroke();
+    g.fillStyle = '#922f22'; g.fill();
   }
+  g.restore();
 }

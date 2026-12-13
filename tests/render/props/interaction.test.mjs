@@ -34,6 +34,31 @@ test('the prompt is one centred, low line that fades over about 220 ms and says 
   ui.dispose(); assert.equal(el.removed, true);
 });
 
+test('a drop lands on the visible floor within reach and can be collected straight away', () => {
+  const feet = new THREE.Vector3(0, .45, 0), forward = new THREE.Vector3(0, -.5, -1);
+  const deck = { kind: 'box', x: 0, z: 0, yaw: 0, halfX: 2, halfZ: .69, minY: .26, maxY: .45 };
+  const { ui, camera } = make(eyeCamera(0, 2.14), [deck]);
+  const at = ui.dropPoint(feet, forward, () => -3, () => .1, () => false);
+  assert.ok(at && at.y === deck.maxY && Math.abs(at.z) < .6, JSON.stringify(at));
+  const target = new THREE.Vector3(at.x, at.y + .08, at.z);
+  ui.register(item({ id: 'fuse', position: target }));
+  camera.lookAt(target); camera.updateMatrixWorld(true); ui.update();
+  assert.equal(ui.focused?.id, 'fuse');
+});
+
+test('dropping near a wall avoids other parts, water and solids even on a short throw', () => {
+  const wall = { kind: 'box', x: 0, z: -.34, yaw: 0, halfX: 2, halfZ: .04, minY: -.2, maxY: 2.2 };
+  const { ui, world } = make(eyeCamera(), [wall]);
+  const place = (water, occupied = () => false) => ui.dropPoint(new THREE.Vector3(), new THREE.Vector3(0, 0, -1), () => 0, water, occupied);
+  assert.equal(place(undefined), undefined);
+  world.replace('t', []);
+  assert.equal(place(() => 1.5), undefined);
+  assert.equal(place(undefined, () => true), undefined);
+  assert.deepEqual(place(undefined), { x: 0, y: 0, z: -.8 });
+  const adjacent = place((x, z) => z < -.7 ? .3 : undefined, x => x >= 0);
+  assert.ok(adjacent && adjacent.x < 0 && adjacent.z > -.7);
+});
+
 test('touch devices are told to tap; other wording is left alone', () => {
   assert.equal(promptText('Left click to pick up', true), 'Tap to pick up');
   assert.equal(promptText('Left click to pull the cord', false), 'Left click to pull the cord');
@@ -111,21 +136,46 @@ test('a key-only thing (a door) is worked by the interact key, never by a click,
   const { ui, el } = make(eyeCamera(), [], { touch: false, keyLabel: () => 'E' });
   const door = item({ id: 'door', label: 'Left click to open', keyOnly: true });
   ui.register(door); ui.update();
-  assert.equal(el.textContent, 'E to open', 'the prompt says which key');
+  assert.equal(el.textContent, 'Open');
+  assert.equal(el.attrs['data-control'],'E', 'the prompt says which key');
+  assert.equal(ui.text, 'E to open');
   assert.equal(ui.activate(), false, 'a click does nothing to it, so the click can go to the torch');
   assert.equal(door.hits ?? 0, 0);
   assert.equal(ui.activate(true), true, 'the key works it');
   assert.equal(door.hits, 1);
-  // A rebound key is named as bound; a pickup beside it still says and takes a click.
+  // A rebound key appears in the keycap and its accessible equivalent.
+  // Pickups still take a click, even when the prompt names the key.
   const rebound = make(eyeCamera(), [], { touch: false, keyLabel: () => 'F' });
   rebound.ui.register(item({ id: 'door', label: 'Left click to close', keyOnly: true })); rebound.ui.update();
-  assert.equal(rebound.el.textContent, 'F to close');
+  assert.equal(rebound.el.textContent, 'Close');
+  assert.equal(rebound.el.attrs['data-control'], 'F');
+  assert.equal(rebound.el.attrs['aria-label'], 'F to close');
   const pickup = make(eyeCamera(), [], { touch: false, keyLabel: () => 'E' });
   const torch = item(); pickup.ui.register(torch); pickup.ui.update();
-  assert.equal(pickup.el.textContent, 'Left click to pick up'); assert.equal(pickup.ui.activate(), true); assert.equal(torch.hits, 1);
+  assert.equal(pickup.el.textContent, 'Pick up');
+  assert.equal(pickup.el.attrs['data-control'], 'E'); assert.equal(pickup.ui.text,'E to pick up');
+  assert.equal(pickup.ui.activate(), true); assert.equal(torch.hits, 1);
   // On a touch screen there is no key: a tap works the door and the prompt says so.
   const phone = make(eyeCamera(), [], { touch: true });
   const leaf = item({ id: 'door', label: 'Left click to open', keyOnly: true }); phone.ui.register(leaf); phone.ui.update();
   assert.equal(phone.el.textContent, 'Tap to open'); assert.equal(phone.ui.activate(), true); assert.equal(leaf.hits, 1);
   assert.equal(promptText('Left click to open', false, 'E'), 'E to open'); assert.equal(promptText('Hands full', false, 'E'), 'Hands full');
+});
+
+test('work requires an uninterrupted hold on the same action and a release before the next', () => {
+  const { ui, el } = make(eyeCamera(), [], { keyLabel: () => 'R' });
+  let verb = 'fit the patch';
+  const part = item({ work: () => ({ seconds: 1, verb }) });
+  ui.register(part); ui.update();
+  assert.equal(el.textContent, 'Fit the patch');
+  assert.equal(el.attrs['data-control'],'Hold R');
+  assert.equal(ui.text, 'Hold R to fit the patch');
+  ui.activate(true); assert.equal(part.hits, undefined);
+  ui.update(true, .6, true); assert.equal(ui.progress, .6);
+  ui.update(false); assert.equal(ui.progress, 0);
+  ui.update(true, .6, true); verb = 'pull the starter';
+  ui.update(true, .6, true); assert.equal(ui.progress, 0);
+  ui.update(true, 0, false);
+  for (let i = 0; i < 10; i++) ui.update(true, .25, true);
+  assert.equal(part.hits, 1);
 });

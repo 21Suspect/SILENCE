@@ -3,12 +3,12 @@
  *   islandBake     the island range's geology masks (mountain-masks.ts) on the distant terrain's 4 m grid, for the shading.
  */
 import { horizonAngles, gridHeights } from './terrain-horizon';
-import { mountainMasks, gridSlopes } from '../../sim/world/mountain-masks';
+import { mountainMasks, gridSlopes, gaussian } from '../../sim/world/mountain-masks';
 import { gradientNoise } from '../../sim/world/mountain-noise';
-import { mountainRidge, mountainFoot } from '../../sim/world/coastal-geography';
+import { mountainFoot } from '../../sim/world/coastal-geography';
 
-/** The island's tree line, metres (terrain.ts ISLAND_LINES.x): forest up the lower slopes, higher in the gullies, lower on the spurs. */
-export const ISLAND_TREE_LINE = 88;
+/** Forest up the lower slopes, higher in the gullies, lower on the spurs. */
+export const ISLAND_TREE_LINE = 94;
 const clamp01 = (t: number) => t < 0 ? 0 : t > 1 ? 1 : t;
 const smooth = (x: number, a: number, b: number) => { const t = clamp01((x - a) / (b - a)); return t * t * (3 - 2 * t); };
 const noise01 = (x: number, z: number) => clamp01(.5 + .5 * gradientNoise(x, z));
@@ -17,7 +17,7 @@ const treeHash = (i: number, j: number, s: number) => { let h = Math.imul(i, 374
 export type IslandBake = {
   /** RGBA bytes per grid cell: ridge, drainage, debris (mountain-masks.ts), and in A the forest's cover, 0..1. */
   masks: Uint8Array;
-  /** The trees mountain-impostors.ts stands on the forest: x, y (the ground), z, height (metres), four per tree. */
+  /** The trees far-forest.ts stands on the forest: x, y (the ground), z, height (metres), four per tree. */
   trees: Float32Array;
   /** Their horizons (terrain-horizon.ts), eight bytes per tree. */
   treeHorizons: Uint8Array;
@@ -25,22 +25,22 @@ export type IslandBake = {
 
 /**
  * The island range's masks on the distant terrain's grid: n x n heights `step` apart from (x0, x0), as that mesh has them (so
- * the masks fit the land drawn). The ridge map is the erosion filter's own, north of the range's foot and on the headlands.
- * The forest is decided here, once, from the masks (the rule mountain-surface.ts uses for the far range: below a tree line that
+ * the masks fit the land drawn). The forest is decided here, once, from the masks (below a tree line that
  * climbs the gullies and drops on the spurs, on slopes under about 50 degrees, not on cliffs, fresh talus or avalanche chutes),
- * so the ground's dark forest floor and the trees stood on it (mountain-impostors.ts) are the same forest.
+ * so the ground's dark forest floor and the trees stood on it (far-forest.ts) are the same forest.
  */
 export function islandBake(heights: Float32Array, n: number, step: number, x0: number): IslandBake {
+  // Measure each outcrop against the land 10 m round it, with less gain on cliffs. Re-running erosion here missed the
+  // ledges and gullies of the finished terrain and cost 200 ms on the 385 x 385 grid.
   const ridge = new Float32Array(n * n), zone = new Float32Array(n * n);
+  const slopes = gridSlopes(heights, n, step), neighbourhood = gaussian(heights, n, 10 / step);
   for (let j = 0; j < n; j++) for (let i = 0; i < n; i++) {
-    const x = x0 + i * step, z = x0 + j * step;
-    // The range's own ground (terrain.ts mountainZone): north of the foot and on the headlands, above the shore.
-    // The range's own slopes: north of the foot and on the headlands, off the flats and shores before them (the forest there
-    // is the streamed forest's, or none: the lake's north shore is open).
-    zone[j * n + i] = Math.max(smooth(z, mountainFoot(x) + 20, mountainFoot(x) + 60), smooth(Math.abs(x), 450, 510)) * smooth(heights[j * n + i], 12, 22);
-    if (z > mountainFoot(x) - 40 || Math.abs(x) > 420) ridge[j * n + i] = mountainRidge(x, z);
+    const k = j * n + i, x = x0 + i * step, z = x0 + j * step, foot = mountainFoot(x);
+    // The flats and shores before the range have the streamed forest, or none at all on the north shore of the lake.
+    zone[k] = Math.max(smooth(z, foot + 20, foot + 60), smooth(Math.abs(x), 450, 510)) * smooth(heights[k], 12, 22);
+    if (zone[k] > 0) ridge[k] = (heights[k] - neighbourhood[k]) / (8 + slopes[k] * 4.4);
   }
-  const masks = mountainMasks(heights, ridge, n, step, k => heights[k] > 1), slopes = gridSlopes(heights, n, step);
+  const masks = mountainMasks(heights, ridge, n, step, k => heights[k] > 1, slopes);
   const cover = new Float32Array(n * n);
   for (let j = 0; j < n; j++) for (let i = 0; i < n; i++) {
     const k = j * n + i, x = x0 + i * step, z = x0 + j * step;
@@ -60,21 +60,21 @@ export function islandBake(heights: Float32Array, n: number, step: number, x0: n
   for (let k = 0; k < n * n; k++) masks[k * 4 + 3] = Math.round(clamp01(cover[k]) * 255);
   // Trees on a jittered grid 4.6 m apart (the forest's own spacing near the eye is about 6 m, but these are smaller), kept
   // where the cover says.
-  const at = gridHeights(heights, n, step, x0, x0), coverAt = (x: number, z: number) => {
-    const fx = Math.min(n - 1.001, Math.max(0, (x - x0) / step)), fz = Math.min(n - 1.001, Math.max(0, (z - x0) / step));
-    const i = Math.floor(fx), j = Math.floor(fz), u = fx - i, v = fz - j, k = j * n + i;
-    return cover[k] * (1 - u) * (1 - v) + cover[k + 1] * u * (1 - v) + cover[k + n] * (1 - u) * v + cover[k + n + 1] * u * v;
-  };
+  const at = gridHeights(heights, n, step, x0, x0), ground = gridHeights(heights, n, step, x0, x0, true);
+  const coverAt = gridHeights(cover, n, step, x0, x0);
   const spacing = 4.6, list: number[] = [], extent = -x0;
   for (let j = 0; j * spacing < extent * 2; j++) for (let i = 0; i * spacing < extent * 2; i++) {
     const x = x0 + (i + .15 + .7 * treeHash(i, j, 1)) * spacing, z = x0 + (j + .15 + .7 * treeHash(i, j, 2)) * spacing;
     const c = coverAt(x, z);
     if (c < .05 || treeHash(i, j, 3) > c * 1.15 - .1) continue;
+    // Exposed outcrops only carry saplings near a stand. On their own the crown survives the distant mip while the
+    // trunk is well under a pixel, leaving pieces of canopy suspended in the sky during the helicopter ascent.
+    if (c < .25 && coverAt(x - 7, z) + coverAt(x + 7, z) + coverAt(x, z - 7) + coverAt(x, z + 7) < 1) continue;
     // Full size (20 to 28 m, as the streamed forest's) low on the slopes, where the road passes close under them, down to 9 to
     // 15 m higher up and in the krummholz above the tree line. All at full size, the trees stood a fifth of these 150 to 210 m
     // massifs' height, the scale cue that says "hill"; all small, the ones over the tunnels' mouths were toys beside the real
     // trees 100 m away.
-    const y = at(x, z), tall = 1 - smooth(y, 25, 70);
+    const y = ground(x, z), tall = 1 - smooth(y, 25, 70);
     list.push(x, y, z, (11 + 6 * treeHash(i, j, 4) + tall * 11) * (.6 + .4 * smooth(c, .2, .9)));
   }
   const trees = new Float32Array(list), count = trees.length / 4, base = new Float32Array(count * 3);

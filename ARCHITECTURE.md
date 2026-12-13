@@ -1,7 +1,8 @@
 # Architecture
 
-SILENCE is a first-person horror game in the browser: TypeScript, three.js r180, built by Vite into a static site. A ~900 m
-coastal island is generated from a seed and streamed round the player; a creature (the Listener) hunts by sound and sight.
+SILENCE is a first-person horror game built with TypeScript, three.js r180 and Vite. The browser streams a seeded coastal
+island about 900 metres across. The blind Listener hunts by sound. The game runs solo on a static host. Online rooms add a
+WebSocket relay. See [hosting](README.md#serving-an-online-room).
 
 ## Layout
 
@@ -11,14 +12,16 @@ game/                 all game code
   main.ts             entry point: starts the game in <main id="game">
   core/               engine.ts (main loop, input, camera, frame order, dev hooks), settings, resolution (quality.ts),
                       perf switches (perf-flags.ts), time slicing (time-slice.ts), tap detection, the device and its
-                      per-device policies (device.ts)
+                      per-device policies (device.ts), launch and frame pacing (frame-limit.ts), co-op transport (coop.ts)
+                      and the bridges from messages to game state (party-game.ts and field-rescue.ts)
   sim/                rules and simulation in plain TypeScript: no three.js, no DOM
     creature/         the Listener's mind: brain (behaviours, CREATURE_TUNING), navigation, sighting, the scripted opening
                       (director), visibility, surface climbing, articulation
-    player/           stamina, ladders, breathing, lives
+    player/           stamina, ladders, bicycle, breathing, pebbles, capture timing
+    run/              day and dawn rules, noise history, seeded gear and salvage, party validation, first aid and rescue
     world/            heights and geography (world.ts), noise, landform, coast, seeded layout of POIs (world-layout.ts),
                       natural placement, roads, water depth, the collision world (collision.ts)
-    objectives/       objective state and its text
+    objectives/       shared gear, repair and rescue reducer, station actions, board text and per-player route guidance
   render/             everything drawn with three.js
     world/            terrain (+ terrain-worker), forest, undergrowth, vegetation batches, river, sky, atmosphere (fog and
                       post chain), sun shadows, street lights, power lines, materials (texture-variation.ts patches;
@@ -28,12 +31,12 @@ game/                 all game code
                       layout and ecology over the whole island, far-forest-bake and far-plants-worker off the main
                       thread), far-shadow.ts (the island-wide sun shadow), lod-dither.ts (the shared hand-over dither)
     props/            POIs (streamed GLB props, mesh levels of detail from tools/assets/prop-lod.mjs), doors, the rebuilt world's assembly (world-v2.ts), story props,
-                      interaction prompts, objective props, the flashlight
+                      interaction prompts and work, escape stations, crew, body camera, first aid, hiker physics and flashlight
     creature/         encounters.ts (hosts the brain in the scene), the Listener's model, rig and gait, tree crawl, its
-                      layered skin (creature-skin.ts: scanned skin, tissue, hide and bone over the baked atlas)
+                      layered skin (creature-skin.ts), jaw, attack pose, contact effects and the dislodged camera
     gpu/              warm-up queue, tiled texture uploads, shadow programs, unlit-light guards
-  audio/              Web Audio: ambience, creature sounds, footsteps, breathing
-  ui/                 pause menu (admin.ts), objective and stamina HUD, performance overlay and its statistics, the loading
+  audio/              Web Audio for ambience, creature sounds, hearing cues, movement, machines and contact effects
+  ui/                 arrival, pause menu (admin.ts), paper map and route tabs, field, objective and stamina HUD, performance overlay and its statistics, the loading
                       corner on the black veil (loading-hud.ts; loading-progress.ts works out its words and bar)
   dev/                development only: perf probe, spider lab (?spider-lab), door test (?door-test), telemetry, WebGL
                       stall trace (?gl-trace)
@@ -42,6 +45,7 @@ game/                 all game code
 tests/                node:test suites in the same folders as the code; tests/helpers lets Node load extensionless imports
 tools/
   assets/             Blender pipeline: world-v2 props (build.py, kit.py, review.py), creature-v2, coastal textures, audio
+  coop/               optional Node HTTP site and in-memory WebSocket room relay, also attached to the Vite servers
   ghosting/           the ground's texture-ghosting diagnostic: in-page runner, receiver, metrics, report (see AGENTS.md)
   playtest/           headless playtest bot, night runner and report, creature and navigation probes, map renderer
   sounds/             dev soundboard page (/tools/sounds/ under npm run dev)
@@ -72,7 +76,65 @@ cadence → audio → draw (atmosphere.ts: shadows, scene, water, fog, resolve, 
 performance overlay. The render size is the player's resolution choice (core/quality.ts); nothing scales it on its own. Its
 default, Auto, is the one per-device choice: 1080 rows on a high-density screen, native on an ordinary one (core/device.ts).
 
-## Not engine-agnostic yet
+## Preparing the island
+
+The page computes the island once. `render/world/start-world-worker.ts` sends the seed, finished terrain pads,
+landmarks, routed trails and scatter placements to the workers. `world-worker.ts` installs the packet before
+importing a tile, mountain or plant handler. It drains requests made during import in order. Tile caches remain
+local. A missing packet or mismatched seed causes the normal deterministic rebuild. Use `?perf-off=sharedLayout`
+to measure the cost of rebuilding in each worker.
+
+The three models listed in `game/data/compact-models.json` have a second, losslessly compressed form.
+`tools/assets/compact-models.mjs` serves it in development and emits it during a build. The preloads and
+the renderer share `core/model-url.ts` so they agree on the file to fetch. The loader falls back to the original
+model if decoding fails. Use `?perf-off=modelDelivery` for the original requests.
+
+The prop loader can use a smaller baked texture on distant buildings and the landing pad. It stages the original
+textures through the warm-up queue on approach, lowers the minimum mip level gradually and releases the full
+textures after the player moves away. The 107 m approach and 160 m release distances keep a turn at the boundary
+from causing a second upload. See `render/props/prop-textures.ts` and the asset workflow in [AGENTS.md](AGENTS.md).
+Use `?perf-off=atlasDelivery,slabDelivery` to compare delivery at the same resolution.
+
+## Run and room boundaries
+
+The clock waits for entry. A local plan is advisory. Every station reads the same state and accepts valid work in any
+order. Interaction progress belongs to the player looking at the station. Releasing, looking away or losing reach
+cancels it. Only a completed action reaches the reducer. The first accepted escape sets the ending for everyone.
+
+The player sees `notebook()` in `sim/objectives/guide.ts`. It reads needs and progress without querying the locations
+of supplies. The developer walker can look up real interaction targets separately. `sim/run/field-cases.ts` defines
+the tool cases and their slips. `salvage.ts` deals four repairs among them. Searching changes shared state, enables
+the pickup and makes a pencil mark on the sheet. Until then the lid, prompt and glint hide what is inside.
+Each work order refers to a crew with multiple sites. Loose gear earns a local pencil mark after a hiker
+looks directly at its pickup prompt for 320 ms. Taking the part clears it. Dropped parts get their own square.
+The [survey tools](docs/island-survey.md) can draw a solution for design review outside the game.
+
+The relay assigns a random room code, validates membership and forwards guest messages to the host. A guest simulates
+movement locally and sends poses, sound, marks, door requests and actions. The host checks identifiers, prompt distance
+and inventory before resolving changes. It owns time, the Listener, doors and all objective state. This is a cooperative
+trust model. The relay has no world simulation, player accounts or persistent saves.
+
+Every 80 ms the host can send poses, doors, clock, the Listener and recent sounds. A dirty state or a 450 ms interval
+adds a complete objective snapshot. Replicas animate the rig and play spatial cues without ticking the brain. A wake
+counter lets a joining or background tab distinguish a current attack from a missed dawn. On disconnect the host
+returns the guest's carried gear to the cabin chest. The host can continue alone. A host disconnect closes the room.
+Room slots fix the hikers' coats, places around the cabin table and bicycle parking. A connection restored
+on the same page keeps the hiker in place.
+
+## From a catch to a rescue
+
+`sim/player/capture.ts` defines the clock for both perspectives. The host chooses a throw side and sends a timestamped
+pose. `render/creature/attack-pose.ts` places the jacket from the Listener’s teeth, then closes the fingers on the moving
+sleeves. `capture-scene.ts` drives the victim camera and the witness sound positions. `render/props/hiker-fall.ts` steps
+at 120 Hz only during the throw or set-down. It records incoming normal speed and contact position separately for a
+wall and the ground. Contacts within 180 ms play one thump. Rejoining players restore the host’s landed joint poses.
+
+`sim/run/rescue.ts` owns the shared kit count, claimed cases, timed holds, carries, returns and failed rescue deadline.
+The host validates distance, gaze and clear ground through `core/field-rescue.ts`. After a lift the carrier controls
+motion, the passenger controls their camera, and the standing hiker keeps their gear. The map uses the carrier’s
+current location. The same hiker rig drives first person, remote hikers, the throw, shoulder carry and kneeling.
+
+## What a port would still need
 
 These sim-like modules still use three.js math types and live under render/: the gait solvers (render/creature/spider-gait,
 creature-gait), tree-crawl, objectives-runtime, and the encounters host. A port would split their maths out first.

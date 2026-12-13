@@ -54,7 +54,8 @@ export const darknessAt = hours => 1 - smoothstep(game.sky.solarDirection(hours)
 
 /** The world the creature and the bot share. One per run. */
 /** `opening`: play the old scripted opening (it was built for a 16:00 start; the game now has it off, so the default is off). */
-export async function createHeadlessWorld({ creatureSeed = 7741, trace, opening = false, creature = true } = {}) {
+export async function createHeadlessWorld({ creatureSeed = 7741, trace, opening = false, creature = true,
+  collectTorch = false, routes, breath, watch, onMachine } = {}) {
   const scene = new THREE.Scene(), collisions = game.collision.createCollisionWorld();
   // The forest's trunks exactly as game/render/world/forest.ts streams them: every tree within 94 m, rebuilt every 4.5 m walked.
   const layout = game.placement.naturalLayout({ heightAt, exclusion: W.vegetationExclusion, biomeAt: W.biomeAt, riverX: W.riverX, riverPresence: W.riverPresence, roadZ: W.roadZ, radius: W.WORLD_RADIUS });
@@ -78,18 +79,30 @@ export async function createHeadlessWorld({ creatureSeed = 7741, trace, opening 
   const element = () => ({ style: {}, textContent: '', hidden: true, setAttribute() {}, addEventListener() {}, removeEventListener() {}, remove() {}, appendChild() {}, removeChild() {}, append() {}, replaceChildren() {}, focus() {}, blur() {}, classList: { add() {}, remove() {}, toggle() {} } });
   const container = { ownerDocument: { createElement: element }, appendChild() {} };
   const camera = new THREE.PerspectiveCamera(69, 16 / 9, .075, 1800); camera.rotation.order = 'YXZ';
-  const flashlight = { owned: true, setSeat() {}, pickUp: () => true, inspect: () => ({ pickupPosition: [0, 0, 0] }) };
-  const world2 = await quietly(async () => game.v2.createWorldV2({ scene, camera, container, heightAt, collisions, flashlight, viewHeight: () => 720, riverX: W.riverX, exclusion: W.vegetationExclusion }));
+  // The torch's physical model needs a canvas. Keep the same bench hook and pickup
+  // interaction for the escape walk. The night patrol starts with its torch in hand.
+  const seat = new THREE.Vector3();
+  const flashlight = {
+    owned: !collectTorch, available: true, active: false,
+    setSeat(p) { seat.copy(p); },
+    pickUp() { if (this.owned) return false; this.owned = true; return true; },
+    inspect: () => ({ pickupPosition: seat.toArray() }),
+  };
+  const world2 = await quietly(async () => game.v2.createWorldV2({ scene, camera, container, heightAt, collisions, flashlight,
+    routes, breath, watch, onMachine, viewHeight: () => 720, riverX: W.riverX, exclusion: W.vegetationExclusion }));
 
   // The camera the creature checks itself against, which the bot points.
   const view = { position: new THREE.Vector3(), forward: new THREE.Vector3(0, 0, -1), right: new THREE.Vector3(1, 0, 0), up: new THREE.Vector3(0, 1, 0), verticalFov: 69, aspect: 16 / 9 };
-  // Every creature sound, with where it came from. stalkCue keeps the real 6 s throttle.
+  // Discrete creature cues (not its movement loop or footsteps). Match the mixer's click throttle.
   const sounds = [];
   let clock = 0, lastClicks = -Infinity;
   const record = (kind, position, extra) => sounds.push({ kind, t: clock, x: position.x, y: position.y, z: position.z, ...extra });
   const audio = {
     creatureReveal(p) { record('reveal', p); return true; },
-    stalkCue(p) { if (clock - lastClicks < 6) return false; lastClicks = clock; record('clicks', p); return true; },
+    stalkCue(p) { if (clock - lastClicks < 2.8) return false; lastClicks = clock; record('clicks', p); return true; },
+    warning(p) { lastClicks = -Infinity; record('warning', p); },
+    creatureScratch(p) { record('scratch', p); },
+    doorCrash(p) { record('door', p); },
     knock(p) { record('knock', p); return true; },
     screech(p, intensity = 1) { record(intensity >= .99 ? 'grab' : 'roar', p, { intensity }); },
     hiss(p) { record('hiss', p); },
@@ -100,17 +113,22 @@ export async function createHeadlessWorld({ creatureSeed = 7741, trace, opening 
   // The lair and the round as the engine builds them (game/core/engine.ts): asleep in the lair by day; at night the day's noisy places, then the island's routes.
   const lairPoi = game.layout.POI_PLACEMENTS.find(p => p.id === game.layout.LAIR_ID), lair = lairPoi && { x: lairPoi.x, z: lairPoi.z };
   const dayNoise = game.dayNoise.createDayNoise();
-  let routes;
-  const round = () => [...dayNoise.places(6).map(p => ({ x: p.x, z: p.z })), ...(routes ??= game.routes.islandRoutes(lair))];
+  let patrol;
+  const round = () => [...dayNoise.places(6).map(p => ({ x: p.x, z: p.z })), ...(patrol ??= game.routes.islandRoutes(lair))];
   // `creature: false` leaves the Listener out (the escape playtest, tools/playtest/escape.mjs, plays the run without it unless asked).
   const encounters = !creature ? undefined : await quietly(async () => {
-    const e = game.encounters.createEncounters(scene, heightAt, audio, collisions, () => view, W.riverSurfaceAt, { places, seed: creatureSeed, doorAt: game.v2.doorAt, trace, opening: opening ? undefined : false, lair, round });
+    const { creatureBuildings } = await import('../../game/sim/creature/buildings.ts');
+    const { default: assets } = await import('../../game/data/world-assets.json');
+    const e = game.encounters.createEncounters(scene, heightAt, audio, collisions, () => view, W.riverSurfaceAt, {
+      places, seed: creatureSeed, doorAt: game.v2.doorAt, trace, opening: opening ? undefined : false, lair, round,
+      buildings: creatureBuildings(game.layout.POI_PLACEMENTS, assets), doors: world2.debug.doors,
+    });
     for (let i = 0; i < 200 && !e.modelStatus().ready; i++) await new Promise(r => setTimeout(r, 25));
     return e;
   });
   if (encounters && !encounters.modelStatus().ready) throw new Error('the Listener model did not load');
   return {
-    scene, camera, collisions, world2, encounters, view, sounds, audio, streamForest, dayNoise, lair,
+    scene, camera, collisions, world2, encounters, view, sounds, audio, streamForest, dayNoise, lair, flashlight,
     setClock(t) { clock = t; },
     dispose() { quietly(async () => { encounters?.dispose(); world2.dispose(); }); },
   };

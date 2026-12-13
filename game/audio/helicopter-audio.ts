@@ -1,5 +1,5 @@
 /**
- * The sounds of the run's machines, made here and played in a context of their own (the forest's audio keeps its context private):
+ * The run's machines share the forest mix in play. A standalone preview may use its own context.
  * the running generators (the relay's and the landing pad's), a steady low hum that sounds for as long as the thing runs, and the
  * helicopter, a rotor's slapping thump with a tail rotor's buzz and a turbine's whine. Each is one looping buffer rendered at start
  * from a few sines and filtered noise, then placed in space with a panner, so it needs no sound file and always matches the
@@ -31,24 +31,54 @@ export function generatorBuffer(context: BaseAudioContext) {
     return (tone * beat + low * .5) * .5;
   });
 }
-/** A helicopter: one second holding ten rotor slaps (a low thump and a short crack), a buzz at the tail rotor's rate, and a thin whine. */
+/** A blade passing the mast, the following vortex and the air moving continuously
+ * between impacts. The two blades have slightly different weights. */
 export function helicopterBuffer(context: BaseAudioContext) {
-  const rand = noise(23), pulse = 1 / (MAIN_ROTOR_HZ * MAIN_BLADES); let low = 0, high = 0;
-  return render(context, 1, t => {
-    const since = t % pulse, slap = Math.exp(-since * 55) * Math.min(1, since * 900);
-    low += (rand() - low) * .08; high += (rand() - high) * .55;
-    const thump = Math.sin(2 * Math.PI * 46 * since) * Math.exp(-since * 38) * 1.3 + low * 2.2 * slap + high * .5 * Math.exp(-since * 120);
-    const buzz = high * .09 * (.5 + .5 * Math.sin(2 * Math.PI * TAIL_ROTOR_HZ * 4 * t)), whine = Math.sin(2 * Math.PI * 1100 * t) * .018 + Math.sin(2 * Math.PI * 1650 * t) * .01;
-    return Math.max(-1, Math.min(1, thump * .55 + buzz + whine));
+  const rand = noise(23), hz = MAIN_ROTOR_HZ * MAIN_BLADES, tau = Math.PI * 2;
+  const pole = (f: number) => 1 - Math.exp(-tau * f / context.sampleRate);
+  const a = pole(184), b = pole(960), c = pole(3100);
+  const weights = Array.from({length:hz},(_,i)=>(i%2?.87:1)*(.98+rand()*.064));
+  let low = 0, wash = 0, high = 0;
+  return render(context, 1, (t,i,n) => {
+    const blade = Math.floor(t * hz), since = t - blade / hz;
+    const w=rand();
+    low += (w-low)*a; wash += (w-wash)*b; high += (w-high)*c;
+    const thump = Math.sin(tau * (65 - 310 * since) * since) * Math.exp(-since * 34);
+    const vortex = Math.sin(tau * 89 * since) * Math.exp(-since * 51);
+    const slap = Math.exp(-since * 45) * Math.min(1,since * 850);
+    const rotor = weights[blade] * (.66*thump + .175*vortex + (low*1.68 + wash*.62 + high*.12)*slap);
+    const tail = Math.sin(tau * TAIL_ROTOR_HZ * 4 * t);
+    const air = (low*1.35 + wash*.19 + high*.059) * (.79 + .18*tail);
+    const whine = (Math.sin(tau*1114*t + .43*tail) + .58*Math.sin(tau*1641*t - .28*tail)) * .012;
+    return Math.tanh(rotor + air + whine) * Math.min(1, i / (n*.0006), (n-1-i) / (n*.002));
   });
+}
+
+/** Shift the rotor by the closing speed. Discard implausible range changes when a
+ * player wakes at the cabin or a developer moves the camera to a new location. */
+export function createRotorTracking() {
+  let previous: number | undefined, radial = 0;
+  return (distance: number, dt: number, rpm: number) => {
+    const speed = previous === undefined || dt <= 0 ? 0 : (distance - previous) / dt;
+    previous = distance;
+    if (Math.abs(speed) > 85 || dt > .3) radial = 0;
+    else radial += (speed - radial) * (1 - Math.exp(-dt / .13));
+    return Math.max(.18, Math.min(1,rpm)) * 343 / (343 + radial);
+  };
 }
 
 type Voice = { source: AudioBufferSourceNode; gain: GainNode; panner: PannerNode; filter: BiquadFilterNode; level: number; target: number };
 
 export function createRunAudio() {
+  let shared = false;
   let context: AudioContext | undefined, master: GainNode | undefined, generator: AudioBuffer | undefined, heli: AudioBuffer | undefined, failed = false, disposed = false;
   const hums = new Map<string, Voice & { at: Point3 }>();
   let rotor: (Voice & { at: Point3 }) | undefined;
+  let follow = createRotorTracking(), rotorSpeed = 1;
+  const stop = (v: Voice) => {
+    try { v.source.stop(); } catch { /* already stopped */ }
+    v.source.disconnect(); v.gain.disconnect(); v.panner.disconnect(); v.filter.disconnect();
+  };
   // Told of every machine starting, moving and stopping (the engine: the creature hears them as running sources). For a generator it
   // may answer true, meaning the game's own engine voice (audio.ts engine(), the sound on the soundboard) plays it and this one stays quiet.
   let machine: ((id: string, at: Point3 | undefined, kind: 'generator' | 'helicopter') => boolean | void) | undefined;
@@ -58,7 +88,6 @@ export function createRunAudio() {
     try {
       context = new AudioContext({ latencyHint: 'interactive' });
       master = context.createGain(); master.gain.value = .9; master.connect(context.destination);
-      generator = generatorBuffer(context); heli = helicopterBuffer(context);
     } catch (error) { failed = true; console.warn('SILENCE: the run\'s machines will be silent (no audio context).', error); }
     return context;
   };
@@ -73,12 +102,19 @@ export function createRunAudio() {
   const place = (v: Voice, at: Point3) => { v.panner.positionX.value = at.x; v.panner.positionY.value = at.y; v.panner.positionZ.value = at.z; };
 
   return {
+    /** A single listener, compressor, volume control and suspension policy for the whole island. */
+    attach(main: AudioContext, bus: AudioNode) {
+      if (context || disposed) return;
+      shared = true; context = main;
+      master = main.createGain(); master.gain.value = .9; master.connect(bus);
+    },
     /** A running generator, by id, at a place; `undefined` stops it. */
     setHum(id: string, at: Point3 | undefined, level = .5) {
       const had = hums.get(id);
       if (machine?.(id, at, 'generator') === true) { if (had) had.target = 0; return; }
       if (!at) { if (had) had.target = 0; return; }
       if (!had && !ensure()) return;
+      generator ??= generatorBuffer(context!);
       let v = had;
       if (!v) { const made = generator && voice(generator, { ref: 6, rolloff: 1.4, max: 400 }); if (!made) return; v = { ...made, at }; hums.set(id, v); }
       v.at = at; v.target = level; place(v, at);
@@ -88,35 +124,46 @@ export function createRunAudio() {
       machine?.('helicopter', at && rpm > .05 ? at : undefined, 'helicopter');
       if (!at) { if (rotor) rotor.target = 0; return; }
       if (!rotor && !ensure()) return;
-      if (!rotor) { const made = heli && voice(heli, { ref: 70, rolloff: .85, max: 4000 }); if (!made) return; rotor = { ...made, at }; }
-      rotor.at = at; rotor.target = level * Math.min(1, rpm * 1.2); place(rotor, at);
-      rotor.source.playbackRate.value = .55 + .45 * Math.min(1, Math.max(0, rpm));
+      heli ??= helicopterBuffer(context!);
+      if (!rotor) { const made = heli && voice(heli, { ref: 55, rolloff: .84, max: 4000 }); if (!made) return; rotor = { ...made, at }; follow = createRotorTracking(); }
+      rotor.at = at; rotor.target = .76 * level * Math.min(1, rpm * 1.2); place(rotor, at);
+      rotorSpeed = rpm;
     },
     /** Once a frame: the listener (the camera), the fades, and the context's sleep while the game is not being played. */
     update(dt: number, listener: { position: Point3; forward: Point3 }, active: boolean) {
       if (!context) return;
-      if (!active) { if (context.state === 'running') void context.suspend(); return; }
-      if (context.state === 'suspended') void context.resume();
+      if (!active) { if (!shared && context.state === 'running') void context.suspend(); return; }
+      if (!shared && context.state === 'suspended') void context.resume();
       const l = context.listener, f = listener.forward;
-      if (l.positionX) { l.positionX.value = listener.position.x; l.positionY.value = listener.position.y; l.positionZ.value = listener.position.z; l.forwardX.value = f.x; l.forwardY.value = f.y; l.forwardZ.value = f.z; l.upX.value = 0; l.upY.value = 1; l.upZ.value = 0; }
+      if (!shared && l.positionX) { l.positionX.value = listener.position.x; l.positionY.value = listener.position.y; l.positionZ.value = listener.position.z; l.forwardX.value = f.x; l.forwardY.value = f.y; l.forwardZ.value = f.z; l.upX.value = 0; l.upY.value = 1; l.upZ.value = 0; }
       const k = 1 - Math.exp(-dt * 2.2);
       const step = (v: Voice & { at: Point3 }, far: number) => {
         v.level += (v.target - v.level) * k; v.gain.gain.value = v.level;
         const d = Math.hypot(v.at.x - listener.position.x, v.at.y - listener.position.y, v.at.z - listener.position.z);
-        v.filter.frequency.value = 900 + 9000 / (1 + d / far);
+        v.filter.frequency.value = 650 + 8800 / (1 + d / far);
+        return d;
       };
-      for (const v of hums.values()) step(v, 60);
-      if (rotor) step(rotor, 260);
+      for (const [id,v] of hums) {
+        step(v, 60);
+        if (v.target === 0 && v.level < .001) { stop(v); hums.delete(id); }
+      }
+      if (rotor) {
+        const range = step(rotor, 122);
+        rotor.source.playbackRate.value = follow(range,dt,rotorSpeed);
+        if (rotor.target === 0 && rotor.level < .001) { stop(rotor); rotor = undefined; }
+      }
     },
-    resume() { if (context && context.state === 'suspended') void context.resume(); },
+    resume() { if (!shared && context && context.state === 'suspended') void context.resume(); },
     /** Who to tell about machines (see `machine` above); one listener. */
     onMachine(listener: typeof machine) { machine = listener; },
     get started() { return !!context; },
     dispose() {
       disposed = true;
-      for (const v of [...hums.values(), ...(rotor ? [rotor] : [])]) { try { v.source.stop(); } catch { /* already stopped */ } v.source.disconnect(); v.gain.disconnect(); }
+      for (const v of [...hums.values(), ...(rotor ? [rotor] : [])]) stop(v);
       hums.clear(); rotor = undefined;
-      void context?.close(); context = undefined;
+      master?.disconnect();
+      if (!shared) void context?.close();
+      context = undefined;
     },
   };
 }

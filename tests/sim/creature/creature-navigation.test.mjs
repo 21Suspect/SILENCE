@@ -14,6 +14,19 @@ test('local route goes around a trunk and progresses beyond it without tunneling
   assert.ok(sideways>3,'route turns around the first trunk');assert.ok(p.z>22,`must continue into forest, z=${p.z}`);
   assert.ok(nav.inspect().replans<10,'route should not be rebuilt every frame');
 });
+test('a short wide route that stops out of reach yields to a tighter approach through the trees',()=>{
+  // A stand from the island probe. At the final tree, a wide route repeatedly
+  // stopped 3.86 m short of a sound that was reachable in a few steps.
+  const trees=[[-91.93,-66.86,.54],[-88.93,-71.2,.54],[-81.48,-66.08,.46],[-92.32,-62.16,.31],[-88.25,-62.37,.43],[-83.98,-62.84,.47]].map(t=>tree(...t));
+  const nav=createCreatureNavigation(flat,{nearby:()=>trees},undefined,.8),target={x:-88.266,z:-63.55};
+  let p={x:-89.852,y:0,z:-60.034};
+  for(let i=0;i<80;i++){
+    p=nav.move(p,target.x-p.x,target.z-p.z,5.4,1/60,undefined,target);
+    for(const c of trees)assert.ok(obstacleClearance(c,p.x,p.z)>.67,'never cuts through a trunk');
+    if(Math.hypot(p.x-target.x,p.z-target.z)<3.4)return;
+  }
+  assert.fail('the Listener stalled behind the last tree');
+});
 test('spawn clearance accounts for the full limb envelope and enclosed routes stop safely',()=>{
   const world=createCollisionWorld();world.replace('forest',[tree(0,0)]);const nav=createCreatureNavigation(flat,world);
   const spawn=nav.safeSpawn(0,0);assert.ok(spawn);assert.ok(Math.hypot(spawn.x,spawn.z)>.5+2.6);

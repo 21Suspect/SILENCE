@@ -3310,6 +3310,28 @@
     "minY": 3.15,
     "maxY": 9,
     "tag": "rock"
+   },
+   {
+    "kind": "capsule",
+    "ax": -3.2,
+    "az": 0.09,
+    "bx": -5.15,
+    "bz": 1.04,
+    "radius": 1.14,
+    "minY": -1,
+    "maxY": 4.7,
+    "tag": "rock"
+   },
+   {
+    "kind": "capsule",
+    "ax": 3.18,
+    "az": 0.1,
+    "bx": 5.16,
+    "bz": 1.21,
+    "radius": 1.24,
+    "minY": -1,
+    "maxY": 4.7,
+    "tag": "rock"
    }
   ],
   "hooks": {}

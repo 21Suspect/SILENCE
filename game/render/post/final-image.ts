@@ -90,12 +90,14 @@ export function createFinalImage(renderer: THREE.WebGLRenderer) {
     whiteBalance: { value: new THREE.Vector3(1, 1, 1) }, saturation: { value: 1 }, contrast: { value: 1 },
     shadowTint: { value: new THREE.Color(1, 1, 1) }, highlightTint: { value: new THREE.Color(1, 1, 1) }, scotopic: { value: 0 },
     vignette: { value: .2 }, grain: { value: .02 }, bloom: { value: .04 }, frame: { value: 0 }, resolution: { value: new THREE.Vector2(1, 1) },
+    lens: { value: 0 }, shock: { value: 0 },
   };
   const finalMaterial = new THREE.ShaderMaterial({
     uniforms: finalUniforms, vertexShader, depthTest: false, depthWrite: false,
     fragmentShader: `precision highp float;varying vec2 vUv;
       uniform sampler2D tHdr,tBloom;uniform int toneMapper;
       uniform float exposure,saturation,contrast,scotopic,vignette,grain,bloom,frame;uniform vec2 resolution;
+      uniform float lens,shock;
       uniform vec3 whiteBalance,shadowTint,highlightTint;
       vec3 RRTAndODTFit(vec3 v){vec3 a=v*(v+.0245786)-.000090537;vec3 b=v*(.983729*v+.4329510)+.238081;return a/b;}
       vec3 aces(vec3 color){
@@ -127,12 +129,17 @@ export function createFinalImage(renderer: THREE.WebGLRenderer) {
       vec3 srgb(vec3 c){return mix(c*12.92,1.055*pow(max(c,vec3(0.)),vec3(1./2.4))-.055,step(vec3(.0031308),c));}
       float hash(vec2 p){vec3 q=fract(vec3(p.xyx)*.1031);q+=dot(q,q.yzx+33.33);return fract((q.x+q.y)*q.z);}
       void main(){
-        vec3 color=texture2D(tHdr,vUv).rgb;
-        color=mix(color,texture2D(tBloom,vUv).rgb,bloom);
+        // A mild wide lens. Both layers sample the same ray. The reticle stays on the
+        // optical axis and no corner ever samples beyond the rendered picture.
+        vec2 delta=vUv-.5;
+        float radial=dot(delta,delta)*2.;
+        vec2 uv=.5+delta*(1.-lens*(.036+.038*shock)*(1.-radial));
+        vec3 color=texture2D(tHdr,uv).rgb;
+        color=mix(color,texture2D(tBloom,uv).rgb,bloom);
         color*=exposure;
         // Lens falloff, in light (before the curve), so it darkens like an aperture does.
         vec2 v=(vUv-.5)*vec2(resolution.x/resolution.y,1.);
-        color*=1.-vignette*smoothstep(.35,1.25,dot(v,v)*1.6);
+        color*=1.-(vignette+lens*.14)*smoothstep(.35,1.25,dot(v,v)*1.6);
         color*=whiteBalance;
         float lum=dot(color,vec3(.2126,.7152,.0722));
         // Night vision: below a few hundredths of mid grey colour drains away, to a cool grey (the rods' shift). A warm grey read
@@ -150,7 +157,8 @@ export function createFinalImage(renderer: THREE.WebGLRenderer) {
         // Film grain: zero-mean, a little stronger in the shadows, new every frame.
         float n=hash(gl_FragCoord.xy+frame*vec2(37.,17.))+hash(gl_FragCoord.xy*1.37+frame*vec2(11.,29.))-1.;
         float display=dot(color,vec3(.2126,.7152,.0722));
-        color+=n*grain*mix(1.,.45,display);
+        color=mix(color,vec3(display)*vec3(1.05,1.,.94),shock*.48);
+        color+=n*(grain+lens*(.012+scotopic*.009)+shock*.096)*mix(1.,.45,display);
         // One-step triangular dither for the 8-bit write.
         float d=hash(gl_FragCoord.xy+vec2(frame*.618,frame*.382)*61.)+hash(gl_FragCoord.yx*.73+frame)-1.;
         color+=d/255.;
@@ -172,7 +180,7 @@ export function createFinalImage(renderer: THREE.WebGLRenderer) {
       finalUniforms.resolution.value.set(w, h);
     },
     /** `hdr` (linear scene light) to `output` (null: the canvas). */
-    render(hdr: THREE.Texture, output: THREE.WebGLRenderTarget | null, grade: Grade, dt: number, toneMapper: ToneMapper = 'aces') {
+    render(hdr: THREE.Texture, output: THREE.WebGLRenderTarget | null, grade: Grade, dt: number, toneMapper: ToneMapper = 'aces', lens = false, shock = 0) {
       const autoClear = renderer.autoClear, exposure = exposureOf(grade) * 2 ** (grade.bias + LIGHT_TUNING.exposure);
       // Down the chain.
       let source = hdr, sw = width, sh = height;
@@ -190,6 +198,7 @@ export function createFinalImage(renderer: THREE.WebGLRenderer) {
       }
       renderer.autoClear = autoClear;
       const u = finalUniforms;
+      u.lens.value = lens ? 1 : 0; u.shock.value = lens ? shock : 0;
       u.tHdr.value = hdr; u.tBloom.value = chain[0].texture;
       u.toneMapper.value = TONE_MAPPERS[toneMapper]; u.exposure.value = exposure;
       // White balance as a cheap Kelvin-like shift: warm lifts red and lowers blue, the tint trades green for magenta.

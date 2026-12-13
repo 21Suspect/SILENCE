@@ -1,16 +1,18 @@
 import { guardUnlitLights } from '../render/gpu/light-guards';
 import * as THREE from 'three';
 import { WORLD_V2, WORLD_SEED } from '../sim/world/world-flags';
-import { ROAD } from '../sim/world/road-profile';
 import { createWorldV2, doorAt, bedPlan, bedWakePoint } from '../render/props/world-v2';
 import { channelOffset } from '../sim/world/world-noise';
 import {readSettings,keyLabel,type Action} from './settings';
-import { createTerrain, heightAt, exclusion, riverX, roadZ, roadDistance, pathX } from '../render/world/terrain';
+import { createTerrain, heightAt, exclusion, riverX, roadZ, pathX } from '../render/world/terrain';
 import { createForest } from '../render/world/forest';
 import { createAtmosphere } from '../render/world/atmosphere';
 import { ForestAudio } from '../audio/audio';
 import { createEncounters } from '../render/creature/encounters';
+import { createCaptureScene } from '../render/creature/capture-scene';
+import { captureFov, catchUp, type CaptureStamp } from '../sim/player/capture';
 import { creatureBuildings } from '../sim/creature/buildings';
+import { catchLesson } from '../sim/creature/catch-lesson';
 import worldAssets from '../data/world-assets.json';
 import { createStory } from '../render/props/story';
 import { createStableSunShadow, installSunBlend } from '../render/world/shadows';
@@ -24,37 +26,43 @@ import { createFarScatter } from '../render/world/far-scatter';
 import { createFarPlants } from '../render/world/far-plants';
 import { createFarShadow } from '../render/world/far-shadow';
 import { bakeFarForest } from '../render/world/mountain-bake-run';
-import { biomeAt, riverSurfaceAt, WORLD_DESTINATIONS, terrainHeightStats } from '../sim/world/world';
+import { biomeAt, riverSurfaceAt, WORLD_DESTINATIONS, terrainHeightStats, surveyHeightAt } from '../sim/world/world';
 import { createFlashlight, installSoftNearLights } from '../render/props/flashlight';
 import { createTapTracker } from './tap';
 import type { EncounterView } from '../sim/creature/encounter-visibility';
 import type { NoiseEvent as CreatureNoise } from '../sim/creature/creature-brain';
-import { NOISE, footstepNoise } from '../sim/noise/noise-scale';
-import { createRun, RUN, type RunEvent, type SleepResult } from '../sim/run/run';
+import { NOISE, footstepNoise, createFootfalls } from '../sim/noise/noise-scale';
+import { createRun, RUN, runClockRate, openingGrace, type RunEvent, type SleepResult } from '../sim/run/run';
 import { createDayNoise } from '../sim/run/day-noise';
 import { createBreathHold } from '../sim/player/breath-hold';
 import { surfaceAt, stepSurfaceOf } from '../sim/world/surface';
 import type { CreatureSenses, CreatureMode } from '../render/creature/encounters';
-import { guideKind, hasRoom, canSprint, heldItem, heldKind, isHeavy, type ObjectiveEvent } from '../sim/objectives/objectives';
+import { canCallRescue, canSprint, heldItem, heldKind, isHeavy, rewindClock, type ObjectiveEvent, type Exit } from '../sim/objectives/objectives';
+import { clockText, EXIT_NAME, GEAR, notebook, routeClue, routeOf, routeProgress, urgentPickup, type Goal } from '../sim/objectives/guide';
+import { createFieldNotes } from '../sim/run/field-cases';
+import { createFieldHud } from '../ui/field-hud';
+import { createPebble } from '../sim/player/pebble';
 import { createObjectiveHud, OBJECTIVE_KEY } from '../ui/objective-hud';
 import { createInventory, INVENTORY_KEY } from '../ui/inventory';
 import { createIslandMap } from '../ui/island-map';
 import { createPlaceBanner, createBannerTracker } from '../ui/place-banner';
 import { placeAt } from '../sim/world/places';
 import { createPerfOverlay, PERF_OVERLAY_KEY } from '../ui/perf-overlay';
-import { objectiveText } from '../sim/objectives/objective-text';
-import { POI_PLACEMENTS, LAIR_ID, placeLocal } from '../sim/world/world-layout';
-import { createBicycle, BICYCLE } from '../sim/player/bicycle';
+import { POI_PLACEMENTS, LAIR_ID, LANDING_PAD, placeLocal } from '../sim/world/world-layout';
+import { createBicycle, BICYCLE, cabinBikeBay } from '../sim/player/bicycle';
 import { createBicycleView } from '../render/props/bicycle';
+import { landingMaterial } from '../audio/impact-surface';
 import { createBicycleAudio } from '../audio/bicycle-audio';
 import { angleDelta } from '../render/props/bicycle-math';
 import { islandRoutes as islandRoutesFrom } from '../sim/world/island-routes';
 // Lives are retired (the run keeps everything and only loses time, game/sim/run/run.ts); lives.ts stays for the timing of being taken.
 import { grabTimeline, GRAB } from '../sim/player/lives';
 import { createPerfProbe, drawList, shadowInstanceCulling, textureReport } from '../dev/perf-probe';
+import { createTravelLog } from '../dev/travel-log';
 import { perfOn, perfSwitches } from './perf-flags';
 import { createGpuWarmup } from '../render/gpu/gpu-warmup';
 import { createTextureSlicer } from '../render/gpu/texture-slicer';
+import { limitLod } from '../render/props/prop-textures';
 import { createShadowProgramWarmer } from '../render/gpu/shadow-programs';
 import { createStamina, gaitSpeed, sprintFov } from '../sim/player/stamina';
 import { createStaminaHud } from '../ui/stamina-hud';
@@ -64,6 +72,16 @@ import { waterDepthAt, wadeSpeedFactor, limitWading } from '../sim/world/water-d
 import { exposureOf, type Grade } from '../render/post/final-image';
 import { setRoomFill } from '../render/props/prop-materials';
 import { LIGHT_TUNING } from './light-tuning';
+import { createCoop } from './coop';
+import { createPartyGame } from './party-game';
+import { createFieldRescue } from './field-rescue';
+import { createCrew } from '../render/props/crew';
+import { createBodyCam } from '../render/props/body-cam';
+import { createFirstAidHands } from '../render/props/first-aid-hands';
+import { RESCUE } from '../sim/run/rescue';
+import { aimsAtOwnBike, blocksDismount, type Pose, type Sound } from '../sim/run/party';
+import { createArrival } from '../ui/arrival';
+import { createFrameLimit } from './frame-limit';
 
 // Deep lakes and open sea support a swimming body, rather than a player
 // walking across the bottom with the camera below the water surface.
@@ -77,6 +95,10 @@ export async function createGame(container:HTMLElement,hud?:LoadingHud):Promise<
   let saved:string|null=null;try{saved=localStorage.getItem('silence-settings');}catch{}
   const settings=readSettings(saved);
   const veil=document.createElement('div');veil.style.cssText='position:absolute;inset:0;background:#000;z-index:100;pointer-events:none;opacity:1';container.appendChild(veil);
+  const channel=createCoop(WORLD_SEED);
+  let entered=!WORLD_V2||!!(import.meta.env.DEV&&/\b(spider-lab|door-test|playtest)\b/.test(location.search));
+  const arrival=entered?undefined:createArrival(container,channel,settings,()=>{entered=true;start(coarse);});
+  let party:ReturnType<typeof createPartyGame>|undefined;
   let loading=true,loadCompleteAt=Infinity,pendingAssets=0,lastAsset=performance.now(),texturesDirty=true;
   // Where the start-up's synchronous building goes, stage by stage, in ms since createGame began (dev: __SILENCE__.perf.startup()).
   const startupAt=performance.now(),startupMarks:[string,number][]=[],startupMark=(stage:string)=>{startupMarks.push([stage,Math.round(performance.now()-startupAt)]);};
@@ -96,9 +118,11 @@ export async function createGame(container:HTMLElement,hud?:LoadingHud):Promise<
   // precision near the eye is set by the near plane alone (1/z), so this costs the near ground nothing.
   const camera = new THREE.PerspectiveCamera(69,window.innerWidth/window.innerHeight,.075,20000);
   camera.rotation.order='YXZ';camera.layers.enable(2);
+  const handPose=camera.userData.handPose={phase:0,motion:0,running:0,landing:0,grip:0,rack:false,reduced:false,slot:0,bodyYaw:0,height:1.69,mounted:false,
+    leftShoulder:new THREE.Vector3(),rightShoulder:new THREE.Vector3(),leftBusy:false,rightBusy:false};
   // The field of view the settings ask for, eased towards; the sprint widening is added on top of it each frame.
   let baseFov=camera.fov;
-  if(perfOn('lightGuards'))guardUnlitLights();
+  if(perfOn('lightGuards'))guardUnlitLights(perfOn('idleSlots'));
   // The torch's soft near field (flashlight.ts TORCH_NEAR): up close a point source's 1/d2 flashed the fixed exposure white.
   installSoftNearLights();
   // The sun's second shadow map (shadows.ts): carried to the lighting chunk in a light probe that lights nothing. Must run after the guard.
@@ -133,23 +157,31 @@ export async function createGame(container:HTMLElement,hud?:LoadingHud):Promise<
   // The sun's shadows over the whole island (far-shadow.ts): the distant ground and the forest cast into it and sample it.
   const farShadow=WORLD_V2?createFarShadow(renderer):undefined;
   startupMark('far shadow');await buildStage('Shaping the land',.01);const terrain=createTerrain(scene,player,renderer,farShadow);startupMark('terrain');
-  await buildStage('Planting the forest',.02);const forest=createForest(scene,heightAt,exclusion,player,farShadow);startupMark('forest');
+  await buildStage('Planting the forest',.02);const forest=createForest(scene,heightAt,exclusion,player,farShadow,()=>terrain.streamingStats);startupMark('forest');
   // The forest past the streamed trees, to the island's edge and up the range (far-forest.ts): the same trees, as impostors.
   const farForest=WORLD_V2?createFarForest(scene,renderer,forest.impostorSource,player,farShadow):undefined;
+  let listenerTrees:Float32Array|undefined;
   // The forest floor's boulders, stumps, fallen trunks and branches past the streamed ones (far-scatter.ts): the same pieces, as impostors.
   const farScatter=WORLD_V2?createFarScatter(scene,renderer,forest.impostorSource,player,farShadow):undefined;
   // The undergrowth past its streamed ring (far-plants.ts): the same plants from the same ecology, as impostors, grown in a worker.
   const farPlants=WORLD_V2?createFarPlants(scene,renderer,forest.impostorSource,player,farShadow):undefined;startupMark('far forest, scatter and plants');
   if(farForest){
     void terrain.mountainTrees.then(d=>farForest.setRange(d.trees,d.horizons));
-    const grid=terrain.heightGrid;if(grid)void bakeFarForest(grid.heights,grid.n,grid.step,grid.x0).then(d=>{farForest.setIsland(d);farScatter?.setData(d);terrain.setFarGround(d.groundA,d.groundB);farPlants?.start(grid,player);});
+    void terrain.heightGridReady.then(grid=>{
+      if(!grid||terrain.heightGrid!==grid)return;
+      return bakeFarForest(grid.heights,grid.n,grid.step,grid.x0).then(d=>{
+        if(terrain.heightGrid!==grid)return;
+        listenerTrees=d.trees;farForest.setIsland(d);farScatter?.setData(d);terrain.setFarGround(d.groundA,d.groundB);farPlants?.start(grid,player);
+      });
+    }).catch(error=>console.warn('SILENCE: distant forest unavailable.',error));
   }
   const story=createStory(scene,heightAt);startupMark('story');
   const collisions=createCollisionWorld();scene.userData.treesNear=(x:number,z:number,r:number)=>collisions.nearby(x,z,r);   // the fog shades itself under the crowns (atmosphere.ts)
   collisions.replace('story',story.solidColliders);
   let forestCollisionVersion=-1,terrainCollisionVersion=-1;
-  startupMark('collisions');const atmosphere=createAtmosphere(renderer,scene,camera,terrain.water,sun);startupMark('atmosphere');
+  startupMark('collisions');const atmosphere=createAtmosphere(renderer,scene,camera,terrain.water,sun,terrain.heightGrid??terrain.heightGridReady);startupMark('atmosphere');
   const audio=new ForestAudio();audio.setVolumes(settings);
+  let stepSound:'dirt'|'forest'|'wood'|'road'|'beach'|'water'='dirt';
   // The run (game/sim/run/run.ts): five days, dawn 06:00, a start at 07:00 on day 1. Being taken or sleeping moves the run's own time
   // (caught(), sleep()) and the clock is set to where it says: advance() is never called across such a jump, or it would count it twice.
   const gameRun=createRun(),dayNoise=createDayNoise(),breathHold=createBreathHold();
@@ -168,10 +200,22 @@ export async function createGame(container:HTMLElement,hud?:LoadingHud):Promise<
   // The run's machines as world-v2 reports them (the relay's and the pad's generators, the helicopter while its rotors turn): synced
   // each frame into the creature's running sources and, for a generator, the game's own engine voice (syncMachines).
   const machines=new Map<string,{x:number;y:number;z:number;kind:'generator'|'helicopter'}>();
-  await buildStage('Putting up the buildings',.04);const world2=WORLD_V2?createWorldV2({scene,camera,container,heightAt,farShadow,collisions,flashlight,water:terrain.water,viewHeight:()=>renderer.domElement.height,riverX,exclusion,interactKey:()=>keyLabel(settings.bindings.interact),onSleep:()=>trySleep(),
+  let route:Exit='boat',hudRoute:Exit='boat',briefed=false,guide:Goal|undefined,reading=false;
+  const routes={current:()=>route,choose:(next:Exit)=>{route=next;briefed=true;mapAt=-Infinity;}};
+  const fieldNotes=createFieldNotes();
+  await buildStage('Putting up the buildings',.04);const world2=WORLD_V2?createWorldV2({scene,camera,container,heightAt:perfOn('sparseSurvey')?surveyHeightAt:heightAt,farShadow,collisions,flashlight,water:terrain.water,viewHeight:()=>renderer.domElement.height,riverX,exclusion,interactKey:()=>keyLabel(settings.bindings.interact),onSleep:()=>trySleep(),
+    localPlayer:channel.me,submit:action=>party?.submit(action)??false,doorRequest:door=>party?.door(door)??false,
+    firstAid:{active:()=>channel.ids.length>1,claimed:site=>rescue.state().claimed.includes(site),take:site=>rescue.request({kind:'kit',site})},
+    watch:keepWatch,reducedMotion:()=>settings.reducedMotion,
+    breath:{held:()=>breathHeldNow,label:()=>coarse?'Breath':'['+keyLabel(settings.bindings.breath)+']'},
+    routes,reading:open=>{
+      reading=open;briefed=true;clearInput();
+      if(open){if(document.pointerLockElement===renderer.domElement)document.exitPointerLock();}
+      else if(!grab&&!gameRun.over)start(coarse);
+    },
     onMachine:(id,at,kind)=>{if(at)machines.set(id,{x:at.x,y:at.y,z:at.z,kind});else machines.delete(id);return kind==='generator';},
     onGeneratorPull:(at,caught,pull)=>{audio.generatorPull(at,caught,pull);},
-    onEscaped:()=>{gameRun.won();console.info(`SILENCE: escaped on day ${gameRun.day}.`);}}):undefined;startupMark('world props');
+    onReplay:newIsland,onEscaped:()=>{gameRun.won();clearInput();rescue.reset();if(document.pointerLockElement===renderer.domElement)document.exitPointerLock();}}):undefined;startupMark('world props');
   // Standing on the cabin's floor, not under it: the colliders are registered by now.
   if(home)player.y=characterSupportAt(player.x,player.z,player.y+.5,heightAt,collisions);
   // The objective in the top-left corner (rebuilt world only): always shown. O hides or shows it, and so does the Settings checkbox;
@@ -183,21 +227,26 @@ export async function createGame(container:HTMLElement,hud?:LoadingHud):Promise<
   let inventoryOpen=false;
   const inventory=world2?createInventory(container,{
     read:()=>world2.inventory(),
+    torch:()=>flashlight.owned,kits:()=>channel.ids.length>1?rescue.state().kits:undefined,
     move:(from,to)=>{world2.moveItem(from,to);},
     drop:slot=>{if(world2.drop(slot))shadowDirty=true;},
     onOpenChange:open=>{
-      inventoryOpen=open;
+      inventoryOpen=open;clearInput();
       if(open){if(document.pointerLockElement===renderer.domElement)document.exitPointerLock();}
-      else start();
+      else if(!grab&&!gameRun.over)start(coarse);
     },
   }):undefined;
   // M: the paper map (game/ui/island-map.ts), freeing the mouse like the backpack; the game goes on behind it. A place's name shows on walking in.
   let mapOpen=false,mapAt=-1e9;
-  const islandMap=world2?createIslandMap(container,{onOpenChange:open=>{mapOpen=open;if(open){if(document.pointerLockElement===renderer.domElement)document.exitPointerLock();}else if(!inventoryOpen)start();}}):undefined;
+  const islandMap=world2?createIslandMap(container,{routes,onOpenChange:open=>{mapOpen=open;clearInput();if(open){if(document.pointerLockElement===renderer.domElement)document.exitPointerLock();}else if(!inventoryOpen&&!grab&&!gameRun.over)start(coarse);}}):undefined;
   const placeBanner=world2?createPlaceBanner(container):undefined,bannerTracker=createBannerTracker();
   // Sprint stamina (game/sim/player/stamina.ts) and its bar, which only shows while stamina is below full (game/ui/stamina-hud.ts).
   const stamina=createStamina(),staminaHud=createStaminaHud(container);
-  const interact=(pickupOnly=false)=>grab?false:bike.mounted?(!pickupOnly&&flashlight.toggle()):world2?world2.activate(pickupOnly)||(!pickupOnly&&flashlight.toggle()):flashlight.interact(pickupOnly);
+  const interact=(pickupOnly=false)=>{
+    if(grab||rescue.mine()||rescue.focus)return false;
+    if(bike.mounted||rescue.carried())return !pickupOnly&&flashlight.toggle();
+    return world2?world2.activate(pickupOnly)||(!pickupOnly&&flashlight.toggle()):flashlight.interact(pickupOnly);
+  };
   const mouseTap=createTapTracker(),touchTap=createTapTracker();
   let touchTapId:number|undefined,lastTouch=-Infinity;
   const reflectionView={position:new THREE.Vector3(),forward:new THREE.Vector3(),right:new THREE.Vector3(),up:new THREE.Vector3(),verticalFov:camera.fov,aspect:camera.aspect};
@@ -222,7 +271,8 @@ export async function createGame(container:HTMLElement,hud?:LoadingHud):Promise<
   const creatureRound=()=>[...dayNoise.places(6).map(p=>({x:p.x,z:p.z})),...islandRoutes()];
   // The scripted opening (a glimpse, then the tree) was built for a 16:00 start on the trail; the run starts at 07:00 in the cabin with the
   // Listener asleep in its lair, so the opening is off (opening:false). Its code stays in creature-director.ts and encounters.ts.
-  startupMark('player and HUD');const encounters=createEncounters(scene,heightAt,audio,collisions,readEncounterView,riverSurfaceAt,{places:creaturePlaces,seed:WORLD_SEED||7741,doorAt:world2?doorAt:undefined,opening:false,lair,round:creatureRound,
+  startupMark('player and HUD');const encounters=createEncounters(scene,perfOn('sparseSurvey')?surveyHeightAt:heightAt,audio,collisions,readEncounterView,riverSurfaceAt,{places:creaturePlaces,seed:WORLD_SEED||7741,doorAt:world2?doorAt:undefined,opening:false,lair,round:creatureRound,
+    forest:farForest?{origin:player,trees:()=>listenerTrees,radius:forest.impostorSource.radius}:undefined,
     buildings:WORLD_V2?creatureBuildings(POI_PLACEMENTS,worldAssets as unknown as Parameters<typeof creatureBuildings>[1]):undefined,doors:world2?.debug.doors});startupMark('creature');
   // What syncMachines last told the creature and the speakers was running, and when each was last written into the day's noise.
   const machinesOn=new Map<string,{x:number;y:number;z:number;recordIn:number}>();
@@ -235,7 +285,8 @@ export async function createGame(container:HTMLElement,hud?:LoadingHud):Promise<
     for(const [id,m] of machines){
       const loudness=m.kind==='helicopter'?NOISE.island:NOISE.generator;
       encounters.source(id,{x:m.x,z:m.z,loudness});
-      if(m.kind==='generator')audio.engine(id,m,true,'generator');
+      if(m.kind==='generator')audio.engine(id,m,true,id==='pump'||id==='outboard'?id:'generator',
+        id==='outboard'&&world2?.objectiveState.repairs.exit==='boat'?1.52:1);
       let on=machinesOn.get(id);if(!on){on={x:m.x,y:m.y,z:m.z,recordIn:0};machinesOn.set(id,on);}
       on.x=m.x;on.y=m.y;on.z=m.z;
       if((on.recordIn-=dt)<=0){on.recordIn=7;dayNoise.record({x:m.x,z:m.z,loudness,sustained:true,hours:absHours()});}
@@ -243,7 +294,21 @@ export async function createGame(container:HTMLElement,hud?:LoadingHud):Promise<
     for(const [id,on] of machinesOn)if(!machines.has(id)){encounters.source(id,null);audio.engine(id,on,false);machinesOn.delete(id);}
   }
   // Every noise reaches the Listener and goes into the day's log (game/sim/run/day-noise.ts), which picks its first stop at dusk.
-  const unsubscribeNoise=noise.subscribe(e=>{if(e.x!==undefined&&e.z!==undefined){encounters.hear({loudness:e.loudness,source:e.source,x:e.x,z:e.z,sustained:e.sustained} satisfies CreatureNoise);dayNoise.record({x:e.x,z:e.z,loudness:e.loudness,sustained:e.sustained,hours:absHours()});}});
+  const unsubscribeNoise=noise.subscribe(e=>{
+    if(e.x===undefined||e.z===undefined)return;
+    const sound={loudness:e.loudness,source:e.source,x:e.x,z:e.z,sustained:e.sustained,hiker:e.hiker??channel.me} satisfies CreatureNoise;
+    if(!channel.guest)hear(sound);
+    if(!e.sustained)party?.sound(sound);
+    if(!e.sustained&&sound.hiker===channel.me&&Math.hypot(e.x-player.x,e.z-player.z)<6){
+      field.noise(e.loudness);
+      if(e.source==='door')audio.foley('door',{x:e.x,y:player.y+1,z:e.z});
+      else if(e.source==='ladder'||e.source==='water')audio.foley(e.source);
+    }
+  });
+  function hear(n:CreatureNoise){
+    encounters.hear(n);
+    dayNoise.record({x:n.x,z:n.z,loudness:n.loudness,sustained:n.sustained,hours:absHours()});
+  }
   const creature=scene.getObjectByName('something-between-the-trees')!;
   const velocity=new THREE.Vector3();
   let jumpVelocity=0, airborne=false, jumpRequested=false;
@@ -251,45 +316,78 @@ export async function createGame(container:HTMLElement,hud?:LoadingHud):Promise<
   let lastSpeed=0,wasClimbing=false;
   const forward=new THREE.Vector3(0,0,-1);
   const keys=new Set<string>();
-  let yaw=home?home.yaw:Math.atan2(player.x-pathX(player.z-8),8),pitch=home?-.08:-.045,elapsed=0,walkingPhase=0,cameraHeight=1.69;
+  let yaw=home?home.yaw:Math.atan2(player.x-pathX(player.z-8),8),pitch=home?-.08:-.045,elapsed=0,cameraHeight=1.69;
+  handPose.bodyYaw=yaw;
+  const steps=createFootfalls();
   const startPoint={x:player.x,z:player.z,yaw};
-  // The bicycle (game/sim/player/bicycle.ts rules, game/render/props/bicycle.ts parts, game/audio/bicycle-audio.ts sounds): one, parked by the
+  // The bicycle (game/sim/player/bicycle.ts rules, game/render/props/bicycle.ts parts, game/audio/bicycle-audio.ts sounds): one per hiker, parked by the
   // cabin's door facing out, back there each dawn. E on it rides, E again gets off; W pedals, S brakes, A and D steer, Z rings the bell.
   // While ridden the bicycle owns the heading and the speed, the engine owns the position (the same collision, a wider body), and the camera
   // sits at the rider's eye on the saddle, rolled by a share of the lean. A heavy part in hand can be strapped to the rack.
   const cabinSeat=WORLD_V2?POI_PLACEMENTS.find(p=>p.id==='cabin'):undefined;
-  const bikeSpot=cabinSeat?(([x,z])=>({x,z,yaw:cabinSeat.yaw}))(placeLocal(cabinSeat,-3.7,8.2)):undefined;
+  const cabinBay=()=>cabinSeat?(([x,z])=>({x,z,yaw:cabinSeat.yaw}))(placeLocal(cabinSeat,...cabinBikeBay(channel.slot))):undefined;
+  let bikeSpot=cabinBay();
   const bike=createBicycle(bikeSpot??{x:player.x,z:player.z}),bikeAudio=createBicycleAudio();
   const bikeSurface=()=>surfaceAt(player.x,player.z);
   const bikeView=world2&&bikeSpot?createBicycleView({scene,ground:(x,z)=>characterSupportAt(x,z,(bike.mounted?player.y:heightAt(x,z))+.3,heightAt,collisions,.05)}):undefined;
   const BIKE_BODY=.45,LOOK_LIMIT=100*Math.PI/180;
-  let rideHeading=0,rideSpeed=0,rideInput={throttle:0,brake:0,steer:0},strappedId:string|undefined,wasRolling=false;
+  let rideHeading=0,rideSpeed=0,rideInput={throttle:0,brake:0,steer:0},wasRolling=false;
   const resetBike=()=>{
     if(!bikeView||!bikeSpot)return;
-    bike.home();strappedId=undefined;rideSpeed=0;bikeView.park(bikeSpot.x,bikeSpot.z,bikeSpot.yaw);
+    bike.home();rideSpeed=0;bikeView.park(bikeSpot.x,bikeSpot.z,bikeSpot.yaw);
   };
   if(bikeView&&bikeSpot)resetBike();
+  function seatBike(){
+    const spot=cabinBay();
+    if(!bikeView||!spot||!bikeSpot||spot.x===bikeSpot.x&&spot.z===bikeSpot.z)return;
+    // Roster changes don't move a bike somebody has already taken out.
+    const parked=!bike.mounted&&Math.hypot(bike.position.x-bikeSpot.x,bike.position.z-bikeSpot.z)<.05;
+    bikeSpot=spot;bike.setHome(spot.x,spot.z);
+    if(parked)resetBike();
+  }
   const ringBell=()=>{
     const loudness=bike.ring();if(loudness<=0)return;
     bikeAudio.bell();noise.emit({type:'noise',loudness,source:'bell',x:player.x,z:player.z});
   };
+  function rackHint(place:'hand'|'rack'){
+    if(!grab&&entered)field.note(place==='rack'?'Jerry can on rack · louder on trails':'Jerry can in hand',2);
+  }
+  function syncRack(){
+    if(!world2||(!bike.loadKind&&!bike.mounted))return;
+    const state=world2.objectiveState,id=heldItem(state,world2.localPlayer),kind=id?state.items[id]?.kind:undefined;
+    const change=bike.syncRack(player,id,isHeavy(kind)?kind:undefined);
+    if(change)rackHint(change);
+  }
   function mountBike(){
-    if(!bikeView||bike.mounted||grab||flying||world2?.climbing||airborne)return false;
+    if(!bikeView?.loaded||bike.mounted||grab||rescue.mine()||rescue.carried()||flying||world2?.climbing||airborne)return false;
     const stand={x:bike.position.x,z:bike.position.z};
-    // Getting on takes the bicycle's own place, facing where the player looks.
-    if(!bike.mount({x:player.x,z:player.z},bikeSurface(),yaw))return false;
+    // In a row keep both wheels in the same lane when mounting from the side.
+    let heading=yaw;
+    if(party)for(const p of party.others.values()){
+      const b=p.bike?p:p.parked;
+      if(b&&Math.hypot(b.x-stand.x,b.z-stand.z)<1.9){
+        heading=bikeView.yaw+(Math.cos(yaw-bikeView.yaw)<0?Math.PI:0);break;
+      }
+    }
+    if(!bike.mount({x:player.x,z:player.z},bikeSurface(),heading))return false;
+    // Taking the ride prompt directly still puts the can on the rack. It must
+    // rattle and slow the rider just like a can strapped on before mounting.
+    syncRack();
     bike.place(stand.x,stand.z);player.x=stand.x;player.z=stand.z;player.y=characterSupportAt(stand.x,stand.z,player.y+.3,movementGround,collisions);
-    velocity.set(0,0,0);rideHeading=yaw;rideSpeed=0;rideInput={throttle:0,brake:0,steer:0};
+    velocity.set(0,0,0);rideHeading=heading;rideSpeed=0;rideInput={throttle:0,brake:0,steer:0};
     return true;
   }
   function dismountBike(){
+    const loaded=!!bike.loadKind;
     if(!bikeView||!bike.dismount())return;
+    if(loaded)rackHint('hand');
     const at=bikeView.yaw,right=new THREE.Vector3(-Math.cos(at),0,Math.sin(at)),back=new THREE.Vector3(-Math.sin(at),0,-Math.cos(at));
     // Beside it on a free spot: the right, the left, behind, ahead; the bicycle itself stays where it stands.
     const free=(x:number,z:number)=>surfaceAt(x,z)!=='water'&&!collisions.nearby(x,z,.5).some(c=>!(c.minY>player.y+1.69+.025||c.maxY<player.y-.12)&&solidContact(c,x,z,.3).depth>0);
     const spots=[[right,.95],[right,-.95],[back,1.25],[back,-1.25]] as const;
     for(const[direction,distance]of spots){
       const x=player.x+direction.x*distance,z=player.z+direction.z*distance;
+      if(party&&[...party.others.values()].some(p=>blocksDismount(p,x,player.y,z)))continue;
       if(free(x,z)){player.x=x;player.z=z;player.y=characterSupportAt(x,z,player.y+.3,movementGround,collisions);break;}
     }
     bikeView.park(bike.position.x,bike.position.z,at);rideSpeed=0;velocity.set(0,0,0);
@@ -301,31 +399,34 @@ export async function createGame(container:HTMLElement,hud?:LoadingHud):Promise<
     const itemName=(kind:string|undefined)=>kind==='jerry'?'jerry can':kind??'part';
     const ride=new THREE.Vector3(),rack=new THREE.Vector3(),me=()=>world2.localPlayer,state=()=>world2.objectiveState;
     const aim=()=>{bikeView.promptPoint(ride);bikeView.rackPoint(rack);};
+    const ours=(at:THREE.Vector3)=>bikeView.loaded&&(!party?.others.size||aimsAtOwnBike(camera.position,forward,at,party.others.values()));
     aimBike=aim;
     const ui=world2.debug.interaction;
-    ui.register({id:'bicycle:ride',position:ride,range:2.6,keyOnly:true,label:'Left click to ride the bicycle',
-      enabled:()=>!grab&&!bike.mounted&&bike.canMount({x:player.x,z:player.z},bikeSurface()),activate:()=>{mountBike();}});
+    ui.register({id:'bicycle:ride',position:ride,range:2.6,keyOnly:true,label:()=>channel.online?'Left click to ride your bicycle':'Left click to ride the bicycle',
+      enabled:()=>!grab&&!bike.mounted&&ours(ride)&&bike.canMount(player,bikeSurface(),world2.climbing),activate:()=>{mountBike();}});
     ui.register({id:'bicycle:strap',position:rack,range:2.6,keyOnly:true,label:()=>`Left click to strap the ${itemName(heldKind(state(),me()))} to the rack`,
-      enabled:()=>!grab&&!bike.mounted&&!bike.loadKind&&isHeavy(heldKind(state(),me()))&&Math.hypot(player.x-bike.position.x,player.z-bike.position.z)<=BICYCLE.reach,
-      activate:()=>{const kind=heldKind(state(),me());if(kind&&bike.strap(kind))strappedId=heldItem(state(),me());}});
+      enabled:()=>!grab&&!bike.mounted&&!bike.loadKind&&isHeavy(heldKind(state(),me()))&&ours(rack)&&Math.hypot(player.x-bike.position.x,player.z-bike.position.z)<=BICYCLE.reach,
+      activate:()=>{const kind=heldKind(state(),me());if(kind&&isHeavy(kind)&&bike.strap(kind,heldItem(state(),me())))rackHint('rack');}});
     ui.register({id:'bicycle:unstrap',position:rack,range:2.6,keyOnly:true,label:()=>`Left click to take the ${itemName(bike.loadKind??undefined)} off the rack`,
-      enabled:()=>!grab&&!bike.mounted&&!!bike.loadKind&&Math.hypot(player.x-bike.position.x,player.z-bike.position.z)<=BICYCLE.reach,
-      activate:()=>{bike.unstrap();strappedId=undefined;}});
+      enabled:()=>!grab&&!bike.mounted&&!!bike.loadKind&&ours(rack)&&Math.hypot(player.x-bike.position.x,player.z-bike.position.z)<=BICYCLE.reach,
+      activate:()=>{if(bike.unstrap())rackHint('hand');}});
   }
   const strapQuaternion=new THREE.Quaternion(),strapPosition=new THREE.Vector3();
   /** After the world's frame (which puts a carried part at the hand): a strapped part goes to the rack instead. */
   function placeStrapped(){
     if(!world2||!bikeView||!bike.loadKind)return;
-    if(heldItem(world2.objectiveState,world2.localPlayer)!==strappedId){bike.unstrap();strappedId=undefined;return;}
-    const group=scene.getObjectByName(`Pickup ${strappedId}`);if(!group)return;
+    if(heldItem(world2.objectiveState,world2.localPlayer)!==bike.loadId){bike.unstrap();return;}
+    const group=scene.getObjectByName(`Pickup ${bike.loadId}`);if(!group)return;
     bikeView.rack(strapPosition,strapQuaternion);group.position.copy(strapPosition);group.quaternion.copy(strapQuaternion);
   }
-  // Being taken: the camera is wrenched to its face, it screeches, black, a line of text, and the player wakes by the cabin's bed at the
-  // next dawn with everything they carried (no lives, nothing dropped). Sleeping is the same black without the face, and the lost
-  // run is the black that stays. `grab` is whichever of the three is playing.
+  // The host confirms the catch. Clients share its start pose, throw side and
+  // clock. The host decides whether someone is still standing to help.
   type Scene={t:number;kind:'caught'|'sleep'|'lost';respawned:boolean;sleep?:Extract<SleepResult,{ok:true}>};
-  let grab:Scene|undefined,wokeAt=-Infinity,stride=0,breathHeldNow=false,reloading=false;
-  const head=new THREE.Vector3(),lastFoot=new THREE.Vector3(player.x,player.y,player.z);
+  let grab:Scene|undefined,wokeAt=-Infinity,breathHeldNow=false,reloading=false;
+  let grip=0,lean=0,landing=0,pressure=0,impact=0,lastYaw=yaw,caughtBy='';
+  let warned=false,firstSearch=false;
+  let taken:string|undefined,wakeCount=0,remoteWake:number|undefined,blinkUntil=0;
+  const lastFoot=new THREE.Vector3(player.x,player.y,player.z);
   const blackout=document.createElement('div');blackout.style.cssText='position:absolute;inset:0;background:#000;z-index:4;pointer-events:none;opacity:0;display:flex;align-items:center;justify-content:center';
   const card=document.createElement('div');card.style.cssText='opacity:0;text-align:center;color:#c9ccc2;font:300 15px/1.6 system-ui,sans-serif;letter-spacing:.34em;text-transform:uppercase';
   const cardTitle=document.createElement('div'),cardLine=document.createElement('div');cardLine.style.cssText='margin-top:12px;font-size:11px;letter-spacing:.42em;color:#868d82';
@@ -340,17 +441,34 @@ export async function createGame(container:HTMLElement,hud?:LoadingHud):Promise<
   const say=(text:string,seconds=3.2)=>{notice.textContent=text;notice.style.opacity='1';noticeUntil=performance.now()+seconds*1000;};
   const showDay=(day:number,seconds=4)=>{banner.textContent=`Day ${day}`;banner.style.opacity='1';bannerUntil=performance.now()+seconds*1000;};
   const ramp=(v:number,a:number,b:number)=>Math.max(0,Math.min(1,(v-a)/(b-a)));
-  /** The black and the card of a scene: the grab's own timeline, with a sleep fading out over the same first second instead of cutting. */
-  const screenOf=(g:Scene)=>{const t=grabTimeline(g.t);return g.kind==='sleep'&&g.t<GRAB.wake?{...t,black:Math.max(t.black,ramp(g.t,0,GRAB.black))}:t;};
-  const grabFacing=new THREE.Vector3(),grabFrom=new THREE.Vector3(),grabEnd=new THREE.Vector3();
+  const screenOf=(g:Scene)=>grabTimeline(g.t,g.kind==='sleep');
   function startScene(kind:Scene['kind'],t=0,sleep?:Scene['sleep']){
+    if(kind!=='caught')capture.clear();
     grab={t,kind,respawned:kind==='lost',sleep};
-    keys.clear();velocity.set(0,0,0);drag=false;touchMove.set(0,0);
+    world2?.closeBoard();inventory?.close();islandMap?.close();clearInput();
   }
-  function beginGrab(){
-    if(grab)return;
+  function beginGrab(cause=encounters.feedback().cause,stamp?:CaptureStamp){
+    if(grab||gameRun.over)return;
+    caughtBy=cause??'';
+    const id=taken??channel.me;
+    if(!channel.guest)rescue.host.interrupt(id);
+    const victim=party?.others.get(id)??pose();
+    if(stamp||creature.visible&&Math.hypot(creature.position.x-victim.x,creature.position.z-victim.z)<10)
+      capture.begin(id,id===channel.me,channel.slotOf(id),victim,stamp);
     cardTitle.textContent='It found you.';cardLine.textContent='';
-    startScene('caught');
+    startScene('caught',stamp?.seconds??0);
+  }
+  function finishCapture(){
+    capture.clear();grab=undefined;taken=undefined;
+    blackout.style.opacity=card.style.opacity='0';
+    clearInput();breathHold.reset();pressure=grip=0;
+  }
+  function leaveHiker(id:string){
+    const p=party?.others.get(id)??pose();
+    const at=capture.landing()??{x:p.x,y:p.y,z:p.z,yaw:p.yaw};
+    if(channel.ids.includes(id))rescue.host.down(id,channel.slotOf(id),at,elapsed);
+    encounters.release(elapsed);
+    finishCapture();
   }
   /** The run is over: the black stays, a line, and the island is laid out again (a page reload with a new seed in the address). */
   function beginLost(){
@@ -361,14 +479,14 @@ export async function createGame(container:HTMLElement,hud?:LoadingHud):Promise<
   }
   function newIsland(){
     if(reloading)return;reloading=true;
-    const params=new URLSearchParams(location.search);params.set('seed',String(1+Math.floor(Math.random()*999998)));
-    location.search=params.toString();
+    const next=new URL(location.href);next.hash='';next.searchParams.set('seed',String(1+Math.floor(Math.random()*999998)));
+    location.href=next.href;
   }
   /** What the run says happened: each dawn rolls the day's noise log and (awake) names the day; each dusk sends the Listener out. */
   function onRunEvents(events:RunEvent[],atWake=false){
     for(const e of events){
       if(e.type==='dawn'){dayNoise.dawn();if(!atWake)showDay(e.day);}
-      else if(e.type==='dusk'){const l=dayNoise.loudest();encounters.dusk(l?{x:l.x,z:l.z}:null);}
+      else if(e.type==='dusk'){const l=dayNoise.loudest();encounters.dusk(l?{x:l.x,z:l.z}:null);if(!atWake)field.note('Dusk · it hunts by sound',5);}
       else beginLost();
     }
   }
@@ -378,35 +496,41 @@ export async function createGame(container:HTMLElement,hud?:LoadingHud):Promise<
     hours=((h%24)+24)%24;
     gameRun.restore({day:d,elapsed:(d<=1?0:first+24*(d-2))+((hours-(d<=1?RUN.startHour:RUN.dawnHour))%24+24)%24,duskSeen:false,status:'running'});
     if(gameRun.phase==='night'){const l=dayNoise.loudest();encounters.dusk(l?{x:l.x,z:l.z}:null);}
-    world2?.time(absHours(),true);
+    if(world2&&!channel.guest){
+      if(absHours()<world2.objectiveState.clock)world2.objectives.setState(rewindClock(world2.objectiveState,absHours()));
+      world2.time(absHours(),true);
+    }
   }
   /** Under black: wake by the bed with the clock where the run says, or (the sixth dawn) lose. The creature goes back to its lair and round. */
   function wake(now:number){
     const g=grab!;let door=false;
+    capture.clear();rescue.reset();
     world2?.letGo();
-    if(g.kind==='caught'){
+    if(g.kind==='caught'&&channel.guest){
+      cardTitle.textContent=taken===channel.me?catchLesson(caughtBy):'A hiker was taken.';
+      cardLine.textContent='The crew wakes at dawn';
+    }else if(g.kind==='caught'){
       const r=gameRun.caught();onRunEvents(r.events,true);
       if(r.outcome==='lost')return;
-      hours=r.wakeHour;cardTitle.textContent='It found you.';cardLine.textContent=`Day ${gameRun.day}`;
+      hours=r.wakeHour;cardTitle.textContent=taken&&taken!==channel.me?'A hiker was taken.':catchLesson(caughtBy);cardLine.textContent=`Day ${gameRun.day} · Gear kept`;
     }else{
       const r=g.sleep!;onRunEvents(r.events,true);
       if(r.outcome==='lost')return;
       if(r.outcome==='dawn'){hours=r.wakeHour;cardTitle.textContent=`Day ${gameRun.day}`;cardLine.textContent='You slept.';}
       else{hours=r.interruptedAt;cardTitle.textContent='Something is at the door.';cardLine.textContent='';door=true;}
     }
-    const at=world2?.wakePoint()??startPoint;
-    teleport(at.x,at.z);if(!flying)player.y=characterSupportAt(player.x,player.z,player.y+.5,heightAt,collisions);
-    yaw=at.yaw;pitch=-.08;lastFoot.copy(player);stride=0;
-    encounters.relocate(player,elapsed);
+    placeAtHome();
+    if(!channel.guest){encounters.relocate(player,elapsed);wakeCount++;}
     // The Listener at the door: it is a very loud knock to it (250 m), so it runs to the door from wherever it was put and searches there.
     const doorPoint=door?world2?.doorPoint():undefined;
     if(doorPoint)encounters.hear({loudness:2.5,source:'door',x:doorPoint.x,z:doorPoint.z});
-    wokeAt=now;shadowDirty=true;stamina.reset();breathHold.reset();resetBike();
+    wokeAt=now;shadowDirty=true;stamina.reset();breathHold.reset();resetBike();pebble.reset();pressure=grip=0;
     world2?.time(absHours(),true);
   }
   /** The bed: sleep till dawn if the night allows it, else a line saying why not. */
   function trySleep(){
-    if(!world2||grab||!isActive())return;
+    if(!world2||grab||bike.mounted||!isActive())return;
+    if(channel.ids.length>1){say('Stay awake while your crew is out.');return;}
     const bed=bedPlan();if(!bed)return;
     const c=encounters.probe(),near=Math.hypot(c.x-bed.x,c.z-bed.z)<=60,restless=['run','trot','prowl','search','strike'].includes(String(c.behaviour));
     const r=gameRun.sleep({doorBarred:world2.cabinDoorBarred(),quiet:!(near||restless),loudHereToday:dayNoise.loudNear(bed.x,bed.z,40)});
@@ -414,12 +538,23 @@ export async function createGame(container:HTMLElement,hud?:LoadingHud):Promise<
     cardTitle.textContent='';cardLine.textContent='';
     startScene('sleep',0,r);
   }
+  function keepWatch(until:number){
+    if(channel.guest){field.note('The host keeps watch at the switch');return;}
+    if(party&&(party.others.size<channel.ids.length-1||[...party.others.values()].some(p=>Math.hypot(p.x-LANDING_PAD.x,p.z-LANDING_PAD.z)>24))){
+      field.note('Gather the crew at the landing pad');return;
+    }
+    if(creature.visible&&creature.position.distanceTo(player)<32){field.note('Draw it away before keeping watch');return;}
+    if(gameRun.day===RUN.days){field.note('No more dawns · try the boat or mine');return;}
+    if(until<=absHours())return;
+    hours=until%24;onRunEvents(gameRun.advance(hours));world2?.time(until,true);
+    field.note('05:20 · light the pad and stay inside the ring',5);
+  }
   /** What the creature is told about the player each frame, beyond where they are. */
   const senses=(dt:number,crouch:boolean,hurry:boolean,inWater:boolean,climbing:boolean):CreatureSenses=>({
     // A teleport is not a velocity.
     ...(Math.hypot(player.x-lastFoot.x,player.z-lastFoot.z)>dt*12?{vx:0,vz:0}:{vx:(player.x-lastFoot.x)/Math.max(dt,.001),vz:(player.z-lastFoot.z)/Math.max(dt,.001)}),
     sprinting:hurry&&!crouch,crouching:crouch,flashlightOn:flashlight.active,inWater,onLadder:climbing,
-    indoors:world2?.indoors(player)??false,untouchable:flying||!!grab,blackout:!!grab&&(grab.kind==='lost'||screenOf(grab).black>=1),
+    indoors:world2?.indoors(player)??false,untouchable:flying||!!grab||gameRun.over||sheltered(),blackout:!!grab&&(grab.kind==='lost'||screenOf(grab).black>=1),
     day:gameRun.day,breathHeld:breathHeldNow,
   });
   let cycleSpeed=1,flying=false;
@@ -432,10 +567,104 @@ export async function createGame(container:HTMLElement,hud?:LoadingHud):Promise<
   let warmupDraws=0,warmupFence:WebGLSync|null=null;
   const gl=renderer.getContext() as WebGL2RenderingContext;
   const probe=import.meta.env.DEV?createPerfProbe(renderer):undefined;
+  const pace=import.meta.env.DEV&&new URLSearchParams(location.search).has('pacing')?createTravelLog(channel.me):undefined;
   // FPS, lows, CPU and GPU time in the top-right corner; P or the Graphics setting. Costs nothing while hidden.
   const perfOverlay=createPerfOverlay(container,renderer,{frameCap:()=>settings.frameCap,busy:()=>!!probe?.recording});
   const profileRows:{frame:number,update:number,forest:number,terrain:number,encounter:number,submit:number,calls:number,triangles:number,sunShadow:boolean,creature:boolean}[]=[];
   const coarse=matchMedia('(pointer: coarse)').matches;
+  const sheltered=(at:{x:number;z:number}=player)=>!!world2&&(openingGrace(gameRun.day,hours,elapsed)||
+    (world2.objectiveState.pad.lit&&Math.hypot(at.x-LANDING_PAD.x,at.z-LANDING_PAD.z)<6.5));
+  const pebble=createPebble(p=>p.y<=movementGround(p.x,p.z)+.035||collisions.nearby(p.x,p.z,.04).some(c=>c.minY<p.y&&p.y<c.maxY&&solidContact(c,p.x,p.z,.035).depth>0));
+  const stone=new THREE.Mesh(new THREE.IcosahedronGeometry(.043,0),new THREE.MeshStandardMaterial({color:0xb4a897,roughness:.89}));
+  stone.visible=false;stone.name='Beach pebble';scene.add(stone);
+  const toss=()=>{
+    if(!isActive()||grab||rescue.mine()||rescue.carried()||rescue.attending!==undefined||bike.mounted||world2?.climbing)return;
+    if(pebble.toss(camera.position,camera.getWorldDirection(forward)))audio.foley('throw');
+    else field.note(`Next pebble in ${Math.ceil(pebble.cooling)}s`,.9);
+  };
+  const finger=(a:Action,down:boolean)=>{if(down)keys.add(settings.bindings[a]);else keys.delete(settings.bindings[a]);};
+  const markSpot=()=>{
+    if(!isActive()||grab||!channel.online||rescue.mine()?.carrier)return;
+    if(rescue.mine()){party?.ping(player);return;}
+    camera.getWorldDirection(forward);
+    const metres=THREE.MathUtils.clamp(1.6/Math.max(.03,-forward.y),2,55);
+    party?.ping({x:player.x+forward.x*metres,z:player.z+forward.z*metres});field.note('Marked on the map',1.8);
+  };
+  const jump=()=>{
+    if(!isActive()||grab||rescue.mine()||rescue.carried()||!bike.allows('jump'))return;
+    if(world2?.climbing)world2.letGo();else if(!flying&&!airborne)jumpRequested=true;
+  };
+  const field=createFieldHud(container,settings,coarse&&WORLD_V2,{
+    map:()=>islandMap?.toggle(),inventory:()=>inventory?.toggle(),menu:()=>admin.show(),mark:markSpot,
+    jump,bell:ringBell,pebble:toss,breath:on=>finger('breath',on),crouch:on=>finger('crouch',on),leave:dismountBike,
+  });
+  audio.onCreatureCue=(kind,at)=>field.heard(kind,at.x-player.x,at.z-player.z,yaw);
+  const groundSound=(at:{x:number;y?:number;z:number})=>landingMaterial(collisions,!!world2?.indoors(at),at);
+  const offFeedback=world2?.objectives.subscribe(e=>{
+    pace?.event(e);
+    if(e.type==='picked-up'){
+      if(e.kind==='belt')audio.prepareEngine('pump');
+      if(e.kind==='jerry')audio.prepareEngine('generator');
+      if(e.kind==='patch'||e.kind==='cord')audio.prepareEngine('outboard');
+    }
+    if(e.type==='outboard')audio.generatorPull(world2.stations.targets.stern,e.pull===3,e.pull,'outboard');
+    if(e.type==='case-opened'){
+      const at=world2.interaction.position('case:'+e.site);
+      if(at&&at.distanceToSquared(camera.position)<38*38)audio.foley('case',at);
+      mapAt=-Infinity;
+      const pouch=channel.ids.length>1&&world2.interaction.position('aid:'+e.site)&&!rescue.state().claimed.includes(e.site);
+      if(e.player===channel.me)field.note(e.found?'Found · '+GEAR[e.found]:pouch?'Found · First-aid pouch'+(e.note?'\n'+e.note:''):e.note?'Packing slip · '+e.note:'Empty case',e.note?5:1.75);
+      return;
+    }
+    if(e.type==='rescue-bell'){
+      if(!e.quiet){
+        const at=world2.interaction.position('pickup:cord');
+        if(at)audio.foley('rescue-bell',at);
+        field.note('Rescue bell · move away from the sound',3.6);
+      }else if(e.player===channel.me)field.note('Cord free · bell muffled');
+      return;
+    }
+    if(e.type==='drained'){field.note('The pump fell silent · gallery drained');return;}
+    if(e.type==='helicopter-left'){field.note(canCallRescue(absHours())?'Rescue missed · radio again at the relay hut':'Last flight gone · try the boat or the mine',5);return;}
+    if(e.type==='helicopter-circling'){field.note('They need the lights · now');return;}
+    if(e.type==='helicopter-landed'){field.note('Coming in · board after touchdown');return;}
+    // Play replicated gear from the hiker who actually handled it. A dropped
+    // part strikes the ground where it came to rest, even for the local player.
+    if(e.type==='pad-lights'){
+      const at=world2.interaction.position('pad:switch');
+      if(at)audio.gearCue(e.type,undefined,at);
+      return;
+    }
+    if(!('player' in e))return;
+    const local=e.player===world2.localPlayer;
+    const peer=!local&&e.player?party?.others.get(e.player):undefined;
+    if(local||peer){
+      const at=peer?{x:peer.x,y:peer.y+(peer.crouch?.65:1),z:peer.z}:undefined;
+      switch(e.type){
+        case 'dropped':{
+          const place=e.at??peer??player;
+          audio.gearCue(e.type,e.kind,place,groundSound(place));break;
+        }
+        case 'picked-up':case 'banked':case 'withdrawn':
+          audio.gearCue(e.type,e.kind,at);break;
+        case 'fitted':case 'pad-fitted':
+          audio.gearCue(e.type,e.part,at);break;
+        case 'moved':case 'signal-sent':case 'generator-stopped':case 'pump-started':
+        case 'refueled':case 'pad-refueled':case 'fuse-inserted':
+          audio.gearCue(e.type,undefined,at);break;
+      }
+    }
+    if(!local)return;
+    mapAt=-Infinity;
+    if(e.type==='picked-up'){
+      field.note(e.kind==='backpack'?(coarse?'Pack secured · Map for escape plans':`[I] Backpack   ·   [${keyLabel(settings.bindings.map)}] Escape plans`):`${GEAR[e.kind]} · ${e.to==='hand'?'left hand':'packed'}${coarse?'':'   [I]'}`);
+    }else if(e.type==='fitted'||e.type==='pad-fitted'||e.type==='fuse-inserted'){
+      field.note(e.type==='fuse-inserted'?`Fuse fitted · ${e.inserted} / 3`:GEAR[e.part]+' fitted');
+    }else if(e.type==='pump-started'){field.note('Pump running · leave before it gets here');}
+    else if(e.type==='generator-pull'&&!e.caught)field.note('No ignition · pull again',1);
+    else if(e.type==='refused'&&e.reason==='hands-full')field.note(coarse?'Drop what you carry':`[${keyLabel(settings.bindings.drop)}] Drop · [I] Backpack`);
+    else if(e.type==='refused'&&e.reason==='no-ground')field.note('No clear ground · move to drop');
+  });
   const touches=new Map<number,{x:number,y:number,startX:number,startY:number,side:'move'|'look'}>();
   const touchMove=new THREE.Vector2();
   // On touch there is no sprint key: a push on the stick of at least this many pixels asks to sprint (stamina permitting), a lighter one walks.
@@ -444,12 +673,14 @@ export async function createGame(container:HTMLElement,hud?:LoadingHud):Promise<
   const temp=new THREE.Vector3();
   // Dev measurement only (window.__SILENCE__.perf): run the simulation as if the player were playing, with scripted keys and, optionally, the creature.
   let benchActive=false,benchCreature=false;const benchHeld=new Set<Action>(),perfHidden:THREE.Object3D[]=[];
-  const isActive=()=>!loading && (benchActive||!document.hidden) && !admin.open;
+  const isActive=()=>!loading && (entered||benchActive) && (benchActive||!document.hidden) && !admin.open && !world2?.ended&&!party?.waiting;
 
   const held=(action:Action)=>(import.meta.env.DEV&&benchHeld.has(action))||keys.has(settings.bindings[action])||(settings.bindings[action]==='ShiftLeft'&&keys.has('ShiftRight'))||(settings.bindings[action]==='ControlLeft'&&keys.has('ControlRight'));
   const start=(touch=false)=>{
-    if(admin.open)return;
+    if(!entered||admin.open||reading||mapOpen||inventoryOpen||gameRun.over)return;
     void audio.start();
+    const output=audio.outputs;
+    if(output){world2?.debug.runAudio.attach(output.context,output.ambience);bikeAudio.attach(output.context,output.effects);}
     void audio.resume();
     renderer.domElement.focus({preventScroll:true});
     if(!touch && !coarse && !pointerLockPending && document.pointerLockElement!==renderer.domElement){
@@ -463,28 +694,34 @@ export async function createGame(container:HTMLElement,hud?:LoadingHud):Promise<
   const mouseDown=(e:MouseEvent)=>{if(e.button!==0||admin.open||inventoryOpen||performance.now()-lastTouch<700)return;if(isActive())mouseTap.begin(performance.now());else mouseTap.cancel();drag=true;mouseX=e.clientX;mouseY=e.clientY;start();};
   const mouseUp=(e:MouseEvent)=>{if(e.button===0&&drag&&isActive()&&mouseTap.end(performance.now())&&interact())shadowDirty=true;drag=false;};
   const mouseMove=(e:MouseEvent)=>{
-    if(admin.open||grab)return;
+    if(admin.open||(grab&&(!taken||taken===channel.me||grab.respawned||grab.kind!=='caught'))||!isActive())return;
     if(drag)mouseTap.move(document.pointerLockElement===renderer.domElement?Math.hypot(e.movementX,e.movementY):Math.hypot(e.clientX-mouseX,e.clientY-mouseY));
     if(document.pointerLockElement===renderer.domElement){yaw-=e.movementX*.00165*settings.sensitivity;pitch-=e.movementY*.00165*settings.sensitivity;}
     else if(drag){yaw-=(e.clientX-mouseX)*.003*settings.sensitivity;pitch-=(e.clientY-mouseY)*.003*settings.sensitivity;}
     mouseX=e.clientX;mouseY=e.clientY;pitch=THREE.MathUtils.clamp(pitch,-1.28,1.32);
   };
   const keyDown=(e:KeyboardEvent)=>{
+    if(!entered||reading||world2?.ended)return;
     if(e.code==='Escape'&&e.repeat)return;
     if((e.code==='F2'||e.code==='Backquote')&&!e.repeat){e.preventDefault();admin.show('developer');return;}
     if(admin.open){if(e.code==='Escape'){e.preventDefault();admin.close();}return;}
     if(['KeyW','KeyA','KeyS','KeyD','ArrowUp','ArrowDown','ArrowLeft','ArrowRight','ShiftLeft','ShiftRight','ControlLeft','ControlRight','KeyF','Space'].includes(e.code))e.preventDefault();
     if(e.code==='Escape'&&!e.repeat&&(inventoryOpen||mapOpen)){e.preventDefault();inventory?.close();islandMap?.close();return;}
+    if(mapOpen){e.preventDefault();if(!e.repeat&&!islandMap?.shortcut(e.code)&&e.code===settings.bindings.map)islandMap?.close();return;}
+    if(inventoryOpen){if(e.code===INVENTORY_KEY&&!e.repeat)inventory?.close();return;}
     if(e.code==='Escape'&&!e.repeat){e.preventDefault();admin.show();return;}
+    if(rescue.mine()?.carrier)return;
     if(Object.values(settings.bindings).includes(e.code))e.preventDefault();
     keys.add(e.code);
     if(e.code===settings.bindings.interact&&!e.repeat){start();if(bike.mounted){if(isActive()&&!grab)dismountBike();}else if(isActive()&&interact(true))shadowDirty=true;}
     if(e.code===settings.bindings.bell&&!e.repeat&&isActive()&&!grab&&bike.mounted)ringBell();
-    if(e.code===settings.bindings.rise&&!e.repeat&&isActive()&&!grab&&bike.allows('jump')){if(world2?.climbing)world2.letGo();else if(!flying&&!airborne)jumpRequested=true;}
-    if(e.code===settings.bindings.drop&&!e.repeat&&isActive()&&!grab&&world2?.drop())shadowDirty=true;
+    if(e.code===settings.bindings.lure&&!e.repeat)toss();
+    if(e.code===settings.bindings.ping&&!e.repeat)markSpot();
+    if(e.code===settings.bindings.rise&&!e.repeat)jump();
+    if(e.code===settings.bindings.drop&&!e.repeat&&isActive()&&!grab&&!rescue.mine()&&(rescue.carry()||world2?.drop()))shadowDirty=true;
     if(e.code===settings.bindings.map&&!e.repeat&&isActive()&&!grab){e.preventDefault();islandMap?.toggle();}
     if(e.code===OBJECTIVE_KEY&&!e.repeat&&isActive()&&!grab&&!Object.values(settings.bindings).includes(e.code))objectiveHud?.toggle();
-    if(e.code===INVENTORY_KEY&&!e.repeat&&isActive()&&!grab&&!Object.values(settings.bindings).includes(e.code)){e.preventDefault();inventory?.toggle();}
+    if(e.code===INVENTORY_KEY&&!e.repeat&&isActive()&&!grab&&!rescue.mine()&&!rescue.carried()&&!Object.values(settings.bindings).includes(e.code)){e.preventDefault();inventory?.toggle();}
     if(e.code===PERF_OVERLAY_KEY&&!e.repeat&&!Object.values(settings.bindings).includes(e.code)){settings.perfOverlay=!settings.perfOverlay;saveSettings();}
     if(e.code===settings.bindings.fullscreen && !loading && !e.repeat){
       if(!document.fullscreenElement)void container.requestFullscreen?.().catch(()=>{});
@@ -507,13 +744,13 @@ export async function createGame(container:HTMLElement,hud?:LoadingHud):Promise<
     }else if(pointerWasLocked){
       pointerWasLocked=false;
       // Let go of on purpose, for the backpack: not a pause.
-      if(inventoryOpen||mapOpen)return;
+      if(inventoryOpen||mapOpen||reading||world2?.ended)return;
       // Chrome can consume Escape while releasing the mouse, without a keydown.
       admin.show();
     }
   };
   const touchStart=(e:TouchEvent)=>{
-    if(admin.open)return;
+    if(admin.open||inventoryOpen||mapOpen||reading||grab||rescue.mine()?.carrier||!isActive())return;
     const canInteract=isActive();e.preventDefault();lastTouch=performance.now();start(true);
     if(canInteract&&touches.size===0&&e.changedTouches.length===1){touchTap.begin(performance.now());touchTapId=e.changedTouches[0].identifier;}else{touchTap.cancel();touchTapId=undefined;}
     // Portrait is preferred where the browser supports orientation locking.
@@ -560,6 +797,12 @@ export async function createGame(container:HTMLElement,hud?:LoadingHud):Promise<
   renderer.domElement.addEventListener('touchmove',touchUpdate,{passive:false});
   renderer.domElement.addEventListener('touchend',touchEnd);renderer.domElement.addEventListener('touchcancel',touchEnd);
   const teleport=(x:number,z:number)=>{player.set(x,heightAt(x,z)+(flying?5:0),z);velocity.set(0,0,0);jumpVelocity=0;airborne=false;jumpRequested=false;};
+  function placeAtHome(){
+    const at=world2?.wakePoint(channel.slot)??startPoint;
+    teleport(at.x,at.z);if(!flying)player.y=characterSupportAt(player.x,player.z,player.y+.5,heightAt,collisions);
+    handPose.bodyYaw=lastYaw=yaw=at.yaw;pitch=-.08;lastFoot.copy(player);steps.reset();
+  }
+  let guestPlaced=false;
   const admin=createAdmin(container,{
     settings,volumeChanged:()=>audio.setVolumes(settings),listening:(on)=>audio.listen(on),settingsChanged:()=>{try{localStorage.setItem('silence-settings',JSON.stringify(settings));}catch{}diagnosticRatio=undefined;resize();filterTextures();},
     getState:()=>({hours,day:gameRun.day,cycleSpeed,flying,position:player.toArray(),fps:Math.round(1000/frameAverage),solids:collisions.stats().solids}),
@@ -576,6 +819,128 @@ export async function createGame(container:HTMLElement,hud?:LoadingHud):Promise<
       }else start(coarse);
     },
   });
+  const support=(x:number,z:number,y:number)=>characterSupportAt(x,z,y,movementGround,collisions,.05);
+  const crew=createCrew(scene,bikeView,world2?.debug.stations.boat,support);
+  const wearer=createBodyCam(scene,support),firstAid=createFirstAidHands(scene,camera),patient=new THREE.Vector3();
+  const capture=createCaptureScene({scene,camera,world:collisions,support,groundSound,crew,encounters,audio,torch:flashlight.light});
+  const peerPosition=new THREE.Vector3(),peerForward=new THREE.Vector3(),orbitHead=new THREE.Vector3();
+  const cm=(n:number)=>Math.round(n*100)/100;
+  const pose=():Pose=>({x:player.x,y:player.y,z:player.z,yaw,pitch,crouch:cameraHeight<1.38,torch:flashlight.active&&!rescue.mine(),torchOwned:flashlight.owned||undefined,breath:breathHeldNow,bike:bike.mounted,
+    parked:channel.online&&!bike.mounted&&bikeView?.loaded?{x:cm(bike.position.x),y:cm(bikeView.root.position.y),z:cm(bike.position.z),
+      yaw:cm(bikeView.yaw),slope:cm(bikeView.root.rotation.x),loaded:bike.loadKind?true:undefined}:undefined,
+    riding:bike.mounted&&bikeView?{heading:bike.heading,slope:bikeView.root.rotation.x,lean:bikeView.lean,wheel:bikeView.wheelAngle,crank:bikeView.crankAngle,steer:bikeView.steer}:undefined});
+  const rescue:ReturnType<typeof createFieldRescue>=createFieldRescue({
+    scene,crew,support,collisions,channel,audio,world:world2,settings,container,ground:movementGround,water:riverSurfaceAt,
+    pose:id=>id===channel.me?pose():party?.others.get(id),now:()=>elapsed,send:r=>party?.requestRescue(r),
+    note:(text,seconds)=>field.note(text,seconds),
+    restored(id,at){
+      if(id===channel.me){
+        clearInput();world2?.letGo();teleport(at.x,at.z);player.y=at.y;
+        lastFoot.copy(player);steps.reset();breathHold.reset();pitch=-.12;
+        blinkUntil=performance.now()+400;shadowDirty=true;
+      }else{
+        const peer=party?.others.get(id);
+        if(peer)Object.assign(peer,{x:at.x,y:at.y,z:at.z,bike:false,breath:false});
+      }
+    },
+  });
+  const waitingForHelp=()=>!!rescue.mine();
+  const standing=new Map<string,Pose>();
+  const guestSound=(n:Sound)=>{
+    if(Math.hypot(n.x-player.x,n.z-player.z)>Math.max(28,n.loudness*100))return;
+    const hiker=n.hiker?party?.others.get(n.hiker):undefined;
+    const feet=hiker&&n.source!=='stone'?hiker.y:surveyHeightAt(n.x,n.z);
+    const at={x:n.x,y:feet+.22,z:n.z};
+    if(n.source==='gasp'){at.y=feet+(hiker?.crouch ? .94 : 1.55);audio.gasp(at);}
+    else if(n.source==='flashlight'){at.y+=.97;audio.flashlightClick(at);}
+    else if(n.source==='landing')audio.foley('landing',at,groundSound({x:n.x,y:feet,z:n.z}));
+    else if(n.source==='stone'||n.source==='water'||n.source==='bicycle'||n.source==='ladder')audio.foley(n.source,at);
+    else if(n.source==='footstep')audio.hikerStep(at,n.loudness,!!(hiker&&world2?.indoors(hiker)));
+    else if(n.source==='door'){at.y+=.78;audio.foley('door',at);}
+    else if(n.source==='bell'){at.y+=.84;bikeAudio.bell(Math.random,at);}
+  };
+  const inviteButton=document.createElement('button');inviteButton.textContent='Copy room link';inviteButton.hidden=true;
+  container.querySelector('.silence-admin header')?.appendChild(inviteButton);
+  inviteButton.onclick=async()=>{try{await navigator.clipboard.writeText(channel.url);inviteButton.textContent='Link copied';}
+    catch{window.prompt('Copy the room link',channel.url);}};
+  const waiting=document.createElement('div');waiting.style.cssText='display:none;position:absolute;inset:0;place-items:center;pointer-events:none;background:#07110f99;z-index:5;color:#e3ddca;font:12px monospace;letter-spacing:.13em;text-transform:uppercase';
+  waiting.textContent='Waiting for the host';container.appendChild(waiting);
+  if(world2)party=createPartyGame(channel,world2,{
+    pose,heard:hear,remoteSound:guestSound,note:text=>field.note(text),
+    attending:()=>rescue.attending,incapacitatedAt:id=>{const d=rescue.host.fallen(id);return d&&rescue.location(d);},
+    intent(id,serial,request,receipt){
+      if(channel.ids.length<2||grab)return;
+      if(request)rescue.host.request(id,request);
+      rescue.host.attend(id,serial,elapsed,receipt);
+    },
+    host:()=>({run:gameRun.state(),hours,elapsed,body:encounters.snapshot(),wake:wakeCount,capture:capture.snapshot(),taken:grab?.kind==='caught'&&!grab.respawned?taken:undefined,
+      rescue:rescue.state(),paused:!entered||admin.open||document.hidden}),
+    receive:s=>{
+      gameRun.restore(s.run);hours=s.hours;
+      // Interpolate the animation clock between packets. A frozen tab still catches up in one frame.
+      if(remoteWake===undefined||s.paused||Math.abs(elapsed-s.elapsed)>.22)elapsed=s.elapsed;
+      if(s.rescue)rescue.receive(s.rescue);
+      if(s.run.status==='lost')beginLost();
+      else if(s.run.status==='running'){
+        if(s.taken&&!grab){taken=s.taken;beginGrab(s.body.cause,s.capture);}
+        if(s.capture&&grab?.kind==='caught'&&!grab.respawned)grab.t=catchUp(grab.t,s.capture.seconds);
+        if(!s.taken&&grab?.kind==='caught'&&!grab.respawned&&remoteWake===s.wake)finishCapture();
+        // A tab may have missed the entire catch. Rejoin the team at the bed once, without
+        // replaying an attack at the location the Listener has since left.
+        if(remoteWake!==undefined&&remoteWake!==s.wake){
+          if(!grab){taken=undefined;startScene('caught',GRAB.respawn);}
+          if(grab?.kind==='caught'&&!grab.respawned){
+            grab.t=GRAB.respawn;grab.respawned=true;wake(performance.now());
+          }
+        }
+      }
+      remoteWake=s.wake;
+    },
+    roster:()=>{
+      // We only know our colour and starting place once the room has accepted
+      // the invitation. A reconnect on this page keeps our current position.
+      if(channel.guest&&channel.slot>0&&!guestPlaced){placeAtHome();guestPlaced=true;}
+      rescue.roster();
+      seatBike();crew.identify(channel.online?channel.slot:undefined);
+      arrival?.roster();inviteButton.hidden=!channel.hosting;
+      if(channel.guest||channel.ids.length>1)field.note(`First aid shared · [${keyLabel(settings.bindings.ping)}] Mark a spot`,5);
+    },
+    disconnected:reason=>{
+      if(channel.guest){
+        rescue.reset();finishCapture();
+        entered=false;clearInput();void audio.suspend();pointerWasLocked=false;
+        if(document.pointerLockElement===renderer.domElement)document.exitPointerLock();
+      }else field.note('Relay disconnected · continuing solo');
+      inviteButton.hidden=true;arrival?.disconnected(reason);
+    },
+  });
+  /** All sounds go to one brain. For touch, breath and door reach use the closest eligible hiker.
+   * Everybody's beam and view still count, including a friend covering a retreat. */
+  const hunt=(dt:number,darkness:number,crouch:boolean,sprinting:boolean,inWater:boolean,climbing:boolean)=>{
+    const input=senses(dt,crouch,sprinting,inWater,climbing);
+    if(rescue.host.protected(channel.me,elapsed)){input.untouchable=true;input.flashlightOn=false;}
+    let subject=player,heading=forward,id=channel.me;
+    if(party&&party.others.size){
+      const down=rescue.state().down;
+      if(down.length){
+        standing.clear();
+        for(const [key,p] of party.others)if(!rescue.host.fallen(key))standing.set(key,p);
+      }
+      input.others=down.length?standing:party.others;
+      let closest=input.untouchable?Infinity:encounters.hikerScore(id,player,breathHeldNow,crouch);
+      for(const [key,p] of input.others){
+        if(rescue.host.protected(key,elapsed))continue;
+        const dist=encounters.hikerScore(key,p,p.breath,p.crouch);
+        if(grab ? taken!==key : dist>=closest||sheltered(p))continue;
+        closest=dist;id=key;subject=peerPosition.set(p.x,p.y,p.z);
+        heading=peerForward.set(-Math.sin(p.yaw)*Math.cos(p.pitch),Math.sin(p.pitch),-Math.cos(p.yaw)*Math.cos(p.pitch));
+        Object.assign(input,{vx:0,vz:0,crouching:p.crouch,breathHeld:p.breath,indoors:world2?.indoors(p),untouchable:!!grab||gameRun.over});
+      }
+    }
+    input.hiker=id;
+    encounters.update(dt,elapsed,subject,heading,darkness,hours,input);lastFoot.copy(player);
+    if(encounters.takeStrike()){taken=id;beginGrab();}
+  };
   densityChanged();
   let frame=0;
   let filtered=new WeakMap<THREE.Texture,number>(),filteredAt=-1;const anisotropy=renderer.capabilities.getMaxAnisotropy();
@@ -595,14 +960,14 @@ export async function createGame(container:HTMLElement,hud?:LoadingHud):Promise<
   function filterTextures(){
     // A texture shared by two kinds of material keeps the higher of the two; a change of the setting starts over.
     if(filteredAt!==settings.anisotropy){filtered=new WeakMap();filteredAt=settings.anisotropy;}
-    scene.traverse(o=>{if(!(o instanceof THREE.Mesh))return;for(const material of Array.isArray(o.material)?o.material:[o.material]){const af=filterFor(material);for(const value of Object.values(material))if(value instanceof THREE.Texture&&!value.isRenderTargetTexture&&value.image?.width>0&&value.image?.complete!==false&&(filtered.get(value)??-1)<af){filtered.set(value,af);value.anisotropy=af;value.needsUpdate=true;}}});}
+    scene.traverse(o=>{if(!(o instanceof THREE.Mesh))return;for(const material of Array.isArray(o.material)?o.material:[o.material]){const af=filterFor(material);for(const value of Object.values(material))if(value instanceof THREE.Texture&&!value.isRenderTargetTexture&&value.image?.width>0&&value.image?.complete!==false&&(filtered.get(value)??-1)<af){filtered.set(value,af);if(value.anisotropy!==af){value.anisotropy=af;value.needsUpdate=true;}}}});}
   // Props stream in with textures of up to 4096 px and their own shader programs. pois.ts hands each model to this queue as it arrives; one
   // texture or one light state's programs is built per step, with a pause that grows with the cost of the last step (game/render/gpu/gpu-warmup.ts).
   // The light states the warm-ups cover: whatever changes the scene's light count, torch on or off and the street lamps lit or not.
   // With a steady torch (flashlight.ts) only the lamps do: half the programs to compile, and switching the torch on swaps none.
   const steadyTorch=perfOn('steadyTorchLight'),torchStates=steadyTorch?1:2;
   const torchOnIn=(state:number)=>steadyTorch||state%2===1,lampsLitIn=(state:number)=>state>=torchStates;
-  const lampStates=()=>torchStates*(world2?.debug.streetLights.count?2:1),slicer=createTextureSlicer(renderer),shadowPrograms=createShadowProgramWarmer(renderer),lightSync=new THREE.Object3D();
+  const lampStates=()=>torchStates*(!perfOn('steadyStreetLights')&&world2?.debug.streetLights.count?2:1),slicer=createTextureSlicer(renderer),shadowPrograms=createShadowProgramWarmer(renderer),lightSync=new THREE.Object3D();
   // Shader programs where the GPU compiles them off the page's thread (KHR_parallel_shader_compile: ANGLE offers it on Direct3D 11 and
   // on Metal). three.js links a program when a draw first needs it and that draw then waits for the compiler. On Direct3D 11 that is
   // 0.85 s a program on average and up to 13 s for the largest, one after another, with the page and Chrome's whole GPU process stalled
@@ -627,15 +992,28 @@ export async function createGame(container:HTMLElement,hud?:LoadingHud):Promise<
   }
   const linking=new WeakMap<THREE.Object3D,{state:number;programs:(Program|undefined)[]}>();
   let programScan=-Infinity,linkedFor=-2;
+  const uploaded=new WeakMap<THREE.Source,number>(),budgetUploads=perfOn('loadBudget');
+  let frameTexels=0,sceneQueued=false;
   const gpuWarmup=createGpuWarmup({
     states:lampStates(),
     upload:(t,urgent)=>{
       if(!(t.image?.width>0)||t.image?.complete===false)return 'wait';
       // A streamed prop's texture: the filtering pass above settles its final quality once the model is in the scene.
       const af=Math.min(anisotropy,settings.anisotropy,perfOn('filterPolicy')?device.policy.solidAnisotropy:16);
-      if(!filtered.has(t)){filtered.set(t,af);t.anisotropy=af;t.needsUpdate=true;}
-      if(!perfOn('slicedUpload')){renderer.initTexture(t);return 'done';}
-      return slicer.upload(t,urgent);
+      if(!filtered.has(t)){filtered.set(t,af);if(t.anisotropy!==af){t.anisotropy=af;t.needsUpdate=true;}}
+      // Reusing a shared material should not copy each tile of its atlas from the CPU again.
+      // initTexture still registers each view with three.js, including views with different samplers.
+      if(budgetUploads&&uploaded.get(t.source)===t.source.version){renderer.initTexture(t);return 'done';}
+      if(loading&&budgetUploads){
+        const pixels=t.image.width*t.image.height;
+        if(frameTexels&&frameTexels+pixels>8*1024*1024)return 'wait';
+        frameTexels+=pixels;
+      }else if(perfOn('slicedUpload')){
+        const status=slicer.upload(t,urgent);
+        if(status==='done')uploaded.set(t.source,t.source.version);
+        return status;
+      }
+      renderer.initTexture(t);uploaded.set(t.source,t.source.version);return 'done';
     },
     compile:(object,state)=>{
       // In play a streamed prop waits, hidden, until its programs have compiled, so its first draw does not stall on the compiler.
@@ -648,7 +1026,8 @@ export async function createGame(container:HTMLElement,hud?:LoadingHud):Promise<
     },
   });
   scene.userData.gpuWarmup=gpuWarmup;
-  const diagnostic={ready:true,position:player,elapsed:0,darkness:0,fps:60,drawCalls:0,triangles:0,active:false,
+  scene.userData.limitLod=(texture:THREE.Texture,min:number)=>limitLod(renderer,texture,min);
+  const diagnostic={ready:true,position:player,elapsed:0,darkness:0,fps:60,drawCalls:0,triangles:0,active:false,pace,audio,
     flashlightStatus(){return flashlight.inspect();},
     /** Dev: play one creature sound 4 m in front of the player. Names: screech, grab, hiss, stalk (clicks), knock, branch, breath, call, reveal. */
     hear(name:string){
@@ -700,7 +1079,12 @@ export async function createGame(container:HTMLElement,hud?:LoadingHud):Promise<
     /** Where its face is, for aiming the torch at it. */
     creatureHead(){return encounters.headPosition(new THREE.Vector3()).toArray();},
     /** Be taken now, as if it had reached you. */
-    die(){beginGrab();},
+    die(id=channel.me){
+      if(channel.guest||grab||rescue.host.fallen(id))return;
+      taken=channel.ids.includes(id)?id:channel.me;beginGrab();
+    },
+    capture(){return capture.inspect();},
+    rescue(){return structuredClone(rescue.state());},
     creatureStep(dt:number,time:number,speed:number){return encounters.previewStep(dt,time,speed);},
     setRatio(r:number){diagnosticRatio=r;pixelRatio=r;renderer.setPixelRatio(r);resize();},
     graphics(){const gl=renderer.getContext();return{device:describeDevice(device),policy:device.policy,timer:!!gl.getExtension('EXT_disjoint_timer_query_webgl2'),version:gl.getParameter(gl.VERSION),size:renderer.getDrawingBufferSize(new THREE.Vector2()).toArray(),memory:renderer.info.memory,anisotropy:Math.min(anisotropy,settings.anisotropy),settings:{...settings,bindings:undefined},shadowSize:sunShadow.size,antialias:settings.aa,pacing:'requestAnimationFrame'};},
@@ -749,19 +1133,22 @@ export async function createGame(container:HTMLElement,hud?:LoadingHud):Promise<
     /** Put a door at `open` (0..1 or true/false) at once, or pass animate=true to swing it; `id` may be just the placement id. */
     setDoor(id:string,open:number|boolean,animate=false){return world2?world2.debug.doors.set(id,open,animate):false;},
     /** Run one whole engine frame now (sky, forest and colliders, drawing): a hidden tab may not run frames at all. */
-    snap(){cancelAnimationFrame(raf);last=performance.now()-16;animate(performance.now());return camera.position.toArray();},
+    snap(){
+      cancelAnimationFrame(raf);last=performance.now()-16;stepping=true;
+      try{animate(performance.now());return camera.position.toArray();}finally{stepping=false;}
+    },
     /** Dev measurement (game/dev/perf-probe.ts, game/core/perf-flags.ts). drive() runs the real simulation without a focused tab; hold() presses scripted keys; start()/stop() record one row per frame. */
     perf:{
       gpuTimer:!!probe?.gpuTimer,
       /** Changes whenever the game is rebuilt (a hot update remounts it without reloading the page); a measurement is only valid if it did not change. */
       instance:Math.round(performance.now()*1000),
-      drive(on:boolean,creature=false){benchActive=on;benchCreature=creature;if(!on)benchHeld.clear();},
+      drive(on:boolean,creature=false){benchActive=on;benchCreature=creature;if(on){arrival?.hide();entered=true;}if(!on)benchHeld.clear();},
       hold(...actions:Action[]){benchHeld.clear();for(const a of actions)benchHeld.add(a);},
       start(){probe?.start();},stop(){return probe?.stop()??[];},
       switches:perfSwitches,on:perfOn,
       setSpeed(speed:number){cycleSpeed=speed;},
       /** True once nothing is still streaming in: loading done, no asset in flight, terrain chunks cut, props loaded. */
-      settled(){return !loading&&pendingAssets===0&&terrain.streamingStats.pendingChunks===0&&(world2?world2.debug.pois.ready():true)&&!!scene.getObjectByName('Photographic forest understory')?.userData.ready&&gpuWarmup.pending===0;},
+      settled(){return !loading&&forest.ready&&pendingAssets===0&&terrain.streamingStats.pendingChunks===0&&(world2?world2.debug.pois.ready():true)&&!!scene.getObjectByName('Photographic forest understory')?.userData.ready&&gpuWarmup.pending===0;},
       /** Ablation for measurement: hide every named object matching the regex (a vegetation rebuild may bring sectors back), and put them back. */
       hide(pattern:string){const re=new RegExp(pattern,'i'),found:THREE.Object3D[]=[];scene.traverse(o=>{if(o.visible&&o.name&&re.test(o.name)&&!(o as THREE.Light).isLight)found.push(o);});for(const o of found){o.visible=false;perfHidden.push(o);}return found.length;},
       unhide(){for(const o of perfHidden)o.visible=true;perfHidden.length=0;},
@@ -805,6 +1192,33 @@ export async function createGame(container:HTMLElement,hud?:LoadingHud):Promise<
   if(import.meta.env.DEV)(window as unknown as {__SILENCE__:typeof diagnostic}).__SILENCE__=diagnostic;
 
   if(import.meta.env.DEV&&world2)(window as unknown as {__WORLD__:typeof world2.debug}).__WORLD__=world2.debug;
+  let stepping=false;
+  const testPage=window as Window&{render_game_to_text?:()=>string;advanceTime?:(ms:number)=>void};
+  if(import.meta.env.DEV){
+    testPage.render_game_to_text=()=>{
+      const focus=world2?.interaction.focused,body=party?.snapshot?.body??encounters.snapshot();
+      const state=world2?.objectiveState;
+      return JSON.stringify({
+        mode:loading?'loading':!entered?'arrival':gameRun.over?gameRun.status:admin.open?'pause':party?.waiting?'waiting':
+          grab?.kind??(mapOpen?'map':inventoryOpen?'pack':reading?'board':waitingForHelp()?'down':rescue.carried()?'carrying':'play'),
+        coordinates:'metres, +x east, -z north, y up, yaw zero toward -z',seed:WORLD_SEED,day:gameRun.day,hours,elapsed,
+        player:{...pose(),speed:lastSpeed,velocity:velocity.toArray(),airborne,climbing:world2?.climbing,stamina:stamina.state,
+          breath:breathHold.state,pebble:pebble.cooling,torch:flashlight.inspect(),inventory:world2?.inventory()},
+        crew:party?[...party.others]:[],mark:party?.mark,route,guide,feedback:field.message,
+        rescue:channel.ids.length>1?rescue.state():undefined,
+        focus:focus?{id:focus.id,text:world2?.interaction.text,progress:world2?.interaction.progress}:undefined,
+        nearby:world2?.interaction.entries().filter(e=>e.enabled&&e.position.distanceTo(player)<9).map(e=>[e.id,e.position.toArray()]),
+        listener:body.visible?body:undefined,repairs:state?.repairs,helicopter:state?.helicopter,pad:state?.pad,generator:state?.generator,
+      },(_,v)=>typeof v==='number'?Math.round(v*1000)/1000:v);
+    };
+    testPage.advanceTime=(ms:number)=>{
+      if(disposed||loading||!Number.isFinite(ms)||ms<=0)return;
+      const count=Math.ceil(ms/(1000/60));
+      stepping=true;
+      try{for(let i=0;i<count;i++){cancelAnimationFrame(raf);animate(last+ms/count);}}
+      finally{stepping=false;last=performance.now();}
+    };
+  }
   // Dev-only creature review stage: open the game with ?spider-lab.
   let spiderLab:Awaited<ReturnType<typeof import('../dev/spider-lab')['createSpiderLab']>>|undefined;
   if(import.meta.env.DEV&&new URLSearchParams(location.search).has('spider-lab'))void import('../dev/spider-lab').then(m=>{
@@ -817,8 +1231,8 @@ export async function createGame(container:HTMLElement,hud?:LoadingHud):Promise<
   // so neither picking the torch up nor the first dusk ever compiles anything mid-game.
   // Every texture a material in the scene (or a shader uniform) holds goes to the GPU now, behind the veil: the river's normal and foam
   // maps, the understory atlases, the creature's skin. Each is 50-100 ms in the frame it would otherwise be first drawn.
-  function uploadSceneTextures(){
-    const seen=new Set<THREE.Texture>();
+  function uploadSceneTextures(queued=false){
+    const seen=new Set<THREE.Texture>(),pending:THREE.Texture[]=[];
     const add=(value:unknown)=>{
       const t=value as THREE.Texture|undefined;
       if(!t?.isTexture||seen.has(t))return;seen.add(t);
@@ -826,7 +1240,7 @@ export async function createGame(container:HTMLElement,hud?:LoadingHud):Promise<
       if(d.isRenderTargetTexture||d.isDepthTexture||d.isCubeTexture||d.isData3DTexture||d.isCompressedTexture)return;
       if(!(t.image?.width>0)||t.image?.complete===false)return;
       if((renderer.properties.get(t) as {__webglTexture?:unknown}).__webglTexture)return;
-      renderer.initTexture(t);
+      if(queued){filtered.set(t,t.anisotropy);pending.push(t);}else renderer.initTexture(t);
     };
     scene.traverse(o=>{
       const m=(o as THREE.Mesh).material as THREE.Material|THREE.Material[]|undefined;if(!m)return;
@@ -835,8 +1249,9 @@ export async function createGame(container:HTMLElement,hud?:LoadingHud):Promise<
         const uniforms=(material as THREE.ShaderMaterial).uniforms;if(uniforms)for(const key of Object.keys(uniforms))add(uniforms[key]?.value);
       }
     });
+    if(pending.length)gpuWarmup.add({label:'scene',textures:pending});
   }
-  const warmupTotal=()=>torchStates*(perfOn('lampWarmup')&&world2?.debug.streetLights.count?2:1);
+  const warmupTotal=()=>perfOn('lampWarmup')?lampStates():torchStates;
   function warmupRender(darkness:number){
     // Draw the rig and its depth material with every light configuration while
     // the loading veil still covers the canvas. A compile alone would leave
@@ -845,6 +1260,7 @@ export async function createGame(container:HTMLElement,hud?:LoadingHud):Promise<
     const light=flashlight.light,wasVisible=creature.visible,beamWasVisible=light.visible,intensityWas=light.intensity,flashWas=scene.userData.flashlight;
     const listener=scene.getObjectByName('The Listener'),listenerWasVisible=listener?.visible;
     if(listener)listener.visible=true;
+    const restoreHands=flashlight.warmHands();
     creature.visible=true;light.visible=torchOnIn(warmupDraws);
     // The torch as it is when switched on: lit, and handed to the fog's beam (atmosphere.ts), so the beam's shadow-map and cookie reads
     // are first bound here and not on the night the player switches it on.
@@ -857,6 +1273,7 @@ export async function createGame(container:HTMLElement,hud?:LoadingHud):Promise<
     if(perfOn('warmupUnculled'))scene.traverse(o=>{if(o.frustumCulled){o.frustumCulled=false;culled.push(o);}});
     renderer.shadowMap.needsUpdate=true;sun.shadow.needsUpdate=true;light.shadow.needsUpdate=light.visible;
     try{atmosphere.render(elapsed,darkness);}finally{
+      restoreHands();
       for(const o of culled)o.frustumCulled=true;
       unlit?.();creature.visible=wasVisible;if(listener)listener.visible=!!listenerWasVisible;light.visible=beamWasVisible;light.intensity=intensityWas;scene.userData.flashlight=flashWas;shadowDirty=true;
     }
@@ -869,6 +1286,7 @@ export async function createGame(container:HTMLElement,hud?:LoadingHud):Promise<
     }
   }
 
+  const mayDraw=createFrameLimit();
   function animate(now:number){
     if(disposed)return;
     raf=requestAnimationFrame(animate);
@@ -876,14 +1294,19 @@ export async function createGame(container:HTMLElement,hud?:LoadingHud):Promise<
     // flat out (heat, fans, a laptop slowing itself down) and the time between frames swings with how busy the scene is.
     // Skipping a refresh when the last frame is younger than the limit allows gives an even 60 (or 120) instead. The
     // margin lets a frame that arrives a little early still be drawn. Measurements (perf.drive) are never held back.
-    if(settings.frameCap>0&&!benchActive&&now-last<1000/settings.frameCap*.85)return;
+    const idle=!loading&&!entered&&now-loadCompleteAt>3400;
+    const cap=benchActive?0:idle?8:settings.frameCap;
+    if(!stepping&&(perfOn('frameDeadlines')?!mayDraw(now,cap):cap>0&&now-last<1000/cap*.85))return;
     const frameDuration=now-last,startCPU=performance.now();
     if(probe)probe.marks.start=startCPU;
     // Never negative: after snap() (dev) or a long block the browser can hand the next frame a timestamp older than `last`, and a negative
     // step ran the clock, the fades and the camera's easing backwards (the camera left the world, measurements and stills went wrong).
     const rawDelta=Math.max(0,Math.min(frameDuration/1000,.1));last=now;
     if(benchmarking)return;
-    if(document.hidden)return;
+    if(document.hidden&&!stepping)return;
+    party?.tick(now,isActive()&&!grab);
+    if(world2?.finished){void audio.suspend();world2.debug.runAudio.update(0,{position:camera.position,forward},false);return;}
+    if(channel.guest)waiting.style.display=entered&&party?.waiting?'grid':'none';
     if(!loading&&admin.open){admin.update(now);return;}
     const dt=Math.min(rawDelta,.04);
     frameAverage=frameAverage*.98+rawDelta*1000*.02;
@@ -892,11 +1315,35 @@ export async function createGame(container:HTMLElement,hud?:LoadingHud):Promise<
     // The clock runs on through a catch (the run counts it) but stands still while a sleep fades out: the run has already moved to dawn.
     if(simulate){
       elapsed+=dt;
-      if(!grab||grab.kind==='caught'){hours=(hours+dt*cycleSpeed/60)%24;onRunEvents(gameRun.advance(hours));}
-      world2?.time(absHours());
+      // Shorten the first quiet morning. Timed repairs and any running machinery use the normal
+      // one-minute hour so an objective's displayed seconds always match play time.
+      const rate=world2?runClockRate(gameRun.day,hours,machines.size,world2.objectiveState.repairs.pulls,cycleSpeed):cycleSpeed;
+      if(!channel.guest&&(!grab||grab.kind==='caught')){hours=(hours+dt*rate/60)%24;onRunEvents(gameRun.advance(hours));}
+      if(!channel.guest)world2?.time(absHours());
+      if(!channel.guest&&world2&&!grab&&gameRun.day===1){
+        if(!warned&&elapsed>74){warned=true;field.note('It is blind. It follows sound.',4);}
+        if(!firstSearch&&(elapsed>=125||gameRun.phase==='night')){
+          firstSearch=true;
+          const lead=dayNoise.loudest();
+          if(lead&&(lead.sustained||lead.loudness>=NOISE.sprintStep)&&encounters.probe().behaviour==='asleep'){
+            encounters.alert(lead);
+          }
+        }
+      }
+      const hit=pebble.update(dt);
+      stone.visible=pebble.flying;
+      if(stone.visible)stone.position.copy(pebble.pos);
+      if(hit){
+        audio.foley('stone',hit);noise.emit({type:'noise',source:'stone',x:hit.x,z:hit.z,loudness:NOISE.alarm});
+        field.note('Pebble landed · listen for movement',1.45);
+      }
     }
     if(noticeUntil&&now>noticeUntil){notice.style.opacity='0';noticeUntil=0;}
     if(bannerUntil&&now>bannerUntil){banner.style.opacity='0';bannerUntil=0;}
+    if(!grab&&simulate&&!channel.guest&&rescue.host.step(elapsed,channel.ids)){
+      taken=rescue.state().down[0]?.id;
+      startScene('caught',GRAB.black);
+    }
     if(grab){
       if(simulate)grab.t+=dt;
       if(grab.kind==='lost'){
@@ -905,11 +1352,21 @@ export async function createGame(container:HTMLElement,hud?:LoadingHud):Promise<
         if(grab.t>8)newIsland();
       }else{
         const g=screenOf(grab);
-        if(g.respawn&&!grab.respawned){grab.respawned=true;wake(now);}
+        if(g.respawn&&!grab.respawned&&!channel.guest){
+          if(grab.kind==='caught'&&taken&&channel.ids.some(id=>id!==taken&&!rescue.host.fallen(id))&&
+              !rescue.host.fallen(taken))leaveHiker(taken);
+          else{grab.respawned=true;wake(now);}
+        }
         // A wake that was the lost run starts that scene at once; leave the screen to it.
-        const after=grab as Scene|undefined;if(after&&after.kind!=='lost'){blackout.style.opacity=String(g.black);card.style.opacity=String(g.card);if(g.done){grab=undefined;blackout.style.opacity=card.style.opacity='0';}}
+        const after=grab as Scene|undefined;
+        if(after&&after.kind!=='lost'){
+          const witness=taken&&taken!==channel.me&&!after.respawned;
+          blackout.style.opacity=String(witness?0:g.black);card.style.opacity=String(witness?0:g.card);
+          if(g.done&&after.respawned)finishCapture();
+        }
       }
     }
+    if(!grab&&blinkUntil){blackout.style.opacity=String(Math.max(0,(blinkUntil-now)/400));if(now>=blinkUntil)blinkUntil=0;}
     const skyState=sky.update(hours,player,elapsed),darkness=skyState.darkness;
     // One exposure everywhere (final-image.ts exposureOf); the room is lit to read at it instead: its daylight fill follows the sky.
     setRoomFill(1-darkness);
@@ -917,23 +1374,31 @@ export async function createGame(container:HTMLElement,hud?:LoadingHud):Promise<
     scene.userData.sunDirection=skyState.sunDirection;
     diagnostic.darkness=darkness;diagnostic.elapsed=elapsed;
     if(probe)probe.marks.sky=performance.now();
-    // Taken: no walking away.
-    if(bike.mounted&&(grab||flying))dismountBike();
-    const directionZ=grab?0:(held('forward')?1:0)-(held('back')?1:0)-touchMove.y;
-    const directionX=grab?0:(held('right')?1:0)-(held('left')?1:0)+touchMove.x;
-    const crouch=!grab&&!flying&&!world2?.climbing&&bike.allows('crouch')&&held('crouch');
+    const down=rescue.mine(),carrying=!!rescue.carried();
+    const helping=rescue.state().down.find(d=>d.help?.by===channel.me);
+    const watching=grab?.kind==='caught'&&taken&&taken!==channel.me&&!grab.respawned;
+    const locked=!!down||!!grab&&!watching;
+    if(bike.mounted&&(locked||flying))dismountBike();
+    if(down){
+      const at=rescue.location(down);
+      if(down.carrier&&mapOpen)islandMap?.close();
+      world2?.letGo();player.set(at.x,at.y,at.z);velocity.setScalar(0);jumpVelocity=0;airborne=false;
+    }
+    const directionZ=locked?0:(held('forward')?1:0)-(held('back')?1:0)-touchMove.y;
+    const directionX=locked?0:(held('right')?1:0)-(held('left')?1:0)+touchMove.x;
+    const crouch=!locked&&!carrying&&!flying&&!world2?.climbing&&bike.allows('crouch')&&(!!helping||held('crouch'));
     // Asked to sprint: the key, or on touch a firm push on the stick. Whether the player really sprints is up to the stamina model
     // (game/sim/player/stamina.ts): it needs breath, movement and no crouching, flying or ladder, and it drives speed, field of view, noise and breathing.
     // A full jerry can is carried at a walk (objectives.ts canSprint).
     const heavy=world2?!canSprint(world2.objectiveState,world2.localPlayer):false;
-    const hurry=!grab&&!heavy&&bike.allows('sprint')&&((touchMove.lengthSq()>0&&touchPushed)||held('sprint'));
+    const hurry=!locked&&!carrying&&!heavy&&bike.allows('sprint')&&((touchMove.lengthSq()>0&&touchPushed)||held('sprint'));
     const run=stamina.update(active?dt:0,hurry&&!crouch&&!flying&&!wasClimbing,lastSpeed);
     // The breath (B): held, the Listener cannot hear it at 3 m; let go by force it is a gasp, which is a noise of its own.
-    const bh=breathHold.update(active&&!grab&&!flying?dt:0,!grab&&!flying&&held('breath'),run.exhausted);
+    const bh=breathHold.update(active&&!locked&&!flying?dt:0,!locked&&!flying&&held('breath'),run.exhausted);
     breathHeldNow=bh.held;
     if(bh.gasp){audio.gasp();noise.emit({type:'noise',loudness:bh.noise,source:'gasp',x:player.x,z:player.z});}
     const waterDistance=WORLD_V2?channelOffset(player.x,player.z):Math.abs(player.x-riverX(player.z));
-    let moveSpeed=crouch?.95:gaitSpeed(run.blend);
+    let moveSpeed=carrying?1.65:crouch?.95:gaitSpeed(run.blend);
     const waterY=riverSurfaceAt(player.x,player.z);
     const inWater=waterY!==undefined&&player.y<waterY+.10;
     const swimming=!flying&&waterY!==undefined&&waterY-heightAt(player.x,player.z)>1.2&&player.y<waterY+.1;
@@ -946,19 +1411,21 @@ export async function createGame(container:HTMLElement,hud?:LoadingHud):Promise<
     temp.set(directionX,0,-directionZ);if(temp.length()>1)temp.normalize();
     if(flying)temp.applyEuler(new THREE.Euler(pitch,yaw,0,'YXZ'));
     else temp.applyAxisAngle(THREE.Object3D.DEFAULT_UP,yaw);
-    if(flying)temp.y+=(held('rise')?1:0)-(held('crouch')?1:0);
+    if(flying&&!locked)temp.y+=(held('rise')?1:0)-(held('crouch')?1:0);
     temp.multiplyScalar(active?moveSpeed:0);
     const ease=1-Math.exp(-dt*(temp.lengthSq()>0?6:10));velocity.lerp(temp,ease);
     const oldX=player.x,oldZ=player.z;
     // WORLD_V2 ladders: while attached the climber holds the player on the line (no gravity, strafing or collision) and normal movement is skipped.
     const climb=world2?.climb({dt:active?dt:0,forward:active?THREE.MathUtils.clamp(directionZ,-1,1):0,player,enabled:!flying});
-    if(climb){jumpVelocity=0;airborne=false;jumpRequested=false;player.set(climb.x,climb.y,climb.z);velocity.set(0,0,0);}
+    if(down)jumpRequested=false;
+    else if(climb){jumpVelocity=0;airborne=false;jumpRequested=false;player.set(climb.x,climb.y,climb.z);velocity.set(0,0,0);}
     else if(flying)player.addScaledVector(velocity,dt);
     else if(bike.mounted){
       // On the bicycle: W pedals, S brakes, A and D steer (positive is left, as the heading is); the bicycle decides speed and heading.
       rideInput={throttle:Math.max(0,directionZ),brake:Math.max(0,-directionZ),steer:-directionX};
-      const ride=bike.update(active?dt:0,rideInput,bikeSurface());
-      if(ride.events.includes('dismounted-water'))say('The bicycle will not ride through water.');
+      syncRack();
+      const loaded=!!bike.loadKind,ride=bike.update(active?dt:0,rideInput,bikeSurface());
+      if(ride.events.includes('dismounted-water'))say(loaded?'Water · dismounted with the jerry can in hand.':'The bicycle will not ride through water.');
       else{
         rideSpeed=ride.speed;
         const next=moveCharacter(player,-Math.sin(ride.heading)*ride.speed*dt,-Math.cos(ride.heading)*ride.speed*dt,1.69,movementGround,collisions,BIKE_BODY);
@@ -984,29 +1451,41 @@ export async function createGame(container:HTMLElement,hud?:LoadingHud):Promise<
         if(jumpVelocity>0)for(const c of collisions.nearby(player.x,player.z,.24)){
           if(c.minY>=player.y+1.69-.02&&c.minY<y+1.69&&solidContact(c,player.x,player.z,.24).depth>0){y=c.minY-1.69-.01;jumpVelocity=0;}
         }
-        if(jumpVelocity<=0&&y<=next.y){y=next.y;jumpVelocity=0;airborne=false;}player.y=y;
+        if(jumpVelocity<=0&&y<=next.y){
+          if(simulate&&jumpVelocity< -2&&!grab){
+            landing=Math.min(1,-jumpVelocity/6);
+            audio.foley('landing',undefined,groundSound(next),-jumpVelocity);
+            noise.emit({type:'noise',source:'landing',x:player.x,z:player.z,loudness:crouch?NOISE.walkStep:NOISE.sprintStep});
+          }
+          y=next.y;jumpVelocity=0;airborne=false;
+        }player.y=y;
       }else player.y=THREE.MathUtils.damp(player.y,next.y,18,dt);
     }
     const speed=climb?0:Math.hypot(player.x-oldX,player.z-oldZ)/Math.max(dt,.001);
     lastSpeed=speed;wasClimbing=!!climb;
+    let stepped=false;
     // Every footfall goes into the creature's noise stream, as loud as the gait and the ground make it. Wading
     // is left to the rebuilt world's splashes, which are already in the stream.
-    if(simulate&&!bike.mounted&&!swimming&&!airborne&&!flying&&!climb&&!grab&&speed>.25&&!(world2&&inWater)){
-      stride+=speed*dt;
-      if(stride>.82){
-        stride%=.82;
+    if(simulate&&!bike.mounted&&!swimming&&!airborne&&!flying&&!climb&&!locked){
+      if(steps.advance(dt,speed,crouch)&&!(world2&&inWater)){
+        stepped=true;
         // The ground is one query (sim/world/surface.ts); indoors it is a wooden floor, and the walls do not stop the sound.
-        const surface=inWater?'water':world2?.indoors(player)?'wood':WORLD_V2?stepSurfaceOf(surfaceAt(player.x,player.z)):Math.abs(player.z-roadZ(player.x))<2.7?'road':offTrail<.25?'forest':'dirt';
+        const material=inWater?'water':world2?.indoors(player)?'wood':WORLD_V2?surfaceAt(player.x,player.z):Math.abs(player.z-roadZ(player.x))<2.7?'road':offTrail<.25?'forest':'dirt';
+        stepSound=material==='path'?'dirt':material;
+        const surface=material==='wood'?'wood':stepSurfaceOf(material);
         const loudness=footstepNoise({speed,sprinting:run.sprinting,crouching:crouch,surface});
         if(loudness>0)noise.emit({type:'noise',loudness,source:'footstep',x:player.x,z:player.z});
       }
     }
-    // Past a jog the stride rate grows slowly: at a full sprint the head bobs a few times a second, not seven.
-    walkingPhase+=(Math.min(speed,3.4)+Math.max(0,speed-3.4)*.25)*dt*(crouch?2.7:3.7);
-    cameraHeight=THREE.MathUtils.damp(cameraHeight,crouch&&!swimming?1.05:1.69,7,dt);
+    const walkingPhase=steps.phase;
+    cameraHeight=THREE.MathUtils.damp(cameraHeight,carrying?1.51:crouch&&!swimming?1.05:1.69,7,dt);
     const motion=flying||swimming||airborne||bike.mounted?0:THREE.MathUtils.clamp(speed/1.8,0,1);
-    const bob=Math.sin(walkingPhase*2)*.017*motion;
-    const breath=Math.sin(now*.0013)*.0028;
+    const motionScale=settings.reducedMotion?0:1;
+    grip=THREE.MathUtils.damp(grip,bh.held?1:0,7,dt);
+    lean=THREE.MathUtils.damp(lean,THREE.MathUtils.clamp(angleDelta(yaw,lastYaw)/Math.max(dt,.005),-3,3)*.008-directionX*.012,9,dt);
+    lastYaw=yaw;landing*=Math.exp(-dt*9);impact*=Math.exp(-dt*7);
+    const bob=(-Math.cos(walkingPhase*2)*(.017+run.blend*.012)*motion-landing*.108)*motionScale;
+    const breath=(Math.sin(now*.0013)*.004+Math.sin(now*.004)*pressure*.005)*(1-grip)*motionScale;
     if(bikeView){
       if(!bike.mounted){rideInput={throttle:0,brake:0,steer:0};rideSpeed=0;}
       bikeView.update(active?dt:0,{mounted:bike.mounted,x:bike.position.x,z:bike.position.z,heading:bike.heading,speed:rideSpeed,steer:rideInput.steer,throttle:rideInput.throttle,brake:rideInput.brake});
@@ -1014,55 +1493,68 @@ export async function createGame(container:HTMLElement,hud?:LoadingHud):Promise<
     }
     camera.position.set(player.x,player.y+cameraHeight+bob+breath+(climb?.bob??0),player.z);
     if(bike.mounted&&bikeView)bikeView.eye(camera.position);
-    // Being taken: the head is wrenched round to its face, and shaken.
-    let jolt=0;
-    if(grab&&grab.kind==='caught'&&!grab.respawned){
-      encounters.headPosition(head);
-      // It drags the camera to its face. The camera ends a fixed distance in front of the face, on the side the face is on
-      // (never behind the head or inside the body, wherever the player was standing when caught), and the view is turned
-      // onto the face as it goes. The pull starts gently and is fastest at the end; then the cut to black.
-      encounters.facing(grabFacing);
-      grabFrom.subVectors(camera.position,head).setY(0);
-      if(grabFrom.lengthSq()>1e-6)grabFrom.normalize();
-      // In front of the face, leaning toward where the player's eyes were so the pull is as short and straight as it can be.
-      grabEnd.copy(grabFacing).multiplyScalar(1.3).add(grabFrom).setY(0);
-      if(grabEnd.lengthSq()<1e-6)grabEnd.copy(grabFacing);
-      grabEnd.normalize().multiplyScalar(GRAB.standOff).add(head);grabEnd.y=head.y-.06;
-      const pulled=THREE.MathUtils.clamp((grab.t-GRAB.pullFrom)/(GRAB.black-GRAB.pullFrom),0,1);
-      camera.position.lerp(grabEnd,pulled*pulled*(3-2*pulled)*pulled);
-      // Caught right against it (or under it), the camera starts nearer than that: it is eased out to the same distance
-      // in the first moments, so the view is never from inside its head.
-      grabFrom.subVectors(camera.position,head);
-      const gap=grabFrom.length(),least=GRAB.standOff*THREE.MathUtils.smoothstep(grab.t,0,.18);
-      if(gap<least){if(gap<1e-4)grabFrom.copy(grabFacing);else grabFrom.multiplyScalar(1/gap);camera.position.copy(head).addScaledVector(grabFrom,least);}
-      // The view settles on the middle of the face, a little below the eyes.
-      const dx=head.x-camera.position.x,dy=head.y-.1-camera.position.y,dz=head.z-camera.position.z,toward=Math.atan2(-dx,-dz),k=1-Math.exp(-dt*THREE.MathUtils.lerp(7,20,THREE.MathUtils.clamp(grab.t/GRAB.wrench,0,1)));
-      yaw+=Math.atan2(Math.sin(toward-yaw),Math.cos(toward-yaw))*k;
-      pitch+=(THREE.MathUtils.clamp(Math.atan2(dy,Math.hypot(dx,dz)),-1.28,1.32)-pitch)*k;
-      jolt=Math.sin(grab.t*47)*.03*(1-THREE.MathUtils.smoothstep(grab.t,.15,.8));
-    }
+    // The animation pass updates the victim's lens once both rigs have posed.
     // Eyes open slowly, after loading and after waking at the cabin.
     const awakening=loading?0:Math.min(THREE.MathUtils.smoothstep((now-loadCompleteAt)/1000,0,3.2),THREE.MathUtils.smoothstep((now-wokeAt)/1000,0,3.2));
-    camera.rotation.set(THREE.MathUtils.lerp(-1.18,pitch,awakening)+Math.sin(walkingPhase)*.0018*motion+jolt*.5,yaw,Math.cos(walkingPhase)*.003*motion+jolt+(bikeView?.roll??0),'YXZ');
+    camera.rotation.set(THREE.MathUtils.lerp(-1.18,pitch,settings.reducedMotion?1:awakening)+motionScale*(Math.sin(walkingPhase)*.0028*motion-.032*landing),
+      yaw,motionScale*(Math.cos(walkingPhase)*.006*motion+lean*(1-grip*.7)+(bikeView?.roll??0)),'YXZ');
     // The settings' field of view eases in as before; sprinting adds a few degrees on top, eased by the stamina model's own blend.
     // The projection matrix is rebuilt only on a frame where the value really changed.
     baseFov=Math.abs(baseFov-settings.fov)<.001?settings.fov:THREE.MathUtils.damp(baseFov,settings.fov,2,dt);
-    const targetFov=baseFov+sprintFov(run.blend);
+    const targetFov=baseFov+motionScale*(sprintFov(run.blend)-grip*3.4+(grab&&capture.mine?captureFov(grab.t):0));
     if(camera.fov!==targetFov){camera.fov=targetFov;camera.updateProjectionMatrix();}
-    staminaHud.update({allowed:active&&!grab&&!flying,value:run.value,exhausted:run.exhausted});
+    staminaHud.update({allowed:active&&!locked&&!flying,value:run.value,exhausted:run.exhausted});
+    if(!grab||watching)rescue.view.watch(rescue.state(),camera,dt,settings.reducedMotion,
+      down&&creature.visible?encounters.headPosition(orbitHead):undefined);
     camera.getWorldDirection(forward);
     const startTerrain=performance.now(),terrainChanged=terrain.update(elapsed,player,darkness),startForest=performance.now(),forestChanged=forest.update(elapsed,player),endForest=performance.now();farForest?.update();farScatter?.update();farPlants?.update();
     if(probe){const m=probe.marks;m.terrain0=startTerrain;m.forest0=startForest;m.forest1=endForest;}
     const storyChanged=story.update(player);
-    const worldChanged=world2?world2.update({dt,time:elapsed,player,darkness,active:active&&!grab,simulate}):false;
+    // Both hands follow the footfalls, landing and breath that already move this camera.
+    handPose.phase=walkingPhase;handPose.motion=climb?0:motion;handPose.running=run.blend;
+    // At rest the chest follows the gaze gently, except when looking
+    // down a sleeve. Keep the lamp aligned when turning to face a sound.
+    const glance=THREE.MathUtils.clamp(angleDelta(yaw,handPose.bodyYaw),-.87,.87);
+    const turn=Math.max(motion*8,3.8*THREE.MathUtils.smoothstep(pitch,-.62,-.13));
+    handPose.bodyYaw=bike.mounted?bike.heading:yaw-glance*Math.exp(-dt*turn);
+    handPose.height=cameraHeight;handPose.mounted=bike.mounted;
+    if(!bike.mounted)syncRack();
+    handPose.landing=landing;handPose.grip=grip;handPose.rack=!!bike.loadKind;handPose.reduced=settings.reducedMotion;handPose.slot=channel.slot;
+    const free=active&&!grab&&!mapOpen&&!inventoryOpen&&!reading;
+    rescue.frame(free,!bike.mounted&&!airborne&&!climb&&!swimming&&!flying,held('interact'));
+    handPose.leftBusy=handPose.rightBusy=false;
+    wearer.update(player,camera,velocity,handPose,perfOn('fieldBody')&&!loading&&!locked&&!flying&&!swimming&&!climb&&!world2?.ended,airborne,bike.mounted?bikeView:undefined);
+    const worldChanged=world2?world2.update({dt,time:elapsed,player,darkness,active:free&&!down&&!carrying&&!rescue.focus,simulate,handsHidden:locked||carrying||!!helping,
+      work:!bike.mounted&&(held('interact')||drag||touchTapId!==undefined)}):false;
+    if(world2?.ended)camera.getWorldDirection(forward);
     syncMachines(simulate?dt:0);
-    if(objectiveHud&&world2)objectiveHud.update({now,allowed:active&&!grab,text:objectiveText(world2.objectiveState,guideKind(world2.objectiveState,world2.localPlayer),{dropKey:coarse?undefined:keyLabel(settings.bindings.drop),room:hasRoom(world2.objectiveState,world2.localPlayer)}),day:`Day ${gameRun.day} of ${RUN.days}`});
     // The backpack panel follows what is carried (a pickup or a drop with it open), and goes away with play (a menu, being taken).
-    if(inventoryOpen){if(!active||grab)inventory?.close();else inventory?.refresh();}
-    // The map and the place's name, four times a second: the pencil rings follow the parts still lying out; the name fires on entering a place.
+    if(inventoryOpen){if(!active||grab||down||carrying)inventory?.close();else inventory?.refresh();}
+    // Only items the crew has uncovered or dropped get a pencil ring.
     if(islandMap&&world2){
+      fieldNotes.look(free?world2.interaction.focused?.id:undefined,dt);
       if(mapOpen&&(!active||grab))islandMap.close();
-      if(now-mapAt>250){mapAt=now;const here=placeAt(player.x,player.z);islandMap.update(player.x,player.z,world2.objectiveState.items);if(active&&!grab&&bannerTracker.update(here?.id,now/1000)&&here)placeBanner?.show(here.title);}
+      if(now-mapAt>200){
+        mapAt=now;const here=placeAt(player.x,player.z),state=world2.objectiveState;
+        const page={state,me:world2.localPlayer,route,torch:flashlight.owned,briefed,finalDay:gameRun.day===RUN.days,guest:channel.guest,touchdown:world2.touchdown};
+        const plan=notebook(page);
+        const boarding=urgentPickup(state,Math.hypot(player.x-LANDING_PAD.x,player.z-LANDING_PAD.z));
+        hudRoute=boarding?'helicopter':route;
+        guide=boarding?notebook({...page,route:hudRoute,briefed:true}):plan;
+        const relevant=Object.entries(state.items).filter(([,i])=>routeOf(i.kind)===route&&i.status==='world');
+        const parts=fieldNotes.remembered(state.items,state.searched);
+        const dropped=relevant.flatMap(([,i])=>i.at?.y!==undefined?[i.at]:[]);
+        const note=routeClue(state,route);
+        const crewMarks=party?[...party.others].map(([id,p])=>{
+          const d=rescue.state().down.find(h=>h.id===id);
+          if(!d)return p;
+          const {x,z}=rescue.location(d);return {x,z,down:true};
+        }):[];
+        islandMap.update(player.x,player.z,parts,yaw,plan,crewMarks,party?.mark,dropped,routeProgress(state,channel.me,route),state.searched,note?'Packing slip · '+note:'');
+        if(active&&!locked&&!reading&&!mapOpen&&bannerTracker.update(here?.id,now/1000)&&here){placeBanner?.show(here.title);pace?.mark(here.title);}
+      }
+      objectiveHud?.update({now,allowed:active&&!locked&&!reading&&!mapOpen&&!inventoryOpen&&!helping&&!carrying&&!rescue.focus,text:guide,
+        day:`Day ${gameRun.day}/${RUN.days}   ·   ${clockText(hours)}   ·   ${EXIT_NAME[hudRoute]}   ${coarse?'':'['+keyLabel(settings.bindings.map)+']'}`});
     }
     placeStrapped();if(probe)probe.marks.world1=performance.now();
     const creatureWasVisible=creature.visible;
@@ -1071,13 +1563,18 @@ export async function createGame(container:HTMLElement,hud?:LoadingHud):Promise<
     const profile=import.meta.env.DEV&&now<profileUntil;
     const startEncounter=profile?performance.now():0;
     if(import.meta.env.DEV&&spiderLab&&!loading)spiderLab.update(rawDelta);
+    if(grab?.kind==='caught'&&!grab.respawned)capture.beforePose(grab.t);
+    rescue.view.prepare(rescue.state());
+    if(party)crew.update(party.others,channel.ids,dt,camera.position,world2?.objectiveState);
+    rescue.view.draw(rescue.state(),dt);
+    const replica=party?.snapshot?.body;
     if(simulate&&(!benchActive||benchCreature)){
-      encounters.update(dt,elapsed,player,forward,darkness,hours,senses(dt,crouch,run.sprinting,inWater,!!climb));lastFoot.copy(player);
-      if(encounters.takeStrike())beginGrab();
+      if(channel.guest){if(replica)encounters.follow(replica,dt,elapsed,darkness,player);}
+      else hunt(dt,darkness,crouch,run.sprinting,inWater,!!climb);
       if(creatureWasVisible||creature.visible)collisions.replace('creature',encounters.solidColliders());
       // Resolve limbs that entered the player during this tick against the new
       // pose, before drawing. The movement sweep above uses the previous pose.
-      if(active&&!flying&&!climb&&!grab&&creature.visible&&player.distanceToSquared(creature.position)<36){
+      if(active&&!flying&&!climb&&!locked&&creature.visible&&player.distanceToSquared(creature.position)<36){
         const separated=moveCharacter(player,0,0,crouch?1.05:1.69,heightAt,collisions);
         camera.position.x+=separated.x-player.x;camera.position.z+=separated.z-player.z;
         player.x=separated.x;player.z=separated.z;
@@ -1085,13 +1582,36 @@ export async function createGame(container:HTMLElement,hud?:LoadingHud):Promise<
     }
     const encounterCost=profile?performance.now()-startEncounter:0;
     if(probe)probe.marks.encounter1=performance.now();
-    flashlight.update(elapsed,speed);
+    if(grab?.kind==='caught'&&!grab.respawned){
+      impact=Math.max(impact,capture.update(settings.reducedMotion));
+      camera.getWorldDirection(forward);
+    }
+    flashlight.update(elapsed,speed,locked||!!world2?.ended,carrying||!!helping||bike.mounted);
+    const assisting=helping?.help&&!locked&&!world2?.ended?(elapsed-helping.help.start)/RESCUE.seconds:undefined;
+    if(helping)patient.copy(helping.pose);
+    firstAid.update(assisting,patient,channel.slot,settings.reducedMotion);
+    wearer.arms(handPose.leftBusy||assisting!==undefined,handPose.rightBusy,carrying);
+    if(world2?.ended||capture.mine)wearer.root.visible=false;
+    scene.userData.fieldLens=WORLD_V2&&!settings.reducedMotion&&perfOn('fieldLens');
+    scene.userData.shock=Math.min(1,impact+landing*.12);
+    const hostile=replica??encounters.probe(),tell=replica??encounters.feedback(),dx=hostile.x-player.x,dz=hostile.z-player.z,d=Math.hypot(dx,dz)||.01;
+    const nearby=hostile.visible&&hostile.behaviour!=='asleep'&&!sheltered()&&!locked;
+    pressure=THREE.MathUtils.damp(pressure,nearby?1-THREE.MathUtils.smoothstep(d,3,23):0,8,dt);
+    pace?.tick(dt,player,route,!active||grab||flying?'away':reading||mapOpen||inventoryOpen?'reading':
+      pressure>.16?'danger':world2?.interaction.progress?'working':bike.mounted?'riding':'walking');
+    const listen=hostile.behaviour==='search'||hostile.behaviour==='drift'||hostile.behaviour==='wait';
+    // A friend's torch on the other side of the island cannot tell us where the Listener is.
+    const lightInView=hostile.visible&&d<30&&dx*forward.x+dz*forward.z>0;
+    field.update({active:active&&!locked&&!reading&&!inventoryOpen&&!mapOpen,dt,now,breath:bh,capacity:breathHold.capacity,threat:pressure,
+      assisting:!!helping||carrying||!!rescue.focus||!!grab,
+      phase:lightInView?hostile.stun:'none',pin:lightInView&&flashlight.active?tell.pin:0,left:tell.left,listening:listen,heldLight:flashlight.owned,bike:bike.mounted,online:channel.online,cooldown:pebble.cooling,impact,hint:settings.objectiveHints});
+    if(grab?.kind==='caught'&&!grab.respawned)capture.light(darkness);
     // The sun's shadow in two maps blended by the sun's progress between them (shadows.ts), or one map redrawn on a cadence (the dev switch off).
     const blend=perfOn('sunBlend');
     const shadowMoved=blend?false:sunShadow.update(player,skyState.sunDirection);
     farShadow?.update(skyState.sunDirection);
     const castersChanged=shadowDirty||terrainChanged||forestChanged||storyChanged||worldChanged||creatureWasVisible!==creature.visible;
-    const animatedCaster=simulate&&creature.visible;
+    const animatedCaster=simulate&&(creature.visible||world2?.debug.helicopter?.phase==='land'||!!world2?.ended);
     sunDirty||=castersChanged||shadowMoved||animatedCaster;
     // At normal cycle speed a 30 Hz depth refresh moves the shadows less than
     // a texel for most of the day. Keep fast admin scrubbing and low sun smooth.
@@ -1110,19 +1630,28 @@ export async function createGame(container:HTMLElement,hud?:LoadingHud):Promise<
     renderer.shadowMap.needsUpdate=drawSun||flashlight.light.shadow.needsUpdate;
     shadowDirty=false;
     if(probe)probe.marks.shadow1=performance.now();
-    audio.update(dt,{position:camera.position,direction:forward,speed:active&&!bike.mounted&&!airborne&&!flying&&!climb&&!swimming?speed:0,sprinting:active&&run.sprinting,stamina:run.value,winded:run.exhausted,breathHeld:bh.held,darkness,surface:inWater?'water':world2?.indoors(player)?'wood':(WORLD_V2?roadDistance(player.x,player.z)<ROAD.footstep:Math.abs(player.z-roadZ(player.x))<2.7)?'road':'dirt',riverDistance:waterDistance});
-    if(bikeView){bikeAudio.attach(audio['context'],audio['master']);const rolling=bike.mounted&&active&&!grab;if(rolling||wasRolling)bikeAudio.roll(rolling?rideSpeed:0,bikeSurface(),rideInput.throttle>0?1:0);wasRolling=rolling;}
+    audio.update(dt,{position:camera.position,direction:forward,pressure,elapsed,step:stepped,speed:active&&!bike.mounted&&!airborne&&!flying&&!climb&&!swimming?speed:0,
+      escapeSeconds:world2?.escapeSeconds,escapeRide:world2?.escapeRide,exit:world2?.objectiveState.repairs.exit,gate:world2?.stations.targets.gallery,
+      sprinting:active&&run.sprinting,stamina:run.value,winded:run.exhausted,breathHeld:bh.held,breathLeft:bh.held?bh.left:undefined,
+      crouching:crouch,indoors:!!world2?.indoors(player),blackout:grab&&!watching?screenOf(grab).black:0,workId:world2?.interaction.focused?.id,workProgress:world2?.interaction.progress,
+      darkness,surface:inWater?'water':stepSound,riverDistance:waterDistance});
+    if(bikeView){const rolling=bike.mounted&&active&&!grab;if(rolling||wasRolling)bikeAudio.roll(rolling?rideSpeed:0,bikeSurface(),rideInput.throttle>0?1:0);wasRolling=rolling;}
     if(probe)probe.marks.audio1=performance.now();
     renderer.info.reset();
     if(texturesDirty){filterTextures();texturesDirty=false;}
     // While the veil is up the queue is emptied without pauses, so nothing near the start is half built when it lifts.
+    frameTexels=0;
+    if(loading&&budgetUploads&&!sceneQueued&&perfOn('streamWarmup')&&forest.ready&&pendingAssets===0&&frame>8){
+      sceneQueued=true;uploadSceneTextures(true);
+    }
     const warming=loading&&perfOn('streamWarmup')?gpuWarmup.drain(24):0;
     // Said before the draw below: the whole-scene warm-up draws each block this frame for seconds on a first load, and the page only paints
     // once they return, so the words for a draw have to be on screen from the frames before it (the 900 ms the files must stay quiet).
-    if(loading)loadingHud.update(loadingProgress.update({assetsPending:pendingAssets>0,queuePending:gpuWarmup.pending,queueLast:gpuWarmup.last,warmupDraws,warmupTotal:warmupTotal(),groundPending:terrain.streamingStats.pendingNear,quiet:pendingAssets===0&&warming===0&&frame>8&&now-lastAsset>300&&terrain.streamingStats.pendingNear===0}),now);
+    if(loading)loadingHud.update(loadingProgress.update({assetsPending:pendingAssets>0,queuePending:gpuWarmup.pending,queueLast:gpuWarmup.last,warmupDraws,warmupTotal:warmupTotal(),groundPending:terrain.streamingStats.pendingNear,quiet:forest.ready&&pendingAssets===0&&warming===0&&frame>8&&now-lastAsset>300&&terrain.streamingStats.pendingNear===0}),now);
     // The ground round the spawn comes from the terrain worker (terrain.ts): the veil also waits for the last of it.
     const groundPending=loading?terrain.streamingStats.pendingNear:0;
-    const startRender=performance.now(),loadingQuiet=loading&&pendingAssets===0&&now-lastAsset>900&&frame>8&&warming===0&&groundPending===0;
+    const fastLoad=perfOn('coveredFrames');
+    const startRender=performance.now(),loadingQuiet=loading&&forest.ready&&pendingAssets===0&&now-lastAsset>(fastLoad?240:900)&&frame>8&&warming===0&&groundPending===0&&(!world2||world2.debug.pois.ready());
     // Behind the veil with a parallel compiler (see linkPrograms): every half second whatever has streamed in is linked, in the light
     // state of the next whole-scene warm-up draw once the files are in, and nothing is drawn while any program is still compiling. A
     // draw then would wait for the compiler on this thread, one program at a time, and freeze the page and the browser with it.
@@ -1140,13 +1669,13 @@ export async function createGame(container:HTMLElement,hud?:LoadingHud):Promise<
     }
     if(probe){probe.marks.render0=startRender;probe.beginRender();}
     perfOverlay.setVisible(settings.perfOverlay);perfOverlay.beginGpu();
-    if(programsBusy){/* the veil is up: nothing to see, and a draw would wait on the compiler */}
+    if(programsBusy||(loading&&!loadingQuiet&&fastLoad)){/* Avoid a full invisible scene and post pass behind the veil. */}
     else if(loadingQuiet&&warmupDraws<warmupTotal())warmupRender(darkness);
     else{
       atmosphere.render(elapsed,darkness);
       if(loadingQuiet&&(!warmupFence||gl.clientWaitSync(warmupFence,0,0)!==gl.TIMEOUT_EXPIRED)){
         if(warmupFence){gl.deleteSync(warmupFence);warmupFence=null;}
-        loading=false;loadCompleteAt=now;loadingHud.update(loadingProgress.finish(),now);loadingHud.finish();
+        loading=false;loadCompleteAt=now;loadingHud.update(loadingProgress.finish(),now);loadingHud.finish();startupMark('first playable frame');arrival?.ready();
       }
     }
     perfOverlay.endGpu();
@@ -1165,12 +1694,15 @@ export async function createGame(container:HTMLElement,hud?:LoadingHud):Promise<
   startupMark('controls, warm-up and the rest');
   raf=requestAnimationFrame(animate);
   return ()=>{
+    if(import.meta.env.DEV){delete testPage.advanceTime;delete testPage.render_game_to_text;}
+    waiting.remove();party?.dispose();capture.dispose();rescue.dispose();wearer.dispose();firstAid.dispose();crew.dispose();arrival?.dispose();
+    offFeedback?.();field.dispose();stone.removeFromParent();stone.geometry.dispose();stone.material.dispose();
     disposed=true;veil.remove();loadingHud.dispose();if(warmupFence)gl.deleteSync(warmupFence);manager.onStart=oldStart;manager.onLoad=oldLoad;manager.onProgress=oldProgress;cancelAnimationFrame(raf);if(document.pointerLockElement===renderer.domElement)document.exitPointerLock();
     window.removeEventListener('mouseup',mouseUp);window.removeEventListener('mousemove',mouseMove);window.removeEventListener('keydown',keyDown);window.removeEventListener('keyup',keyUp);window.removeEventListener('blur',blur);window.removeEventListener('focus',focus);window.removeEventListener('resize',resize);window.visualViewport?.removeEventListener('resize',resize);densityQuery?.removeEventListener('change',densityChanged);window.removeEventListener('orientationchange',clearInput);
     document.removeEventListener('pointerlockchange',lockChange);document.removeEventListener('pointerlockerror',lockError);document.removeEventListener('visibilitychange',visibilityChange);
     renderer.domElement.removeEventListener('mousedown',mouseDown);renderer.domElement.removeEventListener('touchstart',touchStart);renderer.domElement.removeEventListener('touchmove',touchUpdate);renderer.domElement.removeEventListener('touchend',touchEnd);renderer.domElement.removeEventListener('touchcancel',touchEnd);
     unsubscribeNoise();blackout.remove();notice.remove();banner.remove();objectiveHud?.dispose();inventory?.dispose();islandMap?.dispose();placeBanner?.dispose();staminaHud.dispose();world2?.dispose();bikeView?.dispose();bikeAudio.dispose();admin.dispose();slicer.dispose();perfOverlay.dispose();flashlight.dispose();sunShadow.dispose();sky.dispose();audio.dispose();encounters.dispose();forest.dispose();farForest?.dispose();farScatter?.dispose();farPlants?.dispose();farShadow?.dispose();story.dispose();terrain.dispose();atmosphere.dispose();
     scene.traverse(object=>{if(object instanceof THREE.Mesh){object.geometry.dispose();const mats=Array.isArray(object.material)?object.material:[object.material];for(const mat of mats){for(const v of Object.values(mat))if(v instanceof THREE.Texture)v.dispose();mat.dispose();}}});
-    renderer.dispose();renderer.domElement.remove();
+    gpuWarmup.clear();renderer.dispose();renderer.domElement.remove();
   };
 }

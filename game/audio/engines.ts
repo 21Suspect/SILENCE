@@ -10,12 +10,13 @@
  * that it never sounds like a loop.
  */
 
-export type EngineKind = 'generator' | 'pump';
+export type EngineKind = 'generator' | 'pump' | 'outboard';
 
 export const ENGINES = {
   /** rpm, cylinders (each fires once per two turns), the level at the reference distance, and how much valve rattle against exhaust. */
   generator: { rpm: 1500, cylinders: 1, level: .55, rattle: 1, water: 0 },
   pump: { rpm: 1500, cylinders: 2, level: .45, rattle: .45, water: 1 },
+  outboard: { rpm: 2100, cylinders: 2, level: .44, rattle: .82, water: 1.8 },
 } as const;
 
 /** Firings per second. */
@@ -109,7 +110,7 @@ export function synthesizeEngine(kind: EngineKind, sampleRate: number, random: (
     rumble += (grit[i] - rumble) * k;
     const t = i / sampleRate;
     out[i] += rumble * .22 + (kind === 'generator' ? .02 * Math.sin(Math.PI * 2 * whine * t) + .008 * Math.sin(Math.PI * 2 * whine * 1.5 * t) : 0);
-    if (spec.water) out[i] += (random() * 2 - 1) * .035;   // the pump moving water
+    if (spec.water) out[i] += (random() * 2 - 1) * .035 * spec.water;
   }
   let peak = 0;
   for (let i = 0; i < length; i++) peak = Math.max(peak, Math.abs(out[i]));

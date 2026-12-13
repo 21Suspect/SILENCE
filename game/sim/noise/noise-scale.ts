@@ -61,6 +61,27 @@ export function hears(loudness: number, distance: number, weather: WeatherCover 
 }
 
 export type StepSurface = 'road' | 'path' | 'dirt' | 'forest' | 'water' | 'wood';
+
+/** Beyond a walk, lengthen the stride. At 5.6 m/s a fixed .82 m step would hit the
+ * ground 6.8 times a second. Each half cycle drives one contact and one camera dip. */
+export function createFootfalls() {
+  let steps = .5;
+  return {
+    advance(dt: number, speed: number, crouching: boolean) {
+      if (dt <= 0 || speed <= .25) return false;
+      const rate = crouching ? Math.min(1.7, speed / .64) :
+        Math.min(3.55, Math.min(1.8, speed) / .82 + Math.max(0, speed - 1.8) * .31);
+      const before = Math.floor(steps);
+      steps += rate * dt;
+      const landed = Math.floor(steps) !== before;
+      steps %= 2;
+      return landed;
+    },
+    get phase() { return steps * Math.PI; },
+    reset() { steps = .5; },
+  };
+}
+
 /**
  * One footfall. The gait sets the row of the table (crouch 6 m, walk 22 m, sprint 45 m); the ground nudges it a little (gravel
  * crunches, moss deadens, wading splashes), never across a grade except in water, which is loud whatever you do.

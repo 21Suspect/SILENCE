@@ -188,6 +188,9 @@ function issuesOf(e, others = entries) {
     if (!e.p.footprint && !o.p.footprint) {
       // Broken stone is dumped against the bridge fill, and rail lengths lap each other and the bridge's own rail, by design.
       if ([e.p.id, o.p.id].some(n => n.startsWith('riprap-')) && [e.p, o.p].every(q => q.id.startsWith('riprap-') || q.asset === 'roadbridge')) continue;
+      // Only the stones forming the continuous mine face interlock. Their buried
+      // skirts are checked against the actual meshes in mine-outcrop.test.mjs.
+      if (e.rock && o.rock && [e.p.id, o.p.id].every(n => n.startsWith('mine-bedrock-') || n === 'mine-rock')) continue;
       if ([e.p.asset, o.p.asset].some(n => n.startsWith('guardrail')) && [e.p.asset, o.p.asset].every(n => n.startsWith('guardrail') || n === 'roadbridge')) continue;
       for (const a of e.shapes) { const hit = o.shapes.find(b => yOverlap(a, b) && gap(a, b) <= 0); if (hit) { issues.push({ check: 6, text: `${label} overlaps ${o.p.id} (${o.p.asset}) at ${at(o.p.x, o.p.z)}`, key: pair }); break; } }
     } else if (e.p.footprint && o.p.footprint) {
@@ -422,7 +425,9 @@ const roadWalk = []; for (let a = roadArc(WEST.x) + 30; a <= roadArc(EAST.x) - 3
 // Every line is walked end to end, the loop included. The audit's moveCharacter has no water in it: wading a ford is slower in the game
 // (see waterDepthAt) and that is allowed there, and only there; everywhere else 1.8 m/s must be enough.
 const ROUTES = [...TRAIL_LINES.map((line, i) => ({ line, name: lineName(i), index: i })),
-  { line: roadWalk, name: 'the road between the closed tunnel barriers', extra: true }, { line: along(Math.ceil((MAIN_TRAIL_BOUNDS.north-MAIN_TRAIL_BOUNDS.south)/4), z => [pathX(z), z],MAIN_TRAIL_BOUNDS.south,MAIN_TRAIL_BOUNDS.north), name: 'the main trail (dry beach to mountain foothills)', extra: true }];
+  { line: roadWalk, name: 'the road between the closed tunnel barriers', extra: true }, { line: along(Math.ceil((MAIN_TRAIL_BOUNDS.north-MAIN_TRAIL_BOUNDS.south)/4), z => [pathX(z), z],MAIN_TRAIL_BOUNDS.south,MAIN_TRAIL_BOUNDS.north), name: 'the main trail (dry beach to mountain foothills)', extra: true },
+  // Returning to the boat climbs the opposite grades. Metre spacing keeps the walk on the actual line at the pump junction.
+  { line: along(Math.ceil(MAIN_TRAIL_BOUNDS.north-MAIN_TRAIL_BOUNDS.south), z => [pathX(z), z],MAIN_TRAIL_BOUNDS.north,MAIN_TRAIL_BOUNDS.south), name: 'the main trail back to the beach', extra: true }];
 const solids = createCollisionWorld(), labels = new Map(), treeColliders = [], allProps = [];
 for (const e of entries) for (const [i, c] of e.colliders.entries()) { labels.set(c, `${e.p.id} ${c.tag ?? `collider ${i}`}`); allProps.push(c); }
 {
@@ -459,6 +464,16 @@ function stuck(p, line, next, name, time, extra) {
     + (blockers.some(b => b.startsWith('tree')) ? ' | fix: the layout keeps trees 1.4 m from the trail line; this one is closer to the walked wander of the route, so either widen the exclusion in game/sim/world/world.ts exclusionV2 or straighten the wander in TRAIL_LINES here' : blockers.length ? (extra ? ' | fix: a prop stands across it; correct its yaw or position in world-layout.ts' : ' | fix: move the blocking prop off the trail (see check 5)') : ' | fix: the route needs a different line, or the terrain here needs grading');
 }
 const DECKS = allProps.filter(c => c.tag === 'road bridge deck');
+test('every service path meets the pad at the shared entrance and can be walked back past the sign', () => {
+  const entrance = entranceOf(byId.get('landing-pad'));
+  const paths = TRAIL_LINES.filter((_, i) => TRAIL_META[i].from === 'landing-pad');
+  assert.ok(paths.length > 0);
+  for (const line of paths) {
+    assert.deepEqual(line.at(-1), entrance);
+    const problem = walkLine(line.slice(-10).reverse(), 'leaving the landing pad');
+    assert.equal(problem, undefined, problem);
+  }
+});
 for (const { line, name, index, extra } of ROUTES) {
   // The steepest slope the route asks the player to climb, measured as moveCharacter measures it.
   let steepest = { rise: 0 };

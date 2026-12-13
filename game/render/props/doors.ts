@@ -115,6 +115,7 @@ export type DoorInfo = {
 };
 
 export type DoorsOptions = {
+  request?: (door: { id: string; bar?: boolean; open?: boolean }) => boolean;
   pois: Pick<Pois, 'seats' | 'spawn' | 'known'>;
   /** Colliders are registered here, as one group of their own, replaced whenever a leaf moves. */
   collisions?: { replace: (name: string, colliders: SolidCollider[]) => void };
@@ -199,13 +200,13 @@ export function createDoors(o: DoorsOptions) {
         id: `door:${id}`, position: d.handle, range: 2.3, label: () => d.barred ? 'The door is barred' : heading(d) < .5 ? 'Left click to open' : 'Left click to close',
         enabled: () => d.status !== 'failed',
         keyOnly: true,   // the interact key (E) works a door; a click is the torch
-        activate: () => toggle(d, true),
+        activate: () => { if (!o.request?.({ id, open: heading(d) < .5 })) toggle(d, true); },
       });
       if (o.barrable?.(seat.id)) d.unregisterBar = o.interaction?.register({
         id: `bar:${id}`, position: d.bar, range: 2.3, label: () => d.barred ? 'Left click to lift the bar' : 'Left click to bar the door', keyOnly: true,
         // Only from inside, and only across a shut door: an open one has nothing to lie across.
         enabled: () => d.status !== 'failed' && o.indoors?.(at.x, at.z) === true && (d.barred || (d.target <= DOOR_CLOSED && d.open <= DOOR_CLOSED)),
-        activate: () => { d.barred = !d.barred; },
+        activate: () => { if (!o.request?.({ id, bar: !d.barred })) d.barred = !d.barred; },
       });
     });
   }

@@ -3,7 +3,11 @@
  * Shown over the game in the face of the other panels (inventory.ts): quiet type on a dark ground, here a pale sheet. E, Escape or a
  * click closes it, and so does walking away from the board. Nothing here moves the game on: the panel only reads.
  */
+import { routeTabs, type RoutePicker } from './routes';
+
 export type BoardPanelOptions = {
+  routes?: RoutePicker;
+  onClose?: () => void;
   lines: () => string[];
   /** Key codes that close it (the interact key, Escape). */
   closeKeys?: () => string[];
@@ -17,6 +21,7 @@ export type BoardPanelOptions = {
 
 export function createBoardPanel(container: HTMLElement, options: BoardPanelOptions) {
   const doc = container.ownerDocument;
+  let tabs: ReturnType<typeof routeTabs> | undefined;
   // Built when it is first opened, not before: most runs read the board a few times and the world is built long before the first.
   let el!: HTMLElement, howEl!: HTMLElement, list!: HTMLElement, hint!: HTMLElement, mapView!: HTMLCanvasElement, built = false;
   function build() {
@@ -26,6 +31,7 @@ export function createBoardPanel(container: HTMLElement, options: BoardPanelOpti
     el.style.cssText = 'position:absolute;inset:0;z-index:30;display:none;align-items:center;justify-content:center;background:rgba(0,0,0,.45);opacity:0;transition:opacity 180ms ease;font:400 14px/1.5 system-ui,sans-serif;letter-spacing:.04em;color:#2c2a22';
     paper.style.cssText = 'width:min(92%,880px);max-height:92%;overflow:auto;box-sizing:border-box;display:flex;flex-wrap:wrap;gap:26px;align-items:flex-start;justify-content:center;padding:26px 30px 20px;background:#d8d1b9;background-image:linear-gradient(rgba(120,100,60,.08),rgba(60,50,30,.18));border:1px solid #8b8466;box-shadow:0 10px 40px rgba(0,0,0,.7),inset 0 0 40px rgba(90,75,40,.28);transform:rotate(-.6deg)';
     title.textContent = 'Needed to get off the island';
+    if (options.routes) { tabs = routeTabs(doc, options.routes, render); column.appendChild(tabs.el); }
     title.style.cssText = 'margin:0 0 14px;font:600 12px/1.2 system-ui,sans-serif;letter-spacing:.26em;text-transform:uppercase;color:#4a4636';
     list.style.cssText = 'margin:0;padding:0;list-style:none';
     hint.style.cssText = 'margin-top:16px;font-size:10px;letter-spacing:.16em;color:#6f6a55;text-align:right';
@@ -38,6 +44,7 @@ export function createBoardPanel(container: HTMLElement, options: BoardPanelOpti
   let shown = false, openedAt = -Infinity;
   const keys = () => options.closeKeys?.() ?? ['KeyE', 'Escape'];
   const onKey = (e: KeyboardEvent) => {
+    if (shown && e.type === 'keydown' && tabs?.key(e.code)) { e.preventDefault(); e.stopImmediatePropagation(); return; }
     if (!shown || !keys().includes(e.code)) return;
     // Swallowed: the interact key must not also reach for whatever is behind the board, nor Escape pause the game.
     e.preventDefault(); e.stopImmediatePropagation();
@@ -78,12 +85,12 @@ export function createBoardPanel(container: HTMLElement, options: BoardPanelOpti
       else li.textContent = text;
       list.appendChild(li);
     }
-    hint.textContent = `${(keys()[0] ?? 'E').replace(/^Key/, '')} to close`;
+    hint.textContent = typeof matchMedia !== 'undefined' && matchMedia('(pointer:coarse)').matches ? 'Tap the page to close' : `${(keys()[0] ?? 'E').replace(/^Key/, '')} to close`;
   }
   function open() {
     if (shown) return;
     if (!built) build();
-    shown = true; openedAt = Date.now(); render(); options.onOpen?.();
+    shown = true; openedAt = Date.now(); tabs?.refresh(); render(); options.onOpen?.();
     el.style.display = 'flex'; void el.offsetWidth; el.style.opacity = '1';
     doc.defaultView?.addEventListener('keydown', onKey, true); doc.defaultView?.addEventListener('keyup', onKey, true);
     el.addEventListener('click', onClick);
@@ -93,6 +100,7 @@ export function createBoardPanel(container: HTMLElement, options: BoardPanelOpti
     shown = false; el.style.opacity = '0';
     doc.defaultView?.removeEventListener('keydown', onKey, true); doc.defaultView?.removeEventListener('keyup', onKey, true);
     el.removeEventListener('click', onClick);
+    options.onClose?.();
     setTimeout(() => { if (!shown) el.style.display = 'none'; }, 200);
   }
   return {

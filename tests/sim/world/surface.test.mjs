@@ -27,6 +27,17 @@ test('the trail lines are path (away from the road and water)', () => {
   assert.ok(checked > 10, `checked ${checked}`);
 });
 
+test('the bike keeps its trail speed on the main path between spur junctions', () => {
+  let clear = 0;
+  for (let z = l.MAIN_TRAIL_BOUNDS.south + 8; z < l.MAIN_TRAIL_BOUNDS.north - 8; z += 13) {
+    const x = n.pathX(z);
+    if (w.trailDistanceV2(x, z) < 3 || wd.waterDepthAt(x, z) > 0) continue;
+    assert.ok(s.isRideable(s.surfaceAt(x, z)), `main path at z=${z}`);
+    clear++;
+  }
+  assert.ok(clear > 10);
+});
+
 test('the lake and the sea are water; the sand just inland of the sea is beach', () => {
   assert.equal(s.surfaceAt(g.LAKE_CENTER.x, 100), 'water');
   assert.equal(s.surfaceAt(0, g.coastZ(0) - 30), 'water');

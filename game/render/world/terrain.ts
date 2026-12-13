@@ -1,28 +1,35 @@
-import terrainWorkerUrl from './terrain-worker.ts?worker&url';
+import { startWorldWorker } from './start-world-worker';
+import { horizonTiles } from './horizon-tiles';
 import * as THREE from 'three';
 import { RoundedBoxGeometry } from 'three/addons/geometries/RoundedBoxGeometry.js';
 import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
 import { createRiver } from './river';
 import { createGroundLayers } from './ground-layers';
+import { loadSurfacePairs } from './surface-pairs';
+import { nearSamples, farSamples } from './ground-samples';
 import { mountainLayers, mountainGLSL } from './mountain-surface';
-import { horizonAngles, gridHeights, horizonGLSL } from './terrain-horizon';
+import { horizonGLSL, packHorizonSurface } from './terrain-horizon';
+import { requestHorizonGrid } from './horizon-grid';
+import type { IslandHeights } from './mist-field';
 import { farShadowGLSL, type FarShadow } from './far-shadow';
 import { bakeIslandMasks } from './mountain-bake-run';
-import { textureVariationGLSL } from './texture-variation';
+import { textureVariationGLSL, groundVariationGLSL } from './texture-variation';
+import { FULL_GROUND, GROUND_FAR, groundProgram, groundSpecializations, specializeGround } from './ground-programs';
 import { perfOn, devBuild } from '../../core/perf-flags';
 import { createRockGeometry, createRockMaterial, createWeatheredWoodMaterial } from './surfaces';
 import { roadSurface } from './road-surface';
+import { separateRoad } from './road-bands';
 import { roadMarkerSpot } from '../../sim/world/road-geometry';
 import { coastalGLSL, SEA_LEVEL, LAKE_LEVEL } from '../../sim/world/coastal-geography';
-import { coastalMaterialGLSL } from './coastal-material';
+import { beachShadowBias, coastalMaterialGLSL } from './coastal-material';
 
-import { WORLD_EXTENT, WORLD_RADIUS, TERRAIN_CHUNK, TERRAIN_STEP, hash, noise, pathX, riverX, roadZ, riverPresence, biomeAt, cacheTerrainBlock, releaseTerrainBlock, heightAt, vegetationExclusion, worldGeographyGLSL, waterHeightAt } from '../../sim/world/world';
+import { WORLD_EXTENT, WORLD_RADIUS, TERRAIN_CHUNK, TERRAIN_STEP, hash, noise, riverX, roadZ, riverPresence, biomeAt, cacheTerrainBlock, releaseTerrainBlock, heightAt, vegetationExclusion, worldGeographyGLSL, waterHeightAt } from '../../sim/world/world';
 import type { SolidCollider } from '../../sim/world/collision';
 import { createMeshSurface } from './surface-support';
 import { naturalLayout, groundedOrigin, type LayoutScatter } from '../../sim/world/placement';
 import { ROAD_CROSSING, BRIDGE_HALF_SPAN, BRIDGE_RAIL } from '../../sim/world/world-layout';
 import { WORLD_V2, WORLD_SEED } from '../../sim/world/world-flags';
-import { groundTileFeatures, GROUND_ROAD, GROUND_BANK, GROUND_MOUNTAIN } from '../../sim/world/ground-features';
+import { GROUND_ALL, GROUND_ROAD, groundTileFeatures } from '../../sim/world/ground-features';
 import type { GpuWarmup } from '../gpu/gpu-warmup';
 import { groundGeometry, buildTerrainTile, unpackTerrainTile, type TerrainTile, type PreparedTerrainTile } from './terrain-geometry';
 export { hash, noise, pathX, riverX, roadZ, roadDistance, heightAt } from '../../sim/world/world';
@@ -53,15 +60,12 @@ const horizonTextureGLSL=`${mountainGLSL}
   }
   // The island's range: north of the mountain foot (mountainFoot in coastal-geography.ts) and on the headlands east and west, above
   // 3 to 12 m (the river's valley through the range included: left out, it kept the old grey stone and its contour stripes), the
-  // ground is mountain (mountain-surface.ts) at every distance: the same rock, scree, snow
+  // ground is mountain (mountain-surface.ts) at every distance: the same rock, scree, turf
   // and the conifers below the tree line, on the near ground and on the distant surface alike, so nothing changes at the seam.
   float mountainZone(vec3 p){
     float foot=342.+sin(p.x*.009+.2)*29.+sin(p.x*.027+1.)*11.;
     return max(smoothstep(foot-10.,foot+40.,p.z),smoothstep(440.,500.,abs(p.x)))*smoothstep(3.,12.,p.y);
   }
-  // The island's tree line and snow line (the massifs rise to 140 to 250 m; coastal-geography.ts snowCoverage). Forest up the
-  // lower slopes to about 90 m, higher in the gullies and lower on the spurs (mountain-surface.ts), clumps above; then rock and scree.
-  const vec2 ISLAND_LINES=vec2(88.,330.);
   // The range's geology masks (mountain-masks.ts), baked at load on the distant terrain's 4 m grid: 385 x 385 from (-768, -768).
   // One texture of three panels on that grid (the masks, then the distant ground's two, farGroundGLSL): the near ground's shader
   // is at WebGL's sixteen samplers once the torch's and a lamp's shadow maps are in. Each read is clamped inside its own panel.
@@ -76,8 +80,15 @@ const horizonTextureGLSL=`${mountainGLSL}
  * by weight, as the near ground's own mip levels do) and the mesh's own normal. Before it the distant ground was one tinted stone
  * texture, grey and even, and the near ground faded into it over its last 40 m.
  */
-const farGroundGLSL=`
+const farGroundGLSL=(loop:boolean)=>`
   ${macroGLSL}
+  // The hand-over and the horizon must read the same colours. Near-ground
+  // height blending does not carry over to either of these distant reads.
+  vec4 distantPatch(sampler2DArray source,TexturePatch p,float layer){
+    return textureGrad(source,vec3(p.a,layer),patchRotate(p.dx,p.ra),patchRotate(p.dy,p.ra))*p.w.x
+      +textureGrad(source,vec3(p.b,layer),patchRotate(p.dx,p.rb),patchRotate(p.dy,p.rb))*p.w.y
+      +textureGrad(source,vec3(p.c,layer),patchRotate(p.dx,p.rc),patchRotate(p.dy,p.rc))*p.w.z;
+  }
   vec3 farGround(vec3 P,vec3 n){
     vec2 p=P.xz;
     // A and B in the macro texture's second and third panels (mountainGeo has the first).
@@ -96,13 +107,13 @@ const farGroundGLSL=`
     float mossField=damp*.55+surfaceNoise(p*.31+77.)*.2+surfaceNoise(p*1.3+11.)*.15+surfaceNoise(p*4.7)*.1;
     float wMoss=.72*smoothstep(.22,.78,mossField)*level*(1.-stoneB)*ground*(1.-dirt)*(1.-leafBlend*.45);
     float wFloor=max(.08,1.-max(max(max(wRock,wRocky),max(wPath,wRoots)),max(wLitter,wMoss)));
-    TexturePatch t=groundTexturePatch(groundUv/2.5);vec3 c=samplePatchLayer(uGroundColor,t,0.).rgb*wFloor;float w=wFloor;
-    if(wLitter>.02){t=groundTexturePatch(groundUv/3.+vec2(57.,9.));c+=samplePatchLayer(uGroundColor,t,1.).rgb*wLitter;w+=wLitter;}
-    if(wRoots>.02){t=groundTexturePatch(groundUv/1.67+vec2(13.,71.));c+=samplePatchLayer(uGroundColor,t,2.).rgb*vec3(.74,.72,.68)*wRoots;w+=wRoots;}
-    if(wMoss>.02){t=groundTexturePatch(groundUv/1.5+vec2(91.,37.));c+=samplePatchLayer(uGroundColor,t,3.).rgb*wMoss;w+=wMoss;}
-    if(wPath>.02){t=groundTexturePatch(groundUv/2.5+vec2(29.,5.));c+=samplePatchLayer(uGroundColor,t,4.).rgb*wPath;w+=wPath;}
-    if(wRocky>.02){t=groundTexturePatch(groundUv/2.+vec2(63.,44.));c+=samplePatchLayer(uGroundColor,t,5.).rgb*vec3(.66,.66,.64)*wRocky;w+=wRocky;}
-    if(wRock>.02){t=groundTexturePatch(P.xz/2.+vec2(21.,48.));c+=samplePatchLayer(uGroundColor,t,6.).rgb*wRock;w+=wRock;}
+    ${loop?farSamples:`TexturePatch t=groundTexturePatch(groundUv/2.5);vec3 c=distantPatch(uGroundColor,t,0.).rgb*wFloor;float w=wFloor;
+    if(wLitter>.02){t=groundTexturePatch(groundUv/3.+vec2(57.,9.));c+=distantPatch(uGroundColor,t,1.).rgb*wLitter;w+=wLitter;}
+    if(wRoots>.02){t=groundTexturePatch(groundUv/1.67+vec2(13.,71.));c+=distantPatch(uGroundColor,t,2.).rgb*vec3(.74,.72,.68)*wRoots;w+=wRoots;}
+    if(wMoss>.02){t=groundTexturePatch(groundUv/1.5+vec2(91.,37.));c+=distantPatch(uGroundColor,t,3.).rgb*wMoss;w+=wMoss;}
+    if(wPath>.02){t=groundTexturePatch(groundUv/2.5+vec2(29.,5.));c+=distantPatch(uGroundColor,t,4.).rgb*wPath;w+=wPath;}
+    if(wRocky>.02){t=groundTexturePatch(groundUv/2.+vec2(63.,44.));c+=distantPatch(uGroundColor,t,5.).rgb*vec3(.66,.66,.64)*wRocky;w+=wRocky;}
+    if(wRock>.02){t=groundTexturePatch(P.xz/2.+vec2(21.,48.));c+=distantPatch(uGroundColor,t,6.).rgb*wRock;w+=wRock;}`}
     c/=w;
     float broad=surfaceNoise(p*.065+5.)*.65+surfaceNoise(p*.19)*.35;
     c*=mix(vec3(.84,.87,.8),vec3(1.07,1.05,.98),broad);
@@ -125,8 +136,8 @@ export function createTerrain(scene: THREE.Scene, spawn: THREE.Vector3, renderer
   const textures:THREE.Texture[]=[];
   const solidColliders:SolidCollider[]=[];
   const distantProps:{object:THREE.Object3D;x:number;z:number;radius:number}[]=[];
-  const texture = (name: string, srgb = false) => {
-    const t = loader.load(name.startsWith('/')?name:`/textures/${name}.jpg`);
+  const texture = (name: string|THREE.Texture, srgb = false) => {
+    const t = typeof name==='string'?loader.load(name.startsWith('/')?name:`/textures/${name}.jpg`):name;
     t.wrapS = t.wrapT = THREE.RepeatWrapping;
     t.repeat.set(200, 200); t.anisotropy = scene.userData.maxAnisotropy??8;
     if (srgb) t.colorSpace = THREE.SRGBColorSpace;
@@ -149,10 +160,11 @@ export function createTerrain(scene: THREE.Scene, spawn: THREE.Vector3, renderer
   // depths on or off. The last of each are dev switches: tools/ghosting/page.js sets them through material.userData.relief.
   const relief={a:{value:new THREE.Vector4(6,24,3,1.5)},b:{value:new THREE.Vector4(1,.16,0,0)},c:{value:new THREE.Vector4(2,1,0,0)}};
   const zenith=new THREE.Vector3(0,1,0),sunDirection={get value(){return (scene.userData.sunDirection as THREE.Vector3|undefined)??zenith;}};
+  const beachBias={get value(){return beachShadowBias(sunDirection.value.y);}};
   const distantTint=new THREE.Color(horizonColor);
   // The forest floor: seven scanned layers in two texture arrays (colour + height, normal + roughness); see ground-layers.ts.
   const groundLayers=createGroundLayers(renderer);textures.push(groundLayers.color,groundLayers.surface);
-  // The mountains' scans (mountain-surface.ts), shared with the far range and kept for the renderer's life.
+  // The mountains' scans (mountain-surface.ts), shared across both meshes for the renderer's life.
   const mountain=mountainLayers(renderer);
   // On the distant terrain's 4 m grid, three panels side by side in one texture (mountainGeo, farGroundGLSL): the range's geology
   // masks, then what the near ground reads per vertex for the distant ground (far-forest-bake.ts groundA, groundB).
@@ -166,25 +178,31 @@ export function createTerrain(scene: THREE.Scene, spawn: THREE.Vector3, renderer
   let gotMountainTrees:(trees:{trees:Float32Array;horizons:Uint8Array})=>void=()=>{};
   const mountainTrees=new Promise<{trees:Float32Array;horizons:Uint8Array}>(resolve=>{gotMountainTrees=resolve;});
   // The distant terrain's 4 m grid of heights, for the island forest's distant layout (far-forest-bake.ts).
-  let heightGrid:{heights:Float32Array;n:number;step:number;x0:number}|undefined;
+  let heightGrid:IslandHeights|undefined,gotHeightGrid!:(grid:IslandHeights|undefined)=>void;
+  const heightGridReady=new Promise<IslandHeights|undefined>(resolve=>{gotHeightGrid=resolve;});
   mountainMacro.magFilter=mountainMacro.minFilter=THREE.LinearFilter;mountainMacro.needsUpdate=true;textures.push(mountainMacro);
   // Shared with the forest's scanned rocks, which take the lichen-rock layer as their close-up detail (forest.ts rockDetail).
   scene.userData.groundLayers=groundLayers;
   const material = new THREE.MeshStandardMaterial({ roughness: 1, color: 0xffffff });
-  // Pack roughness in normal-map alpha to leave texture units for flashlight shadows/cookie on 16-unit mobile GPUs.
-  const riverbedMap=texture('riverbed-diff',true),riverbedNormal=texture('/textures/riverbed-normal-rough.png');
-  const roadMap=texture('road-diff',true),roadNormal=texture('/textures/road-normal-rough.png');
+  const pairs=loadSurfacePairs(loader,!!renderer&&perfOn('surfacePairs')&&typeof Worker!=='undefined'&&typeof OffscreenCanvas!=='undefined'&&typeof createImageBitmap==='function');
+  const riverbedMap=texture('riverbed-diff',true),riverbedNormal=texture(pairs.riverbed);
+  const roadMap=texture('road-diff',true),roadNormal=texture(pairs.road);
   const stoneMap=texture('/plantassets/forest-variety/granite-diff.jpg',true);
-  const coastalMap=texture('/textures/coastal-diff.webp',true),coastalNormal=texture('/textures/coastal-normal-rough.png');
+  const packed=devBuild&&perfOn('coastalDelivery')?'?terrain-packed':'';
+  const coastalMap=texture('/textures/coastal-diff.webp',true),coastalNormal=texture('/textures/coastal-normal-rough.png'+packed);
   // Read when the shader is built: a dev switch for measuring the ground's texture reads with and without the savings.
   let GROUND_TAPS=perfOn('groundTaps');
   // Read the same way: off builds the first version of the relief march (an A/B for the cost and the look; set it, then material.needsUpdate).
   let RELIEF=perfOn('groundRelief');
-  material.onBeforeCompile = (shader) => {
+  const compactPrograms=WORLD_V2&&perfOn('groundPrograms')&&perfOn('groundVariants');
+  const groundLoop=WORLD_V2&&perfOn('groundLoop');
+  const road=WORLD_V2?roadSurface(worldGeographyGLSL,perfOn('roadLookup')?renderer?.capabilities.maxFragmentUniforms:0):undefined;
+  const compileGround = (mask:number):THREE.Material['onBeforeCompile'] => shader => {
     GROUND_TAPS=perfOn('groundTaps');
     RELIEF=perfOn('groundRelief');
+    const loop=groundLoop&&RELIEF;
     // The rebuilt world's road is worked out in game/render/world/road-surface.ts; the original keeps its narrow dirt track.
-    const road=WORLD_V2?roadSurface():undefined;
+    if(road?.table){shader.uniforms.uTerrainRoad={value:road.table};shader.uniforms.uRoadSteps={value:3};}
     if(farShadow)Object.assign(shader.uniforms,farShadow.uniforms);
     shader.uniforms.uMacro={value:mountainMacro};
     shader.uniforms.uNearCenter={value:nearCenter};shader.uniforms.uNearCoverage=nearCoverage;shader.uniforms.uDistantTint={value:distantTint};
@@ -194,6 +212,7 @@ export function createTerrain(scene: THREE.Scene, spawn: THREE.Vector3, renderer
     shader.uniforms.uMountainColor={value:mountain.color};shader.uniforms.uMountainSurface={value:mountain.surface};
     shader.uniforms.uParallax=parallax;shader.uniforms.uPathStyle=pathStyle;shader.uniforms.uPathTune=pathTune;shader.uniforms.uPathTint=pathTint;shader.uniforms.uSunDirection=sunDirection;
     shader.uniforms.uRelief=relief.a;shader.uniforms.uReliefB=relief.b;shader.uniforms.uReliefC=relief.c;
+    shader.uniforms.uBeachBias=beachBias;
     shader.uniforms.uCoastalMap={value:coastalMap};shader.uniforms.uCoastalNormal={value:coastalNormal};
     shader.uniforms.uBedMap={value:riverbedMap};shader.uniforms.uBedNormal={value:riverbedNormal};
     shader.vertexShader = `uniform vec2 uNearCenter;uniform float uNearCoverage;attribute float horizonY;attribute float treeGround;attribute vec4 biome;varying float vTreeGround;varying vec4 vBiome;varying vec3 vGroundPosition;\n${shader.vertexShader}`.replace('#include <begin_vertex>', `
@@ -208,7 +227,8 @@ export function createTerrain(scene: THREE.Scene, spawn: THREE.Vector3, renderer
       uniform vec4 uRelief,uReliefB,uReliefC;
       ${farShadowSource}
       ${textureVariationGLSL}
-      ${WORLD_V2?farGroundGLSL:''}
+      ${groundVariationGLSL}
+      ${WORLD_V2?farGroundGLSL(groundLoop):''}
       // Where each ground layer's patches sit (offset in xy) and how large its scan is (1/size in z), as the layer reads
       // below, and how deep its relief is in metres (w): the depth its height map spans.
       vec4 groundLayerFrame(int layer){
@@ -251,7 +271,7 @@ export function createTerrain(scene: THREE.Scene, spawn: THREE.Vector3, renderer
         return .033;
       }
       float reliefHeight(vec2 uv,float layer,vec2 gx,vec2 gy){return textureGrad(uGroundColor,vec3(uv,layer),gx,gy).a;}
-      ${worldGeographyGLSL}
+      ${road?.geography??worldGeographyGLSL}
       ${coastalMaterialGLSL}
       ${horizonTextureGLSL}
       ${road?road.functions:`float roadHalfWidth(float x){return 1.55+worldNoise(vec2(x*.047,118.))*.65+worldNoise(vec2(x*.17,72.))*.15;}
@@ -447,7 +467,7 @@ export function createTerrain(scene: THREE.Scene, spawn: THREE.Vector3, renderer
           }
         }
       }`}
-      TexturePatch floorP=groundTexturePatch(groundUv/2.5),litterP=groundTexturePatch(groundUv/3.+vec2(57.,9.)),rootsP=groundTexturePatch(groundUv/1.67+vec2(13.,71.));
+      ${loop?nearSamples(devBuild):`TexturePatch floorP=groundTexturePatch(groundUv/2.5),litterP=groundTexturePatch(groundUv/3.+vec2(57.,9.)),rootsP=groundTexturePatch(groundUv/1.67+vec2(13.,71.));
       TexturePatch mossP=groundTexturePatch(groundUv/1.5+vec2(91.,37.)),pathP=groundTexturePatch(groundUv/mix(2.17,2.5,pathSoft)+vec2(29.,5.)),rockyP=groundTexturePatch(groundUv/2.+vec2(63.,44.));
       ${RELIEF?`// The relief moved the lookup, not the patches: their cells, taps and weights stay where the unshifted ground put them
       // (a shift that crossed into another cell read a different crop of the scan than the march had followed), and their
@@ -461,8 +481,9 @@ export function createTerrain(scene: THREE.Scene, spawn: THREE.Vector3, renderer
       // The roots scan is pale, dry dirt; on this floor the soil round a trunk is dark and damp.
       if(wRoots>.02){cRoots=samplePatchLayer(uGroundColor,rootsP,2.);cRoots.rgb*=vec3(.74,.72,.68);}
       if(wMoss>.02)cMoss=samplePatchLayer(uGroundColor,mossP,3.);
+      if(wPath>.02||road>.001)cPath=samplePatchLayer(uGroundColor,pathP,pathLayer);
+      if(wRocky>.02){cRocky=samplePatchLayer(uGroundColor,rockyP,5.);cRocky.rgb*=vec3(.66,.66,.64);}`}
       if(wPath>.02||road>.001){
-        cPath=samplePatchLayer(uGroundColor,pathP,pathLayer);
         // Each candidate brought to this floor: the leafy mud a little warmer, the forest mud out of near black, the pale earth brown.
         // The leafy mud is half covered in small green leaves (13 % of the scan: hue past 45 degrees and saturated). Through the
         // earth's tint they came out a yellow khaki, and as the moss scan a dark emerald: neither is the green beside the path,
@@ -476,7 +497,6 @@ export function createTerrain(scene: THREE.Scene, spawn: THREE.Vector3, renderer
           cPath.rgb=mix(cPath.rgb,cFloor.rgb,leaf*uPathTune.y);
         }
       }
-      if(wRocky>.02){cRocky=samplePatchLayer(uGroundColor,rockyP,5.);cRocky.rgb*=vec3(.66,.66,.64);}
       if(wRock>.02){
         cRock=vec4(0.);
         if(stoneWeights.x>0.)cRock+=samplePatchLayer(uGroundColor,stoneX,6.)*stoneWeights.x;
@@ -494,7 +514,8 @@ export function createTerrain(scene: THREE.Scene, spawn: THREE.Vector3, renderer
       float groundHeight=(cFloor.a*bFloor+cLitter.a*bLitter+cRoots.a*bRoots+cMoss.a*bMoss+cPath.a*bPath+cRocky.a*bRocky+cRock.a*bRock)/bSum;
       ${devBuild?`// Dev: how many scan copies are layered in this pixel, as 1 / (sum of squared tap weights over all layers).
       float tapSumSq=0.;{float nF=bFloor/bSum,nL=bLitter/bSum,nR=bRoots/bSum,nM=bMoss/bSum,nP=bPath/bSum,nK=bRocky/bSum,nS=bRock/bSum;
-        tapSumSq=nF*nF*dot(floorP.w,floorP.w)+nL*nL*dot(litterP.w,litterP.w)+nR*nR*dot(rootsP.w,rootsP.w)+nM*nM*dot(mossP.w,mossP.w)+nP*nP*dot(pathP.w,pathP.w)+nK*nK*dot(rockyP.w,rockyP.w)+nS*nS;}`:''}
+        ${loop?'':'vec3 taps[6]=vec3[6](floorP.w,litterP.w,rootsP.w,mossP.w,pathP.w,rockyP.w);'}
+        tapSumSq=nF*nF*dot(taps[0],taps[0])+nL*nL*dot(taps[1],taps[1])+nR*nR*dot(taps[2],taps[2])+nM*nM*dot(taps[3],taps[3])+nP*nP*dot(taps[4],taps[4])+nK*nK*dot(taps[5],taps[5])+nS*nS;}`:''}
       vec3 leafColor=cLitter.rgb,dirt=cPath.rgb;
       // The stony layer's scan is the palest of the set; on this island the stones are dark and damp.
       float stoneShare=bRock/bSum;
@@ -527,7 +548,8 @@ export function createTerrain(scene: THREE.Scene, spawn: THREE.Vector3, renderer
         vec3 baseNormal=inverseTransformDirection(normalize(vNormal),viewMatrix);
         groundColor=mix(groundColor,${WORLD_V2?'farGround(vGroundPosition,baseNormal)':'uDistantTint*horizonTexture(uStoneMap,vGroundPosition,baseNormal)'},distantBlend);
       }
-      float sandCover=0.,snowCover=0.,mz=0.;Mountain mtn;
+      float mtnSky=1.;
+      float sandCover=0.,snowCover=0.,mz=0.,beachWet=0.,shingle=0.,strand=0.;Mountain mtn;
       TexturePatch coastDetail=groundTexturePatch(groundUv/.85+vec2(17.,63.));
       ${RELIEF?'shiftPatch(coastDetail,reliefShift/.85);':''}
       ${WORLD_V2?`
@@ -537,28 +559,45 @@ export function createTerrain(scene: THREE.Scene, spawn: THREE.Vector3, renderer
         (1.-smoothstep(2.,8.,lake+brokenEdge*.4))*.65);
       sandCover*=smoothstep(.55,.9,slopeNormal.y)*(1.-road);
       snowCover=snowCoverage(vGroundPosition,slopeNormal);
-      // Sand is wet, and half as bright, up to a hand's height over the water: by the sea, and now by the lake too, whose
-      // submerged pale sand otherwise shone up through clear water like a tropical lagoon's.
-      float wet=max(1.-smoothstep(.05,.65,vGroundPosition.y-(${SEA_LEVEL.toFixed(2)})),(1.-smoothstep(.05,.45,vGroundPosition.y-${LAKE_LEVEL.toFixed(2)}))*(1.-smoothstep(4.,14.,lake)));
       if(sandCover>.001){
         vec3 scan=coastPatch(uCoastalMap,coastDetail,0.).rgb;
-        // Preserve photographed grain while giving the sand a real beach's albedo: dry quartz-and-shell sand reflects .3 to .45.
-        // At .88/.76/.56 (a mean near .55) it read as snow and blinded the eye coming out of the wood (0 to 255: 193 in shade).
+        strand=1.-smoothstep(70.,110.,coast);
         float grain=clamp(dot(scan,vec3(.2126,.7152,.0722))*1.25+.38,.42,.9);
-        vec3 sand=SAND_ALBEDO*grain;
-        sand*=mix(1.,.46,wet);
+        float dampLake=(1.-smoothstep(.05,.45,vGroundPosition.y-${LAKE_LEVEL.toFixed(2)}))*(1.-smoothstep(4.,14.,lake));
+        vec3 sand=SAND_ALBEDO*grain*mix(1.,.46,dampLake);
+        if(strand>.001){
+          // Windrows of dark pebbles follow the last high water. Roughen the edge in metres on
+          // the beach itself so the tide mark wraps the hummocks and breaks around dry pockets.
+          float drift=surfaceNoise(p*.68+12.)-.5,grit=surfaceNoise(p*3.1+37.)-.5;
+          float wrack=coast+brokenEdge*.4+drift*.64+grit*.28;
+          float height=vGroundPosition.y-(${SEA_LEVEL.toFixed(2)})+drift*.11+grit*.04;
+          beachWet=strand*(1.-smoothstep(.08,.34,height));
+          float strip=1.-smoothstep(0.,1.4,abs(wrack-5.3));
+          shingle=strand*smoothstep(.26,.86,strip*.48+drift*.48+grit*.38+broad*.86)*.87;
+          vec3 sediment=STRAND_ALBEDO*grain*(.77+broad*.37+drift*.24+grit*.19);
+          if(shingle>.005)sediment=mix(sediment,samplePatch(uBedMap,gravelPatch).rgb*vec3(.79,.85,.87),shingle);
+          sand=mix(sand,sediment*mix(1.,.35,beachWet),strand);
+        }
         groundColor=mix(groundColor,sand,sandCover);
       }
-      // The range is the same rock, scree and turf near as far (mountain-surface.ts), from about 30 degrees up even at the tunnels'
-      // mouths; only its forest is not: within 80 m the real trees stand there, so under them the forest floor's own layers stay,
-      // and the far view's dark forest floor takes over by 260 m (the first version kept everything short of 55 degrees as forest
-      // floor near the eye, so the slopes over the tunnels were not the mountain seen from the lake).
-      vec3 mtnN=inverseTransformDirection(normalize(vNormal),viewMatrix);
-      float mtnFar=smoothstep(80.,260.,length(vGroundPosition-cameraPosition));
-      mz=mountainZone(vGroundPosition)*mix(smoothstep(.12,.24,1.-mtnN.y),1.,mtnFar);
+      // The forest floor gives way to the mountain's ground cover before the actual streaming edge (112 m at most).
+      // Height, normal and sky occlusion meet the same 4 m terrain there, even when the edge moves during streaming.
+      vec3 mtnDx=dFdx(vGroundPosition),mtnDy=dFdy(vGroundPosition);
+      mz=mountainZone(vGroundPosition);
       if(mz>.001){
-        mtn=mountainLook(vGroundPosition,mtnN,1.,ISLAND_LINES,mountainGeo(vGroundPosition));
-        mz*=1.-mtn.forest*(1.-mtnFar);
+        float mtnFar=smoothstep(uNearCoverage*.54,uNearCoverage,detailDistance);
+        vec3 mtnN=inverseTransformDirection(normalize(vNormal),viewMatrix);
+        if(mtnFar>0.){
+          vec3 edge=texture(uMacro,macroAt(p,2.)).gba;
+          if(edge.z>0.){
+            vec2 e=edge.xy*2.-1.;
+            vec3 ridge=normalize(vec3(2.*e.x,1.-dot(e,e),2.*e.y));
+            mtnN=normalize(mix(mtnN,ridge,distantBlend));
+            mtnSky=mix(1.,mix(edge.z,sqrt(edge.z),.38),mtnFar*mz);
+          }
+        }
+        mtn=mountainLook(vGroundPosition,mtnN,mountainGeo(vGroundPosition),mtnDx,mtnDy);
+        mz*=mix(smoothstep(.1,.24,1.-mtnN.y)*(1.-mtn.forest),1.,mtnFar);
         snowCover*=1.-mz;sandCover*=1.-mz;
         groundColor=mix(groundColor,mtn.albedo,mz);
       }
@@ -567,26 +606,30 @@ export function createTerrain(scene: THREE.Scene, spawn: THREE.Vector3, renderer
       diffuseColor.rgb=groundColor;
       `).replace('#include <roughnessmap_fragment>',`
       // The layers' normals and roughness, from the second array, for the layers the colour blend used.
-      vec4 sFloor=samplePatchLayerSurface(uGroundSurface,floorP,0.);
+      ${loop?'vec4 groundSurface=surfaces[0]*bFloor+surfaces[1]*bLitter+surfaces[2]*bRoots+surfaces[3]*bMoss+surfaces[4]*bPath+surfaces[5]*bRocky;':`vec4 sFloor=samplePatchLayerSurface(uGroundSurface,floorP,0.);
       vec4 groundSurface=sFloor*bFloor;
       if(bLitter>0.)groundSurface+=samplePatchLayerSurface(uGroundSurface,litterP,1.)*bLitter;
       if(bRoots>0.)groundSurface+=samplePatchLayerSurface(uGroundSurface,rootsP,2.)*bRoots;
       if(bMoss>0.)groundSurface+=samplePatchLayerSurface(uGroundSurface,mossP,3.)*bMoss;
       if(bPath>0.)groundSurface+=samplePatchLayerSurface(uGroundSurface,pathP,pathLayer)*bPath;
-      if(bRocky>0.)groundSurface+=samplePatchLayerSurface(uGroundSurface,rockyP,5.)*bRocky;
+      if(bRocky>0.)groundSurface+=samplePatchLayerSurface(uGroundSurface,rockyP,5.)*bRocky;`}
       groundSurface/=max(bSum-bRock,1e-5);
       float roughnessFactor=clamp(groundSurface.w,.35,1.);
       ${road?road.roughness:'if(road>.001)roughnessFactor=mix(roughnessFactor,samplePatch(uRoadNormal,roadPatch).a*.82+.08,road);'}
       if(bank>.001)roughnessFactor=mix(roughnessFactor,samplePatch(uBedNormal,gravelPatch).a*.72+.12,bank);
       roughnessFactor=mix(roughnessFactor,.98,distantBlend);
-      if(sandCover>.001)roughnessFactor=mix(roughnessFactor,coastPatch(uCoastalNormal,coastDetail,0.).a*.72+.15,sandCover);
+      if(sandCover>.001)roughnessFactor=mix(roughnessFactor,mix(coastPatch(uCoastalNormal,coastDetail,0.).a*.72+.15,.43+.17*shingle,beachWet),sandCover);
       if(snowCover>.001)roughnessFactor=mix(roughnessFactor,.94,snowCover);
       if(mz>.001)roughnessFactor=mix(roughnessFactor,mtn.roughness,mz);
       `).replace('#include <normal_fragment_maps>',`
       vec3 detailNormal=normalize(vec3(groundSurface.xy,max(groundSurface.z,.05)));
       ${road?road.normal:'if(road>.001){vec3 n=samplePatchNormal(uRoadNormal,roadPatch);n.xy*=.5;detailNormal=mix(detailNormal,n,road);}'}
       if(bank>.001){vec3 n=samplePatchNormal(uBedNormal,gravelPatch);n.xy*=.65;detailNormal=mix(detailNormal,n,bank);}
-      if(sandCover>.001)detailNormal=mix(detailNormal,normalize(mix(vec3(0.,0.,1.),coastNormal(coastDetail,0.),.62)),sandCover);
+      if(sandCover>.001){
+        vec3 sandN=mix(vec3(0.,0.,1.),coastNormal(coastDetail,0.),.62-.26*beachWet);
+        if(shingle>.005)sandN=mix(sandN,samplePatchNormal(uBedNormal,gravelPatch),shingle*.74);
+        detailNormal=mix(detailNormal,normalize(sandN),sandCover);
+      }
       if(snowCover>.001)detailNormal=mix(detailNormal,coastNormal(coastDetail,1.),snowCover*.7);
       vec3 worldGroundNormal=inverseTransformDirection(normal,viewMatrix);
       vec3 groundTangent=normalize(vec3(worldGroundNormal.y,-worldGroundNormal.x,0.));
@@ -610,8 +653,12 @@ export function createTerrain(scene: THREE.Scene, spawn: THREE.Vector3, renderer
       #include <lights_fragment_end>
       // The relief's own shadows (see the parallax above) take the direct light only: sky light still reaches the hollows.
       reflectedLight.directDiffuse*=reliefShade;reflectedLight.directSpecular*=reliefShade;
+      reflectedLight.indirectDiffuse*=mtnSky;reflectedLight.indirectSpecular*=mtnSky;
       // Past the sun's own 72 m map (shadows.ts) the island-wide one (far-shadow.ts) carries the trees' and the land's shadows.
-      {float w=smoothstep(26.,34.,length(vGroundPosition.xz-cameraPosition.xz));if(w>0.){float far=mix(1.,farShadow(vGroundPosition,.8),w);reflectedLight.directDiffuse*=far;reflectedLight.directSpecular*=far;}}
+      {float w=smoothstep(26.,34.,length(vGroundPosition.xz-cameraPosition.xz));if(w>0.){
+        float bias=mix(.8,max(.8,uBeachBias),strand*sandCover);
+        float far=mix(1.,farShadow(vGroundPosition,bias),w);reflectedLight.directDiffuse*=far;reflectedLight.directSpecular*=far;
+      }}
       `);
     // Dev debug views (uReliefB.z), as grey: 1 the layer count * .06, 2 a constant (uReliefB.w), 3 the depth the ray reached * .5, 4 the steps * .01,
     // 5 how far the lookup jumps between neighbouring pixels (pixels * .04), 6 how far one march step moves it (pixels * .04).
@@ -624,41 +671,28 @@ export function createTerrain(scene: THREE.Scene, spawn: THREE.Vector3, renderer
         gl_FragColor=vec4(vec3(v),1.);
       }
       `);
+    if(WORLD_V2){
+      const {text,features,missed}=specializeGround(shader.fragmentShader,mask,compactPrograms);
+      if(devBuild&&missed)console.warn(`SILENCE: missing ground mask ${missed}, using the whole shader.`);
+      if(features)shader.uniforms.uGroundFeatures={value:features};
+      shader.fragmentShader=text;
+    }
   };
+  // The straight forest floor is compiled without the road, river, mountains or distant hand-over. Other tiles
+  // can share the bridge program while keeping their own masks (sim/world/ground-features.ts).
+  const cacheKey=(mask:number)=>`silence-ground-layers-v5${WORLD_V2?`-w2-${WORLD_SEED}`:''}-${perfOn('groundTaps')?'taps':'all'}-${perfOn('groundRelief')?'relief':'legacy'}${devBuild?'-dev':''}-${compactPrograms?'shared':'cut'}${road?.table?'-lookup':''}${groundLoop?'-loop':''}-${groundProgram(mask,compactPrograms)}`;
+  material.onBeforeCompile=compileGround(FULL_GROUND);
   material.userData.parallax=parallax;material.userData.relief=relief;
-  material.customProgramCacheKey=()=> `silence-ground-layers-v4${WORLD_V2?`-w2-${WORLD_SEED}`:''}-${perfOn('groundTaps')?'taps':'all'}-${perfOn('groundRelief')?'relief':'legacy'}${devBuild?'-dev':''}`;
-  // A tile that cannot show the road, a river bank or the mountain is drawn with a program built without them, and so is every tile
-  // inside the ring where the near ground hands over to the distant one (sim/world/ground-features.ts has the tiles' test and the
-  // measurement: the code for what is not there cost 3.3 ms of a 28 ms frame at 2560 x 1440 in the deep forest). Each cut puts a
-  // constant where the shader worked the mask out, and the compiler drops what hangs on it. A cut that no longer finds its line
-  // leaves the whole shader in: the picture is the same either way, only the saving is lost (said once, in the dev server).
-  const GROUND_FAR=8;
-  const GROUND_CUTS:[feature:number,from:string|RegExp,to:string][]=[
-    [GROUND_ROAD,'bool roadHere=roadFrame(p,roadA,roadS,roadT);','roadA=0.;roadS=0.;roadT=vec2(1.,0.);bool roadHere=false;'],
-    [GROUND_BANK,'float bank=bedWeight(vGroundPosition);','float bank=0.;'],
-    [GROUND_MOUNTAIN,/mz=mountainZone\(vGroundPosition\)[^;]*;/,'mz=0.;'],
-    // The hand-over to the distant ground stays in the tiles that reach its ring (GROUND_FAR, see updateChunks): a program each, so
-    // the ring's tiles (2.3 ms of the frame with the whole shader) lose what they cannot show as well.
-    [GROUND_FAR,`float distantBlend=smoothstep(max(uNearCoverage*.65,uNearCoverage-${TRANSITION_WIDTH}.),uNearCoverage,detailDistance);`,'float distantBlend=0.;'],
-  ];
+  material.customProgramCacheKey=()=>cacheKey(FULL_GROUND);
   const groundVariants=new Map<number,THREE.MeshStandardMaterial>();
+  let bandMaterials:THREE.Material[]|undefined;
   /** The ground's material with only `keep` left in: any of the GROUND_ features or none, with or without GROUND_FAR. */
   const groundVariant=(keep:number)=>{
     let variant=groundVariants.get(keep);
     if(!variant){
       variant=new THREE.MeshStandardMaterial({roughness:1,color:0xffffff});variant.userData=material.userData;
-      variant.onBeforeCompile=(shader,renderer)=>{
-        material.onBeforeCompile(shader,renderer);
-        let source=shader.fragmentShader;
-        for(const [feature,from,to] of GROUND_CUTS){
-          if(feature&keep)continue;
-          const cut=source.replace(from,to);
-          if(cut===source){if(devBuild)console.warn(`SILENCE: the ground shader no longer has "${String(from).slice(0,48)}": tiles are drawn with the whole shader (terrain.ts GROUND_CUTS).`);return;}
-          source=cut;
-        }
-        shader.fragmentShader=source;
-      };
-      variant.customProgramCacheKey=()=>`${material.customProgramCacheKey()}-keep${keep}`;
+      variant.onBeforeCompile=compileGround(keep);
+      variant.customProgramCacheKey=()=>cacheKey(keep);
       groundVariants.set(keep,variant);
     }
     return variant;
@@ -671,11 +705,10 @@ export function createTerrain(scene: THREE.Scene, spawn: THREE.Vector3, renderer
     variantsWarmed=true;
     const stand=new THREE.PlaneGeometry(1,1),group=new THREE.Group();
     stand.setAttribute('treeGround',new THREE.BufferAttribute(new Float32Array(4),1));stand.setAttribute('biome',new THREE.BufferAttribute(new Float32Array(16),4));stand.setAttribute('horizonY',new THREE.BufferAttribute(new Float32Array(4),1));
-    for(let keep=0;keep<(GROUND_ROAD|GROUND_BANK|GROUND_MOUNTAIN);keep++)for(const far of [0,GROUND_FAR]){const mesh=new THREE.Mesh(stand,groundVariant(keep|far));mesh.receiveShadow=true;group.add(mesh);}
+    for(const keep of groundSpecializations(compactPrograms)){const mesh=new THREE.Mesh(stand,groundVariant(keep));mesh.receiveShadow=true;group.add(mesh);}
     warm.add({label:'ground variants',textures:[],object:group});
   };
-  // `keep`: the features the tile's program keeps (0 none), or -1 for the whole shader (a tile with all three). A tile with two
-  // (a river in the mountains, a tunnel's mouth) drew with the whole shader at first: nine such tiles were 2 ms of a frame by the river.
+  // `keep` is the minimum set of features the tile's program must provide.
   const terrainChunks=new Map<string,{tile:TerrainTile;mesh:THREE.Mesh;keep:number}>();
   // The low-detail distant surface preserves the mountain silhouette and covers
   // teleports while near chunks stream. It is below the exact walkable surface.
@@ -687,54 +720,77 @@ export function createTerrain(scene: THREE.Scene, spawn: THREE.Vector3, renderer
   horizonMaterial.onBeforeCompile=shader=>{
     shader.uniforms.uNearCenter={value:nearCenter};
     shader.uniforms.uNearCoverage=nearCoverage;
+    shader.uniforms.uBeachBias=beachBias;
     shader.uniforms.uCoastalMap={value:coastalMap};shader.uniforms.uCoastalNormal={value:coastalNormal};
     shader.uniforms.uMountainColor={value:mountain.color};shader.uniforms.uMountainSurface={value:mountain.surface};shader.uniforms.uMacro={value:mountainMacro};shader.uniforms.uSunDirection=sunDirection;shader.uniforms.uReflectionClip=reflectionClip;if(farShadow)Object.assign(shader.uniforms,farShadow.uniforms);shader.uniforms.uGroundColor={value:groundLayers.color};
     shader.vertexShader=`attribute vec4 horizonA,horizonB;varying vec4 vHorizonA,vHorizonB;varying vec3 vHorizon;varying vec3 vRidgeNormal;\n${shader.vertexShader}`.replace('#include <worldpos_vertex>','#include <worldpos_vertex>\nvHorizonA=horizonA;vHorizonB=horizonB;vHorizon=(modelMatrix*vec4(transformed,1.)).xyz;vRidgeNormal=normalize(mat3(modelMatrix)*normal);');
-    shader.fragmentShader=`uniform vec2 uNearCenter;uniform float uNearCoverage,uReflectionClip;uniform vec3 uSunDirection;varying vec3 vHorizon;varying vec3 vRidgeNormal;\n${farShadowSource}\n${textureVariationGLSL}\nuniform sampler2DArray uGroundColor;\n${WORLD_V2?farGroundGLSL:''}\n${horizonTextureGLSL}\n${horizonGLSL}\nfloat hz=0.;Mountain hm;\n${coastalGLSL}\n${coastalMaterialGLSL}\n${shader.fragmentShader}`.replace('#include <map_fragment>',`
+    shader.fragmentShader=`uniform vec2 uNearCenter;uniform float uNearCoverage,uReflectionClip;uniform vec3 uSunDirection;varying vec3 vHorizon;varying vec3 vRidgeNormal;\n${farShadowSource}\n${textureVariationGLSL}\nuniform sampler2DArray uGroundColor;\n${WORLD_V2?farGroundGLSL(groundLoop):''}\n${horizonTextureGLSL}\n${horizonGLSL}\nfloat hz=0.;Mountain hm;\n${coastalGLSL}\n${coastalMaterialGLSL}\n${shader.fragmentShader}`.replace('#include <map_fragment>',`
       if(length(vHorizon.xz-uNearCenter)<uNearCoverage||vHorizon.y<uReflectionClip)discard;
-      ${WORLD_V2?'diffuseColor.rgb=farGround(vHorizon,normalize(vRidgeNormal));':'diffuseColor.rgb*=horizonTexture(map,vHorizon,vRidgeNormal);'}
       ${WORLD_V2?`
+      vec3 mtnDx=dFdx(vHorizon),mtnDy=dFdy(vHorizon);
       hz=mountainZone(vHorizon);
-      if(hz>.001){hm=mountainLook(vHorizon,normalize(vRidgeNormal),1.,ISLAND_LINES,mountainGeo(vHorizon));diffuseColor.rgb=mix(diffuseColor.rgb,hm.albedo,hz);}
+      if(hz<1.)diffuseColor.rgb=farGround(vHorizon,normalize(vRidgeNormal));
+      if(hz>.001){hm=mountainLook(vHorizon,normalize(vRidgeNormal),mountainGeo(vHorizon),mtnDx,mtnDy);diffuseColor.rgb=mix(diffuseColor.rgb,hm.albedo,hz);}
       TexturePatch detail=groundTexturePatch(vHorizon.xz/2.1);
       float snow=snowCoverage(vHorizon,normalize(vRidgeNormal));
       float sand=(1.-smoothstep(beachWidth(vHorizon.xz)*.65,beachWidth(vHorizon.xz)+8.,coastDistance(vHorizon.xz)))*smoothstep(.55,.9,vRidgeNormal.y);
-      diffuseColor.rgb=mix(diffuseColor.rgb,SAND_ALBEDO*clamp(dot(coastPatch(uCoastalMap,detail,0.).rgb,vec3(.2126,.7152,.0722))*1.25+.38,.42,.9),sand);
+      diffuseColor.rgb=mix(diffuseColor.rgb,STRAND_ALBEDO*clamp(dot(coastPatch(uCoastalMap,detail,0.).rgb,vec3(.2126,.7152,.0722))*1.25+.38,.42,.9),sand);
       diffuseColor.rgb=mix(diffuseColor.rgb,coastPatch(uCoastalMap,detail,1.).rgb*vec3(.88,.94,1.),snow*(1.-hz));
-      `:''}
+      `:'diffuseColor.rgb*=horizonTexture(map,vHorizon,vRidgeNormal);'}
     `).replace('#include <roughnessmap_fragment>','#include <roughnessmap_fragment>\n      if(hz>.001)roughnessFactor=mix(roughnessFactor,hm.roughness,hz);')
       .replace('#include <normal_fragment_maps>','#include <normal_fragment_maps>\n      if(hz>.001)normal=normalize(mix(normal,mat3(viewMatrix)*hm.normal,hz));')
       // The land's own shadows and sky occlusion beyond the sun's shadow map (terrain-horizon.ts).
-      .replace('#include <lights_fragment_end>','#include <lights_fragment_end>\n      {float sh=horizonShadow(normalize(uSunDirection))*farShadow(vHorizon,1.2),sky=horizonSky();reflectedLight.directDiffuse*=sh;reflectedLight.directSpecular*=sh;reflectedLight.indirectDiffuse*=sky;reflectedLight.indirectSpecular*=sky;}');
+      .replace('#include <lights_fragment_end>',`
+        #include <lights_fragment_end>
+        float beyond=smoothstep(0.,36.,length(vHorizon.xz-uNearCenter)-uNearCoverage);
+        float bias=mix(.8,1.2,beyond);
+        ${WORLD_V2?'bias=mix(bias,max(bias,uBeachBias),sand);':''}
+        float sh=mix(1.,horizonShadow(normalize(uSunDirection)),beyond)*farShadow(vHorizon,bias);
+        float skyView=horizonSky();
+        float sky=mix(1.,mix(skyView,sqrt(skyView),.38*hz),mix(hz,1.,beyond));
+        reflectedLight.directDiffuse*=sh;reflectedLight.directSpecular*=sh;
+        reflectedLight.indirectDiffuse*=sky;reflectedLight.indirectSpecular*=sky;
+      `);
   };
-  const horizonGeometry=groundGeometry(WORLD_EXTENT*2,384,0,0);
-  {
-    // Its horizons in eight directions, from its own 4 m grid, out to 480 m (terrain-horizon.ts): measured 0.1 to 0.2 s at load.
-    const n=385,step=WORLD_EXTENT*2/384,pos=horizonGeometry.attributes.position.array as Float32Array,grid=new Float32Array(n*n);
-    for(let i=0;i<n*n;i++){const c=Math.round((pos[i*3]+WORLD_EXTENT)/step),r=Math.round((pos[i*3+2]+WORLD_EXTENT)/step);grid[r*n+c]=pos[i*3+1];}
-    const angles=horizonAngles(pos,n*n,gridHeights(grid,n,step,-WORLD_EXTENT,-WORLD_EXTENT),step,480);
-    const a=new Uint8Array(n*n*4),b=new Uint8Array(n*n*4);
-    for(let i=0;i<n*n;i++)for(let k=0;k<4;k++){a[i*4+k]=angles[i*8+k];b[i*4+k]=angles[i*8+4+k];}
-    horizonGeometry.setAttribute('horizonA',new THREE.BufferAttribute(a,4,true));horizonGeometry.setAttribute('horizonB',new THREE.BufferAttribute(b,4,true));
-    heightGrid={heights:grid,n,step,x0:-WORLD_EXTENT};
-    // The geology masks from the same heights, in a worker (mountain-bake.ts): about 0.3 s, off this thread.
-    if(WORLD_V2)void bakeIslandMasks(grid,n,step,-WORLD_EXTENT).then(bake=>{
-      if(disposedMacro)return;
-      setPanel(0,bake.masks);
-      gotMountainTrees({trees:bake.trees,horizons:bake.treeHorizons});
-    });
-  }
-  const horizon=new THREE.Mesh(horizonGeometry,horizonMaterial);
-  // The distant ground casts into the island-wide shadow (whole, under the near tiles too), so ridges shade what lies past them.
-  const horizonCasterMaterial=new THREE.MeshBasicMaterial();
-  if(farShadow){const caster=new THREE.Mesh(horizonGeometry,horizonCasterMaterial);caster.name='Distant ground (shadow caster)';caster.matrixAutoUpdate=false;farShadow.casters.add(caster);}
+  const horizon=new THREE.Group(),horizonCasterMaterial=new THREE.MeshBasicMaterial();
+  let horizonGeometry:THREE.BufferGeometry|undefined,caster:THREE.Mesh|undefined;
+  let sections:THREE.BufferGeometry[]=[];
   // The mountain silhouette is retained in the main view (layer 2 is enabled
   // by the game camera), but does not need a duplicate draw in the water's
   // layer-0 reflection. Reflected terrain fades into the same fog/sky before
   // this coarse horizon contributes a visible landmark.
-  horizon.name='Coastal headlands and alpine skyline';horizon.renderOrder=2;horizon.layers.set(2);
+  horizon.name='Coastal headlands and alpine skyline';horizon.layers.set(2);
   // Layer 3: the water's far reflection pass (river.ts) draws it, with the far range and the sky, out to the far plane.
   horizon.layers.enable(3);scene.add(horizon);
+  // The 148,225 heights and their eight horizons took 1.3 s on the page thread.
+  // Build them alongside the near terrain, forest and shader compilation. The
+  // loading veil still waits for the grid and both bakes that depend on it.
+  const horizonItem='mountain-bake:horizon',manager=THREE.DefaultLoadingManager;
+  const background=!!renderer&&WORLD_V2&&perfOn('horizonWorker')&&typeof Worker!=='undefined';
+  if(background)manager.itemStart(horizonItem);
+  const cancelHorizon=requestHorizonGrid(MACRO_N,MACRO_STEP,-WORLD_EXTENT,()=>background?startWorldWorker('bake'):undefined,({heights,n,step,x0,a,b})=>{
+    heightGrid={heights,n,step,x0};
+    horizonGeometry=groundGeometry(WORLD_EXTENT*2,n-1,0,0,undefined,heights);
+    horizonGeometry.setAttribute('horizonA',new THREE.BufferAttribute(a,4,true));horizonGeometry.setAttribute('horizonB',new THREE.BufferAttribute(b,4,true));
+    sections=perfOn('horizonTiles')?horizonTiles(horizonGeometry,n-1,6):[horizonGeometry];
+    for(const section of sections){
+      const piece=new THREE.Mesh(section,horizonMaterial);piece.renderOrder=2;
+      piece.layers.set(2);piece.layers.enable(3);piece.matrixAutoUpdate=false;horizon.add(piece);
+    }
+    // The complete basin also casts into the island-wide shadow, even below near tiles.
+    if(farShadow){
+      caster=new THREE.Mesh(horizonGeometry,horizonCasterMaterial);caster.name='Distant ground (shadow caster)';caster.matrixAutoUpdate=false;
+      farShadow.casters.add(caster);farShadow.invalidate();
+    }
+    if(WORLD_V2)void bakeIslandMasks(heights,n,step,x0).then(bake=>{
+      if(disposedMacro)return;
+      setPanel(0,bake.masks);
+      gotMountainTrees({trees:bake.trees,horizons:bake.treeHorizons});
+    });
+  },()=>{
+    gotHeightGrid(heightGrid);
+    if(background)manager.itemEnd(horizonItem);
+  });
   // The open sea's floor, past the distant terrain's edge (its 1.5 km square) out to where the sea ends (river.ts, 16 km), a metre
   // below the island's shelf (coastal-geography.ts levels it 46 m under the sea). Without it the water there had nothing under
   // it and let the sky through: a pale, ragged strip at the horizon, and the shelf's edge a dark band before it.
@@ -769,7 +825,7 @@ export function createTerrain(scene: THREE.Scene, spawn: THREE.Vector3, renderer
     scene.add(roadOnDeck);
   }
   let worker:Worker|undefined;
-  let requested:TerrainTile|undefined,prepared:PreparedTerrainTile|undefined;
+  const requested=new Set<string>(),prepared:PreparedTerrainTile[]=[];
   let pendingChunks=0,pendingNear=0,lastCoverageUpdate=performance.now();
   const tileKey=({x,z}:TerrainTile)=>`${x},${z}`;
   function addTile(tile:TerrainTile,geometry:THREE.BufferGeometry){
@@ -782,23 +838,36 @@ export function createTerrain(scene: THREE.Scene, spawn: THREE.Vector3, renderer
     // distance dissolve), so the GPU cannot hide them for free the other way round. Measured at 1920x1080: -1.2 ms at the
     // canopy station, -0.45 ms at spawn (interleaved A/B, work/perf/ov.js).
     if(perfOn('terrainLast'))mesh.renderOrder=1;
-    const features=groundTileFeatures(tile.x,tile.z);
-    scene.add(mesh);terrainChunks.set(tileKey(tile),{tile,mesh,keep:features===(GROUND_ROAD|GROUND_BANK|GROUND_MOUNTAIN)?-1:features});
+    let features=groundTileFeatures(tile.x,tile.z);
+    if(features===GROUND_ROAD&&geometry.index?.array instanceof Uint16Array){
+      const indices=geometry.index.array,plain=separateRoad(indices,tile.x,tile.z);
+      if(plain===indices.length)features=0;
+      else if(plain>0){
+        geometry.addGroup(0,plain,0);
+        geometry.addGroup(plain,indices.length-plain,1);
+      }
+    }
+    scene.add(mesh);terrainChunks.set(tileKey(tile),{tile,mesh,keep:features});
   }
   function stopWorker(){
-    worker?.terminate();worker=undefined;requested=undefined;prepared=undefined;
+    worker?.terminate();worker=undefined;requested.clear();prepared.length=0;
   }
   function updateChunks(player:THREE.Vector3,initial=false) {
     nearCenter.set(player.x,player.z);
-    if(prepared){
-      const {tile}=prepared;
+    // Keep a short queue on the existing worker. The first batches can finish while the main
+    // thread is still placing props. Attach just one result per frame to bound geometry work.
+    const data=prepared.shift();
+    if(data){
+      const {tile}=data;
       if(tileDistanceSquared(tile.x,tile.z,player.x,player.z)<RETAIN_RADIUS**2){
-        cacheTerrainBlock(tile.x,tile.z,prepared.heights);
-        layout.cacheCell(tile.x,tile.z,prepared.layout);
-        addTile(tile,unpackTerrainTile(prepared));
+        cacheTerrainBlock(tile.x,tile.z,data.heights);
+        layout.cacheCell(tile.x,tile.z,data.layout);
+        addTile(tile,unpackTerrainTile(data));
       }
-      prepared=undefined;requested=undefined;
+      requested.delete(tileKey(tile));
     }
+    const ahead=perfOn('queueTerrain'),depth=ahead?(initial?12:3):1;
+    const batch:{x:number;z:number;distance:number}[]|undefined=initial&&worker&&ahead?[]:undefined;
     let coverage2=DETAIL_RADIUS**2,next:TerrainTile|undefined,nextDistance2=Infinity;
     pendingChunks=0;pendingNear=0;
     const minX=Math.floor((player.x-PREFETCH_RADIUS)/TERRAIN_CHUNK),maxX=Math.floor((player.x+PREFETCH_RADIUS)/TERRAIN_CHUNK);
@@ -818,11 +887,16 @@ export function createTerrain(scene: THREE.Scene, spawn: THREE.Vector3, renderer
       coverage2=Math.min(coverage2,distance2);
       if(!inWorld)continue;
       pendingChunks++;
+      if(requested.has(`${x},${z}`))continue;
+      batch?.push({x,z,distance:distance2});
       if(distance2<nextDistance2){nextDistance2=distance2;next={x,z};}
     }
-    if(!initial&&!requested&&next){
+    if(batch&&worker){
+      batch.sort((a,b)=>a.distance-b.distance);
+      for(const {x,z} of batch.slice(0,depth)){requested.add(`${x},${z}`);worker.postMessage({x,z});}
+    }else if(!initial&&requested.size<depth&&next){
       if(worker){
-        requested=next;worker.postMessage(next);
+        requested.add(tileKey(next));worker.postMessage(next);
       }else{
         // The same geometry is available in browsers that block workers.
         addTile(next,buildTerrainTile(next,layout));
@@ -841,7 +915,10 @@ export function createTerrain(scene: THREE.Scene, spawn: THREE.Vector3, renderer
       const distance2=tileDistanceSquared(tile.x,tile.z,player.x,player.z);
       mesh.visible=distance2<nearCoverage.value**2;
       const farX=Math.max(Math.abs(player.x-tile.x*TERRAIN_CHUNK),Math.abs(player.x-(tile.x+1)*TERRAIN_CHUNK)),farZ=Math.max(Math.abs(player.z-tile.z*TERRAIN_CHUNK),Math.abs(player.z-(tile.z+1)*TERRAIN_CHUNK));
-      mesh.material=variants&&keep>=0?groundVariant(Math.hypot(farX,farZ)+1<handOver?keep:keep|GROUND_FAR):material;
+      const features=variants&&keep!==GROUND_ALL?keep|(Math.hypot(farX,farZ)+1>=handOver?GROUND_FAR:0):FULL_GROUND;
+      if(features===GROUND_ROAD&&mesh.geometry.groups.length&&perfOn('roadBands')){
+        mesh.material=bandMaterials??=[groundVariant(0),groundVariant(GROUND_ROAD)];
+      }else mesh.material=features===FULL_GROUND?material:groundVariant(features);
       // three.js draws opaque things of one render order grouped by material, then front to back. With one ground material that was
       // front to back; with the variants it became by program, and on a mountainside (ground behind ground) the far tiles' pixels
       // were shaded and then covered, and the variants (made later than the far forest's material) came after the far forest's
@@ -852,10 +929,8 @@ export function createTerrain(scene: THREE.Scene, spawn: THREE.Vector3, renderer
     }
   }
   try{
-    const url=new URL(terrainWorkerUrl,import.meta.url);
-    url.search=typeof location!=='undefined'?location.search:'?classic-world';
-    worker=new Worker(url,{type:'module'});
-    worker.onmessage=(event:MessageEvent<PreparedTerrainTile>)=>{prepared=event.data;};
+    worker = startWorldWorker('terrain');
+    worker.onmessage=(event:MessageEvent<PreparedTerrainTile>)=>{prepared.push(event.data);};
     worker.onerror=stopWorker;
     worker.onmessageerror=stopWorker;
   }catch{
@@ -972,9 +1047,14 @@ export function createTerrain(scene: THREE.Scene, spawn: THREE.Vector3, renderer
     /** The range's forest (mountain-bake.ts): x, y, z, height in metres per tree, and eight horizon bytes each. */
     mountainTrees,
     /** The near ground's per-vertex data for the distant ground (far-forest-bake.ts), once baked. */
-    setFarGround(a:Uint8Array,b:Uint8Array){setPanel(1,a);setPanel(2,b);},
+    setFarGround(a:Uint8Array,b:Uint8Array){
+      const attrs=horizonGeometry?.attributes;
+      if(attrs)packHorizonSurface(b,attrs.normal.array,attrs.horizonA.array,attrs.horizonB.array);
+      setPanel(1,a);setPanel(2,b);
+    },
     /** The distant terrain's height grid (n x n, `step` apart from (x0, x0)). */
     get heightGrid(){return heightGrid;},
+    heightGridReady,
     water:river,
     get solidColliders(){return activeColliders;},
     get collisionVersion(){return collisionVersion;},
@@ -1014,6 +1094,10 @@ export function createTerrain(scene: THREE.Scene, spawn: THREE.Vector3, renderer
       }
       return support;
     },
-    dispose() {stopWorker();disposedMacro=true;for(const variant of groundVariants.values())variant.dispose();for(const {tile,mesh} of terrainChunks.values()){scene.remove(mesh);mesh.geometry.dispose();releaseTerrainBlock(tile.x,tile.z);}terrainChunks.clear();scene.remove(horizon);horizon.geometry.dispose();horizonMaterial.dispose();horizonCasterMaterial.dispose();scene.remove(seaFloor);seaFloorGeometry.dispose();seaFloorMaterial.dispose();for(const t of textures)t.dispose();for(const g of bridgeGeometries)g.dispose();material.dispose();river.dispose();boulderGeo.dispose();boulderMat.dispose();markerMat.dispose();for(const g of markerGeometries)g.dispose();wood.dispose();}
+    dispose() {
+      stopWorker();disposedMacro=true;heightGrid=undefined;cancelHorizon();
+      if(caster)farShadow?.casters.remove(caster);
+      for(const variant of groundVariants.values())variant.dispose();for(const {tile,mesh} of terrainChunks.values()){scene.remove(mesh);mesh.geometry.dispose();releaseTerrainBlock(tile.x,tile.z);}terrainChunks.clear();scene.remove(horizon);for(const section of sections)if(section!==horizonGeometry)section.dispose();horizonGeometry?.dispose();horizonMaterial.dispose();horizonCasterMaterial.dispose();scene.remove(seaFloor);seaFloorGeometry.dispose();seaFloorMaterial.dispose();for(const t of textures)t.dispose();for(const g of bridgeGeometries)g.dispose();material.dispose();river.dispose();boulderGeo.dispose();boulderMat.dispose();markerMat.dispose();for(const g of markerGeometries)g.dispose();wood.dispose();
+    }
   };
 }

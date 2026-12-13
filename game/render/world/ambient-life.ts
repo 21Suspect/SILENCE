@@ -373,31 +373,49 @@ export function createAmbientLife(scene: THREE.Scene, o: AmbientOptions) {
   }
 
   // --- chimney smoke ---------------------------------------------------------------------------
-  const P = o.puffs ?? 64, smokeSeed = new Float32Array(P * 4);
-  for (let i = 0; i < P; i++) smokeSeed.set([i / P + random() * .02, random(), random(), 0], i * 4);
+  // Keep the youngest wisps overlapping even at the outlet. The hot draft rises fast, then bends
+  // into the wind as it cools. Neighbours share the same curl, with a little independent scatter.
+  const P = o.puffs ?? 64, plumeHeight = 8, smokeSeed = new Float32Array(P * 4);
+  for (let i = 0; i < P; i++) {
+    // Keep consuming three samples per puff so the seeded flock still flies the same routes.
+    const gap = random(), size = random(), drift = random();
+    smokeSeed.set([(i + gap * .25) / P, size, drift, (size + gap) % 1], i * 4);
+  }
   const smokeGeometry = new THREE.BufferGeometry();
   smokeGeometry.setAttribute('position', new THREE.BufferAttribute(new Float32Array(P * 3), 3)); smokeGeometry.setAttribute('aSeed', new THREE.BufferAttribute(smokeSeed, 4));
-  const smokeUniforms = { uTime: { value: 0 }, uScale: { value: 700 }, uHeight: { value: 34 }, uAlpha: { value: 0 }, uTint: { value: new THREE.Color(.5, .54, .57) } };
+  // Positions start at zero on the CPU. Include the downwind end and the widest puff in the bound.
+  smokeGeometry.boundingSphere = new THREE.Sphere(new THREE.Vector3(.5, plumeHeight / 2, -1.6), plumeHeight / 2 + 3);
+  const smokeUniforms = { uTime: { value: 0 }, uScale: { value: 700 }, uHeight: { value: plumeHeight }, uAlpha: { value: 0 }, uTint: { value: new THREE.Color() } };
   const smokeMaterial = new THREE.ShaderMaterial({
     uniforms: smokeUniforms, transparent: true, depthWrite: false,
     vertexShader: `
-      attribute vec4 aSeed;uniform float uTime,uScale,uHeight,uAlpha;varying float vA;
+      attribute vec4 aSeed;uniform float uTime,uScale,uHeight,uAlpha;varying float vA,vCurl;
       void main(){
-        float age=fract(uTime*.045+aSeed.x);
-        // Almost no wind: a thin line that climbs far too straight and too high, and thickens in slow pulses.
-        float sway=.4*age*age;
-        vec3 p=vec3(sin(age*7.+aSeed.z*6.283)*sway,age*uHeight,cos(age*5.+aSeed.z*4.)*sway);
+        float age=fract(uTime*.092+aSeed.x);
+        float wave=age*13.-uTime*.86;
+        vec2 drift=vec2(1.2*age,-.93-2.42*age)*age
+          +vec2(sin(wave),cos(wave*.84))*.67*age
+          +(.06+age*.81)*(aSeed.zw-.5);
+        vec3 p=vec3(drift.x,uHeight*age*(1.16-.16*age),drift.y);
         vec4 mv=modelViewMatrix*vec4(p,1.);float d=-mv.z;
-        float width=mix(.34,1.2,pow(age,.7))*(.8+aSeed.y*.4);
-        vA=uAlpha*smoothstep(0.,.06,age)*pow(1.-age,1.4)*(.62+.38*sin(age*11.-uTime*.55))*smoothstep(1.5,5.,d);
+        float width=(.58+2.23*age)*(.84+aSeed.y*.32);
+        vCurl=sin(wave*1.6+aSeed.z*6.283);
+        vA=uAlpha*smoothstep(0.,.024,age)*pow(1.-age,2.)*(.105+.038*sin(wave))*smoothstep(1.5,5.,d);
         gl_PointSize=clamp(width*uScale/max(d,.1),1.,220.);
         gl_Position=projectionMatrix*mv;
       }`,
-    fragmentShader: `uniform vec3 uTint;varying float vA;void main(){float r=length(gl_PointCoord-.5)*2.;gl_FragColor=vec4(uTint,(1.-smoothstep(.15,1.,r))*vA*.5);}`,
+    fragmentShader: `
+      uniform vec3 uTint;varying float vA,vCurl;
+      void main(){
+        vec2 q=gl_PointCoord*2.-1.;
+        q.x=q.x*1.18+vCurl*q.y*.46;
+        float w=max(0.,1.-dot(q,q));
+        gl_FragColor=vec4(uTint,w*w*w*vA);
+      }`,
   });
-  const smoke = new THREE.Points(smokeGeometry, smokeMaterial); smoke.name = 'Chimney smoke'; smoke.frustumCulled = false; smoke.visible = false;
+  const smoke = new THREE.Points(smokeGeometry, smokeMaterial); smoke.name = 'Chimney smoke'; smoke.visible = false;
   if (o.chimney) { smoke.position.copy(o.chimney); group.add(smoke); }
-  const dayTint = new THREE.Color(.5, .54, .57), duskTint = new THREE.Color(.17, .19, .23);
+  const dayTint = new THREE.Color(.16, .17, .18), duskTint = new THREE.Color(.034, .039, .05);
   function updateSmoke(f: AmbientFrame) {
     const alpha = 1 - smooth(f.darkness, .55, .9);
     smoke.visible = !!o.chimney && alpha > .01;

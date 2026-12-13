@@ -29,13 +29,31 @@ export function horizonAngles(positions: ArrayLike<number>, count: number, heigh
   return out;
 }
 
-/** A bilinear lookup over a square grid of heights, `n` x `n`, `step` apart, its first sample at (x0, z0); clamped at the edge. */
-export function gridHeights(heights: Float32Array, n: number, step: number, x0: number, z0: number) {
+/** Bilinear for horizon rays. For contact with the mesh, follow PlaneGeometry's diagonal exactly like horizonHeightAt. */
+export function gridHeights(heights: Float32Array, n: number, step: number, x0: number, z0: number, triangles = false) {
   return (x: number, z: number) => {
     const fx = Math.min(n - 1.001, Math.max(0, (x - x0) / step)), fz = Math.min(n - 1.001, Math.max(0, (z - z0) / step));
     const i = Math.floor(fx), j = Math.floor(fz), u = fx - i, v = fz - j, k = j * n + i;
+    if (triangles) return u + v <= 1
+      ? heights[k] * (1 - u - v) + heights[k + 1] * u + heights[k + n] * v
+      : heights[k + n + 1] * (u + v - 1) + heights[k + 1] * (1 - v) + heights[k + n] * (1 - u);
     return heights[k] * (1 - u) * (1 - v) + heights[k + 1] * u * (1 - v) + heights[k + n] * (1 - u) * v + heights[k + n + 1] * u * v;
   };
+}
+
+/**
+ * Fill the spare GBA channels beside the asphalt mask. The near mesh already takes on the horizon's height at its edge.
+ * It needs the horizon's normal and sky occlusion there too, particularly where a sunlit ridge meets a shaded gully.
+ * Stereographic XZ stores the entire upper hemisphere in two bytes, including near-vertical walls.
+ */
+export function packHorizonSurface(panel: Uint8Array, normals: ArrayLike<number>, a: ArrayLike<number>, b: ArrayLike<number>) {
+  for (let k = 0, i = 0; k < panel.length; k += 4, i += 3) {
+    const scale = 127.5 / (1 + normals[i + 1]);
+    panel[k + 1] = Math.round(127.5 + normals[i] * scale);
+    panel[k + 2] = Math.round(127.5 + normals[i + 2] * scale);
+    const sum = a[k] + a[k + 1] + a[k + 2] + a[k + 3] + b[k] + b[k + 1] + b[k + 2] + b[k + 3];
+    panel[k + 3] = Math.round(Math.max(51, 255 - sum * (1.7 / 8)));
+  }
 }
 
 /** The GLSL half: `horizonShadow(sunDirection)` and `horizonSky()`, given the two varyings. */

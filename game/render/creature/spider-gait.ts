@@ -1,8 +1,9 @@
 import * as THREE from 'three';
-import { LEG_MAX_TARSAL, LEG_REACH, SPIDER_LEGS, SPIDER_SCALE as S, solveSpiderLeg, type LegJoints, type SpiderRig } from './spider-rig';
+import { LEG_MAX_TARSAL, SPIDER_LEGS, SPIDER_SCALE as S, solveSpiderLeg, type LegJoints, type SpiderRig } from './spider-rig';
 import { createRhythmWander, dutyAt, legShift, runShare, strideAt } from './spider-rhythm';
 
 type V3 = THREE.Vector3;
+type Trunk = { x: number; z: number; r: number };
 /** Where a foot should go, given a desired world point near a surface. */
 export type Contact = { point: V3; normal: V3 };
 export type SpiderSurface = (target: V3, out: Contact, from?: V3) => void;
@@ -26,9 +27,11 @@ export type SpiderCommand = {
   tension?: number;        // 0 calm, 1 coiled and rigid
   clearance?: LimbClearance;
   rest?: RestPose;
+  /** Clear a path between the front legs before solving a landing on the terrain. */
+  braceFront?: (side: number, target: V3) => void;
   poleWide?: number;       // how far the knees splay outward
   hug?: number;            // 0 on the ground, 1 wrapped on a trunk: knees blend between the two
-  obstacles?: { x: number; z: number; r: number }[];   // vertical trunks a leg must lean around
+  obstacles?: Trunk[];   // vertical trunks a leg must lean around
   /**
    * 0 to 1: how far the body's up follows the surface the feet stand on (a plane through the footholds), eased over TILT_TAU.
    * Unset or 0 keeps `up` exactly as commanded (trunks and buildings supply their own frame).
@@ -59,6 +62,8 @@ type Leg = {
   dirX: number; dirZ: number; drive: number;
   /** Seconds since this foot came down, and whether its next lift is one it cannot wait for. */
   planted: number; urgent: boolean;
+  /** Extra rotation around the hip-to-tarsal axis when the folded leg brushes a trunk. */
+  deflection: number;
   cooldown: number; settled: boolean; hover: number; hoverAllowed: number; hoverPoint: V3; clear: number; pole: V3; poleYaw: number; lean: number; leanSide: number; tip: V3; reachRatio: number; clearPart: number; smoothUp: V3; upReady: boolean;
 };
 
@@ -71,6 +76,9 @@ const arc = (t: number) => Math.sin(Math.PI * t) ** 1.5;
 /** The last hand-span of a claw is a thin needle: plant it in the surface so the visible claw touches. */
 const CLAW_SINK = .075;
 const CLEAR_MARGIN = .42;          // metres a limb's plan line must keep from solids
+const BARK_MARGIN = .17;           // metres for the skin around the solved bones
+const RADIAL_STEPS = [0, -.5, .5, -1, -1.6, -2.2], ANGLE_STEPS = [0, .22, -.22, .44, -.44, .7, -.7];
+const HALF_WIDTH = S * Math.max(...SPIDER_LEGS.map(l => Math.abs(l.foot.x)));
 const SECTOR = .45;               // radians a foot may stray from its leg's own direction
 const NEAREST = 1.15, FARTHEST = 5.0;   // hip-to-foot limits in thorax units
 /**
@@ -101,8 +109,7 @@ const K = S / .8;
 /**
  * Spider gait: alternating tetrapods with Cruse-style neighbour coordination.
  *
- * Every limb stays in the vertical plane through its hip and foot, with the knee
- * above: it cannot flip, because nothing ever chooses a knee direction. Feet are
+ * Each limb folds above the hip-to-foot line, rolling inward near trees. Feet are
  * world-locked and a foothold is chosen once, at lift-off, inside that leg's own
  * sector and clear of trunks for its whole stance. Timing scales to the animal's
  * size so a body this heavy reads as heavy instead of vibrating.
@@ -119,7 +126,7 @@ export function createSpiderGait(root: THREE.Group, body: THREE.Group, rig: Spid
       foot: new THREE.Vector3(), from: new THREE.Vector3(), to: new THREE.Vector3(), normal: new THREE.Vector3(0, 1, 0), fromNormal: new THREE.Vector3(0, 1, 0), toNormal: new THREE.Vector3(0, 1, 0),
       swinging: false, pending: false, t: 1, duration: .3, lift: .4, phase: 0, mark: NaN, liftPriority: 0, joints: { knee: new THREE.Vector3(), ankle: new THREE.Vector3(), tarsal: new THREE.Vector3() },
       restNow: { x: l.foot.x, z: l.foot.z }, outNow: outward.clone(), outPlant: outward.clone(), azimuthNow: Math.atan2(outward.x, outward.z), windowLo: -1, windowHi: 1, centre: 0,
-      dirX: 0, dirZ: 1, drive: 0, planted: 1, urgent: false,
+      dirX: 0, dirZ: 1, drive: 0, planted: 1, urgent: false, deflection: 0,
       cooldown: 0, settled: false, hover: 0, hoverAllowed: 1, hoverPoint: new THREE.Vector3(), clear: Infinity, pole: new THREE.Vector3(), poleYaw: 0, lean: 0, leanSide: 0, tip: new THREE.Vector3(), reachRatio: 0, clearPart: 0, smoothUp: new THREE.Vector3(0, 1, 0), upReady: false,
     };
   });
@@ -129,6 +136,7 @@ export function createSpiderGait(root: THREE.Group, body: THREE.Group, rig: Spid
   const hipW = new THREE.Vector3(), kneeW = new THREE.Vector3(), ankleW = new THREE.Vector3(), tarsalW = new THREE.Vector3(), rendered = new THREE.Vector3();
   const trunkPole = new THREE.Vector3(), foreAft = new THREE.Vector3(), pivot = new THREE.Vector3();
   const stepFrom = new THREE.Vector3(), stepTo = new THREE.Vector3(), forwardFrom = new THREE.Vector3(), forwardTo = new THREE.Vector3(), upFrom = new THREE.Vector3(), upTo = new THREE.Vector3();
+  const toBody = new THREE.Matrix4();
   const invRoot = new THREE.Quaternion(), worldQ = new THREE.Quaternion(), bodyQ = new THREE.Quaternion(), turn_ = new THREE.Quaternion(), none = new THREE.Quaternion();
   // The measured scatter in a spider's step timing; seeded, so a test's walk is the same every run.
   const wander = createRhythmWander(7);
@@ -191,10 +199,35 @@ export function createSpiderGait(root: THREE.Group, body: THREE.Group, rig: Spid
    * The legs swing fore and aft instead, front pairs forward and rear pairs back, staying as long as they were.
    */
   function poseStance(cmd: SpiderCommand) {
+    // The ankle sweeps farther out than the claw. Narrow that side before
+    // the front leg reaches a trunk, then wait for the back leg to pass.
+    // At a run, start tucking in sooner and unfold a little later.
+    let leftWidth = cmd.width, rightWidth = cmd.width;
+    if (!cmd.rest && cmd.obstacles?.length) {
+      const straight = 1 - sstep(Math.abs(yawRate), .45, 2.2), pace = Math.min(9, speed);
+      const curve = speed > .45 && Math.abs(yawRate) > .05 ? clamp(yawRate / Math.max(.75, speed), -.42, .42) : 0;
+      const ahead = 7 + pace * .28;
+      for (const tree of cmd.obstacles) {
+        tmp.set(tree.x - cmd.anchor.x, 0, tree.z - cmd.anchor.z);
+        const z = tmp.dot(basisF);
+        if (z <= -5 || z >= ahead) continue;
+        // Signed distance to the arc the body is following. Rationalise
+        // the difference of radii to stay stable on nearly straight paths.
+        const dx = tmp.dot(right);
+        const x = curve ? (2 * dx - curve * (dx * dx + z * z)) / (1 + Math.sqrt((1 - curve * dx) ** 2 + (curve * z) ** 2)) : dx;
+        const gap = Math.abs(x) - tree.r;
+        // The outside feet, up to 2.8 m ahead or behind the centre, swing
+        // wider on a bend. Keep narrowing that side even on sharp turns.
+        const outside = x * curve < 0, sweep = outside ? Math.min(.60, Math.abs(curve) * 3.6) : 0;
+        const near = (outside ? 1 : straight) * sstep(gap, .15, .85) * sstep(z, -5, -2.8 - pace * .08) * (1 - sstep(z, 3.8 + pace * .37, ahead));
+        const room = lerp(1, clamp((gap - .45 - sweep) / HALF_WIDTH, outside ? .34 : .40, 1), near);
+        if (x < 0) leftWidth = Math.min(leftWidth, room); else rightWidth = Math.min(rightWidth, room);
+      }
+    }
     const long = cmd.length * (1 + sprint * .14);
     for (let i = 0; i < legs.length; i++) {
       const leg = legs[i], base = SPIDER_LEGS[i], dx = base.foot.x - leg.hip.x, dz = base.foot.z - leg.hip.z, r = Math.hypot(dx, dz);
-      const widest = Math.abs(base.foot.x), allowed = widest * Math.min(1, cmd.width);
+      const widest = Math.abs(base.foot.x), allowed = widest * Math.min(1, leg.side < 0 ? leftWidth : rightWidth);
       let x = base.foot.x, z = base.foot.z;
       if (allowed < widest - 1e-4) {
         const sine = clamp((allowed - Math.abs(leg.hip.x)) / r, .04, 1), cosine = Math.sqrt(1 - sine * sine);
@@ -228,7 +261,7 @@ export function createSpiderGait(root: THREE.Group, body: THREE.Group, rig: Spid
     const x = leg.restNow.x * S, z = leg.restNow.z * S;
     return out.copy(anchor).addScaledVector(right, x * co + z * si).addScaledVector(basisF, z * co - x * si);
   }
-  /** Knees rise in the vertical plane through hip and foot. Nothing else moves them. */
+  /** Start in the vertical plane through hip and foot before leaning around trunks. */
   function kneePole(leg: Leg, foot: V3, fold: number, cmd: SpiderCommand, dt: number, out: V3) {
     plan.set(foot.x - leg.hip.x, 0, foot.z - leg.hip.z);
     const reach = plan.length();
@@ -236,7 +269,13 @@ export function createSpiderGait(root: THREE.Group, body: THREE.Group, rig: Spid
     // Turn within the leg's sector at a bounded rate while keeping the foot planted.
     plan.multiplyScalar(1 / Math.max(reach, 1e-4));
     const angle = Math.atan2(leg.outNow.z * plan.x - leg.outNow.x * plan.z, leg.outNow.dot(plan));
-    const wanted = clamp(angle, -.9, .9) * .5 * sstep(reach, .55, 1.4);
+    let wanted = clamp(angle, -.9, .9) * .5 * sstep(reach, .55, 1.4);
+    // On a tight bend the front and back pairs fold fore and aft.
+    // Keep the middle knees a little wider so each pair can pass.
+    if ((leg.index === 1 || leg.index === 2) && cmd.obstacles?.length && !cmd.rest) {
+      const narrow = 1 - sstep(Math.abs(leg.outNow.x), .08, .62);
+      wanted += (leg.index === 1 ? .4 : -.4) * leg.side * narrow * sstep(Math.abs(yawRate), .08, .72);
+    }
     leg.poleYaw += clamp((wanted - leg.poleYaw) * (1 - Math.exp(-dt * 9)), -dt * 2.4, dt * 2.4);
     plan.copy(leg.outNow).applyAxisAngle(THREE.Object3D.DEFAULT_UP, leg.poleYaw);
     // Squeezing between trunks: front knees fold forward and rear knees back, along
@@ -259,16 +298,21 @@ export function createSpiderGait(root: THREE.Group, body: THREE.Group, rig: Spid
     const kneeOut = Math.hypot(leg.joints.knee.x - leg.hip.x, leg.joints.knee.z - leg.hip.z) + .4;
     if (cmd.obstacles && length > .4) {
       plan.divideScalar(length);
+      const end = Math.max(length, kneeOut);
       for (const o of cmd.obstacles) {
-        tmp.set(o.x, cmd.anchor.y, o.z); body.worldToLocal(tmp);
+        tmp.set(o.x, cmd.anchor.y, o.z).applyMatrix4(toBody);
         const dx = tmp.x - leg.hip.x, dz = tmp.z - leg.hip.z, along = dx * plan.x + dz * plan.z;
-        if (along < .05 * length || along > Math.max(length, kneeOut)) continue;
-        const across = -plan.z * dx + plan.x * dz, gap = Math.abs(across) - o.r / S;
+        if (along < .05 * length || along > end + o.r / S + .82) continue;
+        const across = -plan.z * dx + plan.x * dz, past = Math.max(0, along - end);
+        const gap = Math.sqrt(across * across + past * past) - o.r / S;
         if (gap > 1.1 || gap >= closest) continue;
         closest = gap;
-        // Keep the chosen side while nearly centred, so the limb cannot dither.
-        if (Math.abs(across) > .12 || !side) side = Math.sign(across) || 1;
-        wanted = -side * clamp((1.1 - gap) / 1.4, 0, 1) * 1.35;
+        // Fold inward past a trunk outside the foot. For a trunk closer
+        // to the hip, keep the chosen side while nearly centred.
+        if (Math.abs(plan.z) > .42 && leg.side * dx >= .15 && along >= length * .60) side = -leg.side * Math.sign(plan.z);
+        else if (Math.abs(across) > .12 || !side) side = Math.sign(across) || 1;
+        // A smaller correction keeps the knee on its own side of the thorax.
+        wanted = -side * clamp((1.1 - gap) / 1.4, 0, 1) * .62;
       }
     }
     if (closest === Infinity) side = 0;
@@ -279,57 +323,150 @@ export function createSpiderGait(root: THREE.Group, body: THREE.Group, rig: Spid
   let resting = false;
   function limbClear(leg: Leg, cmd: SpiderCommand) {
     if (!cmd.clearance) return Infinity;
-    hipW.copy(leg.hip); body.localToWorld(hipW);
-    kneeW.copy(leg.joints.knee); body.localToWorld(kneeW);
-    ankleW.copy(leg.joints.ankle); body.localToWorld(ankleW);
-    tarsalW.copy(leg.joints.tarsal); body.localToWorld(tarsalW);
-    const values = [cmd.clearance(hipW, kneeW), cmd.clearance(kneeW, ankleW), cmd.clearance(ankleW, tarsalW)];
-    leg.clearPart = values.indexOf(Math.min(...values));
-    return Math.min(...values);
+    const frame = body.matrixWorld;
+    hipW.copy(leg.hip).applyMatrix4(frame);
+    kneeW.copy(leg.joints.knee).applyMatrix4(frame);
+    ankleW.copy(leg.joints.ankle).applyMatrix4(frame);
+    tarsalW.copy(leg.joints.tarsal).applyMatrix4(frame);
+    const a = cmd.clearance(hipW, kneeW), b = cmd.clearance(kneeW, ankleW), c = cmd.clearance(ankleW, tarsalW);
+    const low = Math.min(a, b, c);
+    leg.clearPart = low === a ? 0 : low === b ? 1 : 2;
+    return low;
   }
-  /** The hip-to-foot line must stay clear for the whole stance; the leg lies above it. */
-  function stanceClear(leg: Leg, cmd: SpiderCommand, foot: V3, landing: number, stance: number) {
-    if (!cmd.clearance) return Infinity;
-    let lowest = Infinity;
-    for (const t of [landing, landing + stance * .5, landing + stance]) {
-      shift.copy(velocity).multiplyScalar(t);
-      hipW.copy(leg.hip); body.localToWorld(hipW).add(shift);
-      tmp.copy(hipW).lerp(foot, Math.max(.96, 1.9 / Math.max(hipW.distanceTo(foot), .5)));
-      lowest = Math.min(lowest, cmd.clearance(hipW, tmp));
+  // Nearest point along a horizontal sweep. The same test catches an ankle
+  // brushing bark and a claw that would cut through a trunk between landings.
+  const hit = { x: 0, z: 0, r: 0, t: 0 };
+  function trunkGap(trees: Trunk[], from: V3, to: V3, margin: number) {
+    const dx = to.x - from.x, dz = to.z - from.z, lengthSq = dx * dx + dz * dz;
+    for (const tree of trees) {
+      const x = tree.x - from.x, z = tree.z - from.z, r = tree.r + margin;
+      if (r <= 0 || Math.abs(x) > Math.abs(dx) + r || Math.abs(z) > Math.abs(dz) + r) continue;
+      const t = lengthSq < 1e-8 ? 0 : clamp((x * dx + z * dz) / lengthSq, 0, 1);
+      const d = (x - t * dx) ** 2 + (z - t * dz) ** 2;
+      if (d >= r * r) continue;
+      margin = Math.sqrt(d) - tree.r;
+      hit.x = tree.x; hit.z = tree.z; hit.r = tree.r; hit.t = t;
     }
-    return lowest;
+    return margin;
   }
-  /** A foot may only stand in its own leg's slice of the circle around its hip. */
-  function inSector(leg: Leg, foot: V3, lead: number) {
-    shift.copy(velocity).multiplyScalar(lead);
-    localFoot.copy(foot).sub(shift); body.worldToLocal(localFoot);
+  const segments = [hipW, kneeW, ankleW, tarsalW], hinge = new THREE.Vector3(), tangent = new THREE.Vector3();
+  const deflect = new THREE.Quaternion(), previousKnee = new THREE.Vector3(), bend = new THREE.Vector3();
+  // Rolling the knee and ankle together about the hip-to-tarsal axis
+  // preserves every bone length and the planted claw.
+  function rollLimb(leg: Leg, axis: V3, angle: number) {
+    deflect.setFromAxisAngle(axis, angle);
+    leg.joints.knee.sub(leg.hip).applyQuaternion(deflect).add(leg.hip);
+    leg.joints.ankle.sub(leg.hip).applyQuaternion(deflect).add(leg.hip);
+  }
+  function clearFoldedLimb(leg: Leg, cmd: SpiderCommand, dt: number) {
+    // When the claw passes under the hip, a small step can rotate the
+    // folded knee sharply. Ease only that twist before testing the bark.
+    const maxShift = (4 + 1.1 * speed) * dt;
+    if (cmd.obstacles?.length && !cmd.rest && !leg.deflection &&
+        previousKnee.distanceToSquared(leg.joints.knee) > maxShift * maxShift && !previousKnee.equals(leg.hip)) {
+      hinge.subVectors(leg.joints.tarsal, leg.hip).normalize();
+      previousKnee.sub(leg.hip).projectOnPlane(hinge);
+      bend.subVectors(leg.joints.knee, leg.hip).projectOnPlane(hinge);
+      const twist = Math.atan2(tangent.crossVectors(bend, previousKnee).dot(hinge), bend.dot(previousKnee));
+      const maxTwist = maxShift / Math.max(.5, bend.length());
+      const correction = clamp(twist - clamp(twist, -maxTwist, maxTwist), -.3, .3);
+      if (Math.abs(correction) > .01) rollLimb(leg, hinge, correction);
+    }
+    const clear = limbClear(leg, cmd);
+    let wanted = 0;
+    if (clear < BARK_MARGIN && cmd.obstacles?.length && !cmd.rest) {
+      const a = segments[leg.clearPart], b = segments[leg.clearPart + 1];
+      if (trunkGap(cmd.obstacles, a, b, BARK_MARGIN) < BARK_MARGIN) {
+        // A folded ankle can swing beyond the foot.
+        hinge.subVectors(tarsalW, hipW).normalize();
+        tmp.lerpVectors(a, b, hit.t);
+        const x = tmp.x - hit.x, z = tmp.z - hit.z;
+        tangent.crossVectors(hinge, tmp.sub(hipW));
+        const u = tangent.x, v = tangent.z, den = u * u + v * v;
+        if (den > .025) {
+          // Estimate the rotation needed for the tangent to exit the bark.
+          // Prefer the hip's side so the knee cannot flick across the tree.
+          const dot = x * u + z * v, room = (hit.r + BARK_MARGIN) ** 2 - x * x - z * z;
+          const turn = (Math.sqrt(dot * dot + den * Math.max(0, room)) - Math.abs(dot)) / den;
+          wanted = Math.sign(u * (hipW.x - hit.x) + v * (hipW.z - hit.z)) * Math.min(.62, turn);
+        }
+      }
+    }
+    if (!wanted && !leg.deflection) return clear;
+    const limit = dt * Math.min(10, 3.8 + leg.drive * 1.1);
+    leg.deflection += clamp((wanted - leg.deflection) * (1 - Math.exp(-dt * (wanted ? 40 : 14))), -limit, limit);
+    if (Math.abs(leg.deflection) < .001) { leg.deflection = 0; return clear; }
+    hinge.subVectors(leg.joints.tarsal, leg.hip).normalize();
+    rollLimb(leg, hinge, leg.deflection);
+    return limbClear(leg, cmd);
+  }
+  const landFrame = new THREE.Matrix4(), landCentre = new THREE.Vector3(), landRight = new THREE.Vector3();
+  const hips = [new THREE.Vector3(), new THREE.Vector3(), new THREE.Vector3()];
+  /** Turning near trees, the body travels on an arc while the foot is in the air. */
+  function forecast(cmd: SpiderCommand, t: number, at: V3) {
+    at.copy(cmd.anchor).addScaledVector(velocity, t);
+    if (!cmd.obstacles?.length || speed < .1 || Math.abs(yawRate) < .08 || cmd.rest) return 0;
+    // Integrate the rotating velocity over a short arc. Cap the prediction
+    // before one sudden change of direction can send a foot behind the hip.
+    const theta = clamp(yawRate * t, -.92, .92);
+    at.addScaledVector(velocity, -t * theta * theta / 6)
+      .addScaledVector(tmp.crossVectors(basisU, velocity), t * theta * (.5 - theta * theta / 24));
+    return theta;
+  }
+  /** Prefer the leg's own sector at landing. Check the swing and all three
+   * stages of support, stopping once a candidate cannot beat the best so far. */
+  function footholdScore(leg: Leg, cmd: SpiderCommand, foot: V3, threshold = -Infinity) {
+    localFoot.copy(foot).applyMatrix4(landFrame);
     const dx = localFoot.x - leg.hip.x, dz = localFoot.z - leg.hip.z, r = Math.hypot(dx, dz);
-    return r > NEAREST && r < FARTHEST && Math.abs(wrap(Math.atan2(dx, dz) - leg.azimuthNow)) < SECTOR;
+    const inside = r > NEAREST && r < FARTHEST && Math.abs(wrap(Math.atan2(dx, dz) - leg.azimuthNow)) < SECTOR;
+    const penalty = inside ? 0 : .08;
+    let low = cmd.obstacles?.length && Math.abs(yawRate) > .1 ? trunkGap(cmd.obstacles, leg.foot, foot, CLEAR_MARGIN) : CLEAR_MARGIN;
+    if (cmd.clearance) for (const hip of hips) {
+      if (low - penalty <= threshold) break;
+      tmp.copy(hip).lerp(foot, Math.max(.96, 1.9 / Math.max(hip.distanceTo(foot), .5)));
+      low = Math.min(low, cmd.clearance(hip, tmp));
+    }
+    return low - penalty;
   }
   function chooseFoothold(leg: Leg, cmd: SpiderCommand, landing: number, stance: number) {
+    if (leg.index === 0) cmd.braceFront?.(leg.side, target);
     cmd.surface(target, contact, leg.foot);
     if (cmd.rest) return;
     ideal.copy(target);
-    const score = (c: Contact) => (inSector(leg, c.point, landing) ? 0 : -.08) + Math.min(CLEAR_MARGIN, stanceClear(leg, cmd, c.point, landing, stance));
-    let best = score(contact);
+    // Build the landing frame and the three hip samples once per lift,
+    // shared by every alternative on a crowded stretch of forest floor.
+    const theta = forecast(cmd, landing, landCentre);
+    landFrame.makeRotationAxis(basisU, -theta);
+    landRight.copy(right).applyAxisAngle(basisU, theta);
+    shift.copy(landCentre).applyMatrix4(landFrame).negate().add(cmd.anchor);
+    landFrame.setPosition(shift).premultiply(toBody);
+    hipW.copy(leg.hip).applyMatrix4(body.matrixWorld);
+    for (let i = 0; i < hips.length; i++) hips[i].copy(hipW).addScaledVector(velocity, landing + i * stance * .5);
+    let best = footholdScore(leg, cmd, contact.point);
     if (best >= CLEAR_MARGIN) return;
-    hipW.copy(leg.hip); body.localToWorld(hipW);
+    const corner = cmd.obstacles?.length && Math.abs(yawRate) > .08;
+    const minSide = .27 + Math.max(0, leg.side * leg.dirX) * .53, trailingHip = hips[2];
     // Try the nearest alternatives first, so a blocked foot barely changes its plan.
-    for (const radial of [0, -.5, .5, -1, -1.6, -2.2]) for (const angle of [0, .22, -.22, .44, -.44, .7, -.7]) {
+    for (const radial of RADIAL_STEPS) for (const angle of ANGLE_STEPS) {
       if (!radial && !angle) continue;
-      target.subVectors(ideal, hipW).setComponent(1, 0);
+      target.subVectors(ideal, trailingHip).setComponent(1, 0);
       const r = Math.max(.6, target.length() + radial);
-      target.normalize().applyAxisAngle(basisU, angle).multiplyScalar(r).add(hipW);
+      target.normalize().applyAxisAngle(basisU, angle).multiplyScalar(r).add(trailingHip);
       target.y = ideal.y;
+      // An inside step can otherwise cross the body as it rotates.
+      if (corner) {
+        const x = leg.side * tmp.subVectors(target, landCentre).dot(landRight);
+        if (x < minSide) target.addScaledVector(landRight, leg.side * (minSide - x));
+      }
       cmd.surface(target, trial, leg.foot);
-      const value = score(trial);
+      const value = footholdScore(leg, cmd, trial.point, best + .01);
       if (value > best + .01) { best = value; contact.point.copy(trial.point); contact.normal.copy(trial.normal); }
       if (best >= CLEAR_MARGIN) return;
     }
   }
   function startSwing(leg: Leg, cmd: SpiderCommand, swing: number, stance: number) {
     const lead = swing + stance * .5;
-    predicted.copy(cmd.anchor).addScaledVector(velocity, lead);
+    forecast(cmd, lead, predicted);
     restWorld(leg, predicted, cmd, yawRate * lead, target);
     // Mid-stance is where the leg's room is centred, which is not always its stance point (a rear leg has more room behind).
     if (!cmd.rest) target.addScaledVector(right, leg.dirX * leg.centre * S).addScaledVector(basisF, leg.dirZ * leg.centre * S);
@@ -381,6 +518,7 @@ export function createSpiderGait(root: THREE.Group, body: THREE.Group, rig: Spid
   function placeAll(cmd: SpiderCommand) {
     for (const leg of legs) {
       restWorld(leg, cmd.anchor, cmd, 0, target);
+      if (leg.index === 0) cmd.braceFront?.(leg.side, target);
       cmd.surface(target, contact);
       leg.foot.copy(contact.point); leg.normal.copy(contact.normal); leg.from.copy(contact.point); leg.to.copy(contact.point);
       leg.fromNormal.copy(contact.normal); leg.toNormal.copy(contact.normal); leg.swinging = false; leg.pending = false; leg.t = 1; leg.planted = 1; leg.outPlant.copy(leg.outNow);
@@ -400,7 +538,7 @@ export function createSpiderGait(root: THREE.Group, body: THREE.Group, rig: Spid
     reset() {
       ready = false; phase = speed = smoothSpeed = yawRate = frequency = currentPace = 0; capacity = 30; wasMoving = false;
       pitch = roll = rise = heave = sprint = 0;
-      for (const leg of legs) { leg.pending = false; leg.mark = NaN; leg.poleYaw = leg.lean = leg.leanSide = 0; leg.upReady = false; leg.settled = false; }
+      for (const leg of legs) { leg.pending = false; leg.mark = NaN; leg.poleYaw = leg.lean = leg.leanSide = leg.deflection = 0; leg.upReady = false; leg.settled = false; }
     },
     /**
      * How much of this frame's body motion the planted legs allow, 0 to 1. Steps are planned so that this is 1: it is the
@@ -412,14 +550,16 @@ export function createSpiderGait(root: THREE.Group, body: THREE.Group, rig: Spid
       let fraction = 1;
       limitedBy = undefined;
       const co = Math.cos(turn), si = Math.sin(turn);
+      body.updateWorldMatrix(true, false);
+      toBody.copy(body.matrixWorld).invert();
       for (const leg of legs) {
         if (leg.swinging) continue;
         // Measured in the body's own frame, exactly as the lift rule measures it, so the two can never disagree.
-        localFoot.copy(leg.foot); body.worldToLocal(localFoot).sub(leg.hip);
+        localFoot.copy(leg.foot).applyMatrix4(toBody).sub(leg.hip);
         const before = strain(Math.hypot(localFoot.x, localFoot.z), -localFoot.y), insideBefore = localFoot.x * leg.outPlant.x + localFoot.z * leg.outPlant.z;
         // The body moving by (dx, dy, dz) and turning is the foot moving the other way about it.
         const x = leg.foot.x - root.position.x - dx, z = leg.foot.z - root.position.z - dz;
-        localFoot.set(root.position.x + x * co - z * si, leg.foot.y - dy, root.position.z + z * co + x * si); body.worldToLocal(localFoot).sub(leg.hip);
+        localFoot.set(root.position.x + x * co - z * si, leg.foot.y - dy, root.position.z + z * co + x * si).applyMatrix4(toBody).sub(leg.hip);
         const after = strain(Math.hypot(localFoot.x, localFoot.z), -localFoot.y), insideAfter = localFoot.x * leg.outPlant.x + localFoot.z * leg.outPlant.z;
         if (after > SOFT_REACH && after > before + 1e-6) {
           const f = Math.min(clamp((HARD_REACH - after) / (HARD_REACH - SOFT_REACH), 0, 1), clamp((HARD_REACH - before) / (after - before), 0, 1));
@@ -529,8 +669,7 @@ export function createSpiderGait(root: THREE.Group, body: THREE.Group, rig: Spid
       root.position.copy(cmd.anchor);
       root.updateMatrixWorld(true);
       body.updateWorldMatrix(true, false);
-      worldQ.copy(body.getWorldQuaternion(bodyQ)).invert();
-
+      toBody.copy(body.matrixWorld).invert();
       for (const leg of legs) leg.cooldown -= dt;
       // The rhythm calls each leg. A call that finds the foot in the air, or only just down, is passed over.
       for (const leg of legs) {
@@ -551,8 +690,7 @@ export function createSpiderGait(root: THREE.Group, body: THREE.Group, rig: Spid
       due.length = 0;
       for (const leg of legs) {
         if (leg.swinging || leg.hover > .01) continue;
-        hipW.copy(leg.hip); body.localToWorld(hipW);
-        localFoot.copy(leg.foot); body.worldToLocal(localFoot).sub(leg.hip);
+        localFoot.copy(leg.foot).applyMatrix4(toBody).sub(leg.hip);
         // Judged a frame and a half ahead, so a fast body cannot carry a leg from fine to overstretched between two looks.
         const ahead = leg.drive * dt * 1.5 / S;
         localFoot.x -= leg.dirX * ahead; localFoot.z -= leg.dirZ * ahead;
@@ -561,8 +699,7 @@ export function createSpiderGait(root: THREE.Group, body: THREE.Group, rig: Spid
         let lift = leg.pending || leg.urgent;
         if (!lift && airborne < 4 && !neighbourSwinging(leg) && leg.cooldown <= 0 && cmd.clearance && !cmd.rest && leg.clear < 1) {
           // Look a moment ahead: step before the moving body drags this limb into a trunk.
-          shift.copy(velocity).multiplyScalar(.28);
-          hipW.add(shift);
+          hipW.copy(leg.hip).applyMatrix4(body.matrixWorld).addScaledVector(velocity, .28);
           lift = cmd.clearance(hipW, tmp.copy(hipW).lerp(leg.foot, .96)) < .14;
         }
         if (lift) { leg.liftPriority = (leg.urgent ? 2 : 0) + stretch + (leg.pending ? .08 : 0) + Math.max(0, URGENT_INSIDE - inside); due.push(leg); }
@@ -603,7 +740,7 @@ export function createSpiderGait(root: THREE.Group, body: THREE.Group, rig: Spid
         if (t === 1) {
           // A body slowed by another support foot can arrive short of the
           // predicted landing. Plant within reach once, then lock that contact.
-          hipW.copy(leg.hip); body.localToWorld(hipW);
+          hipW.copy(leg.hip).applyMatrix4(body.matrixWorld);
           const dx = leg.to.x - hipW.x, dz = leg.to.z - hipW.z, horizontal = Math.hypot(dx, dz);
           const reach = LEG_MAX_TARSAL * S * .94, height = hipW.y - leg.to.y;
           const available = Math.sqrt(Math.max(.25, reach * reach - height * height));
@@ -643,6 +780,8 @@ export function createSpiderGait(root: THREE.Group, body: THREE.Group, rig: Spid
       root.updateMatrixWorld(true);
       body.updateWorldMatrix(true, false);
       worldQ.copy(body.getWorldQuaternion(bodyQ)).invert();
+      // One inverse serves all eight feet and all nearby trunks.
+      toBody.copy(body.matrixWorld).invert();
 
       for (let i = 0; i < legs.length; i++) {
         const leg = legs[i];
@@ -650,8 +789,9 @@ export function createSpiderGait(root: THREE.Group, body: THREE.Group, rig: Spid
         if (leg.hover > 0) rendered.lerp(leg.hoverPoint, leg.hover * leg.hoverAllowed);
         rendered.addScaledVector(leg.normal, -CLAW_SINK * (leg.swinging ? 1 - arc(leg.t) : 1));
         leg.tip.copy(rendered);
-        localFoot.copy(rendered); body.worldToLocal(localFoot);
+        localFoot.copy(rendered).applyMatrix4(toBody);
         localUp.copy(leg.normal).applyQuaternion(worldQ).normalize();
+        previousKnee.copy(leg.upReady ? leg.joints.knee : leg.hip);
         // The claw is the lightest bone: filter its aim so a landing cannot flick it.
         if (!leg.upReady) { leg.smoothUp.copy(localUp); leg.upReady = true; }
         leg.smoothUp.lerp(localUp, 1 - Math.exp(-24 * dt)).normalize();
@@ -671,7 +811,7 @@ export function createSpiderGait(root: THREE.Group, body: THREE.Group, rig: Spid
           solveSpiderLeg(leg.hip, localFoot, pole, localUp, leg.joints);
           leg.tip.copy(localFoot); body.localToWorld(leg.tip);
         }
-        const clear = limbClear(leg, cmd);
+        const clear = clearFoldedLimb(leg, cmd, dt);
         leg.clear = clear;
         leg.hoverAllowed = damp(leg.hoverAllowed, clear < CLEAR_MARGIN ? 0 : 1, clear < CLEAR_MARGIN ? 12 : 2, dt);
         rig.setLeg(i, leg.hip, leg.joints, localFoot);

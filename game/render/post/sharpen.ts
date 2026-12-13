@@ -15,14 +15,21 @@ import { FXAAShader } from 'three/addons/shaders/FXAAShader.js';
  * default 1080 rows on a Retina panel is a 1.8 to 2.1x stretch), so its strength follows that stretch.
  */
 export function createEdgeAAMaterial() {
+  // The resolved frame has one level. Adjacent pixels walk different distances along an edge,
+  // so implicit derivatives inside those loops are undefined on D3D11. Keep bilinear subpixel taps.
   const fragmentShader = FXAAShader.fragmentShader
+    .replace('return texture( tex2D, uv );', 'return textureLod( tex2D, uv, 0.0 );')
+    // Both paths read the same UV after the optional edge shift. One return avoids
+    // ANGLE's potentially uninitialized return value on the early-out path (X4000).
+    .replace(/if \( ShouldSkipPixel\( luminance \) \) \{\s*(return Sample\( tex2D, uv \);)\s*\}([\s\S]*?)\1/,
+      'if ( !ShouldSkipPixel( luminance ) ) {$2}\n\t\t\t$1')
     .replace('float _SubpixelBlending = 1.0;', 'float _SubpixelBlending = .25;')
     .replace(/void main\(\) \{\s*gl_FragColor = ApplyFXAA\( tDiffuse, resolution\.xy, vUv \);\s*\}/, `uniform float sharpness;
       void main() {
         vec4 c = ApplyFXAA( tDiffuse, resolution.xy, vUv );
         if ( sharpness > 0. ) {
-          vec3 n = texture( tDiffuse, vUv + vec2( 0., resolution.y ) ).rgb, s = texture( tDiffuse, vUv - vec2( 0., resolution.y ) ).rgb;
-          vec3 e = texture( tDiffuse, vUv + vec2( resolution.x, 0. ) ).rgb, w = texture( tDiffuse, vUv - vec2( resolution.x, 0. ) ).rgb;
+          vec3 n = Sample( tDiffuse, vUv + vec2( 0., resolution.y ) ).rgb, s = Sample( tDiffuse, vUv - vec2( 0., resolution.y ) ).rgb;
+          vec3 e = Sample( tDiffuse, vUv + vec2( resolution.x, 0. ) ).rgb, w = Sample( tDiffuse, vUv - vec2( resolution.x, 0. ) ).rgb;
           vec3 lo = min( c.rgb, min( min( n, s ), min( e, w ) ) ), hi = max( c.rgb, max( max( n, s ), max( e, w ) ) );
           // How far the neighbourhood is from clipping, per channel: no push where it would cross black or white.
           vec3 amp = sqrt( clamp( min( lo, 1. - hi ) / max( hi, 1e-4 ), 0., 1. ) );
@@ -31,7 +38,8 @@ export function createEdgeAAMaterial() {
         }
         gl_FragColor = c;
       }`);
-  if (!fragmentShader.includes('uniform float sharpness')) throw new Error('three.js FXAAShader changed: edge pass not patched');
+  if (!fragmentShader.includes('uniform float sharpness') || !fragmentShader.includes('textureLod( tex2D, uv, 0.0 )'))
+    throw new Error('three.js FXAAShader changed: edge pass not patched');
   const material = new THREE.ShaderMaterial({
     uniforms: { ...THREE.UniformsUtils.clone(FXAAShader.uniforms), sharpness: { value: 0 } },
     vertexShader: FXAAShader.vertexShader, fragmentShader, depthTest: false, depthWrite: false,

@@ -47,7 +47,7 @@ test('rpm wanders slowly and never settles: within +-6 per cent, different per e
   for (let t = 0; t < 30; t += .5) { const f = engineFlutter('gen', t); assert.ok(f > .93 && f < 1.07); }
 });
 
-for (const kind of ['generator', 'pump']) {
+for (const kind of ['generator', 'pump', 'outboard']) {
   test(`the ${kind} loop: a whole number of firings, finite, normalised, no step at the seam, and its firing rate is the strongest low line`, () => {
     const sr = 22050, data = synthesizeEngine(kind, sr, createRandom(5)), hz = firingHz(kind);
     assert.equal(data.length, Math.round(Math.round(ENGINE_LOOP_SECONDS * hz) / hz * sr));

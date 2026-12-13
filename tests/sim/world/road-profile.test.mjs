@@ -221,10 +221,10 @@ test('the road is graded: a ramp of at least 150 m at no more than 8%, curved at
     const first = points.findIndex(p => p.s === 0), top = points.findIndex(p => p.s >= leg.portal.s);
     const grade = i => (y[i + 1] - y[i]) / step * 100;
     let steep = 0, worst = 0;
-    for (let i = first + 3; i < top; i++) { const g = Math.abs(grade(i)); worst = Math.max(worst, g); if (g > 8) steep += step; assert.ok(g <= 10.2, `${g.toFixed(1)}% on the ${name} leg at s=${points[i].s}`); }
+    for (let i = first; i < top; i++) { const g = Math.abs(grade(i)); worst = Math.max(worst, g); if (g > 8) steep += step; assert.ok(g <= 10.2, `${g.toFixed(1)}% on the ${name} leg at s=${points[i].s}`); }
     assert.ok(worst <= GRADE_LIMIT * 100 + .5 && steep === 0, `the ${name} leg climbs at ${worst.toFixed(1)}%`);
     // No kink: the grade changes by well under a percent from one 2 m step to the next (a vertical curve, not a corner).
-    let kink = 0; for (let i = first + 3; i < top - 1; i++) kink = Math.max(kink, Math.abs(grade(i + 1) - grade(i)));
+    let kink = 0; for (let i = first; i < top - 1; i++) kink = Math.max(kink, Math.abs(grade(i + 1) - grade(i)));
     assert.ok(kink < 1.2, `a vertical kink of ${kink.toFixed(2)} percent in ${step} m on the ${name} leg`);
     // The top of the ramp eases out into the level floor of the mouth, the foot of it eases in from the valley.
     const level = i => y[i] - y[top - MOUTH_LEVEL / step];

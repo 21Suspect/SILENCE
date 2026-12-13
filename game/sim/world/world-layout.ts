@@ -10,11 +10,12 @@ import { WORLD_SEED, channelOffset, sideChannelOffset, hash, noise, pathX, river
 import { landform, landSlope } from './world-landform';
 import { waterHeightAt } from './world-noise';
 import worldAssets from '../../data/world-assets.json';
-import { lakeDistance, coastDistance, beachWidth, coastZ, mountainFoot, LAKE_CENTER, SEA_LEVEL } from './coastal-geography';
+import { lakeDistance, coastDistance, beachWidth, coastZ, mountainFoot, LAKE_CENTER } from './coastal-geography';
 import { roadPortals } from './road-grade';
 import { ROAD } from './road-profile';
-import { roadGap, roadBeside, roadFrameAt, roadArc, roadXAtArc, faceRoadYaw } from './road-geometry';
+import { roadGap, roadBeside, roadArc, roadXAtArc, faceRoadYaw } from './road-geometry';
 import { WORLD_V2 } from './world-flags';
+import { takeLayout, type LayoutPacket } from './layout-transfer';
 
 export type PoiPad = { radius: number; falloff: number; rise?: number; fixed?: boolean };
 export type PoiFootprint = { cx: number; cz: number; hx: number; hz: number };
@@ -289,22 +290,23 @@ export const ROAD_CROSSING = (() => {
   return { x, z, yaw, level: Math.max(waterHeightAt(z) + 3.6, ground) };
 })();
 
-const levelled: GroundPad[] = [];
-export const POI_PLACEMENTS: PoiPlacement[] = generate();
-POI_PLACEMENTS.push({ id: 'road-bridge', asset: 'roadbridge', x: ROAD_CROSSING.x, z: ROAD_CROSSING.z, yaw: ROAD_CROSSING.yaw, y: ROAD_CROSSING.level, clearing: 28, draw: 300 });
-// Three rock islets off the south coast, 130 to 280 m out where the shelf is 20 to 40 m deep: the scanned boulders at three to
-// four and a half times their size (45 to 50 m across, 20 m out of the water), sunk 4 m so they rise out of the sea rather than
-// sit on it, near enough the beach for the water to carry their reflections (river.ts, 320 m).
-POI_PLACEMENTS.push(
-  { id: 'sea-rock-west', asset: 'minerock', x: -220, z: -560, yaw: 2.1, scale: 2.8, y: SEA_LEVEL - 4, draw: 1200 },
-  { id: 'sea-rock-south', asset: 'rock_d', x: 70, z: -610, yaw: .6, scale: 4.5, y: SEA_LEVEL - 4, draw: 1200 },
-  { id: 'sea-rock-east', asset: 'rock_c', x: 310, z: -540, yaw: -1.2, scale: 4.5, y: SEA_LEVEL - 4, draw: 1200 },
-);
-for (const side of [-1, 1]) levelled.push({ x: ROAD_CROSSING.x + side * 24, z: roadZ(ROAD_CROSSING.x + side * 24), radius: 10, falloff: 16, level: ROAD_CROSSING.level });
+const shared = takeLayout(WORLD_SEED);
+const levelled: GroundPad[] = shared?.ground ?? [];
+export const POI_PLACEMENTS: PoiPlacement[] = shared?.places ?? generate();
+if (!shared) {
+  POI_PLACEMENTS.push({ id: 'road-bridge', asset: 'roadbridge', x: ROAD_CROSSING.x, z: ROAD_CROSSING.z, yaw: ROAD_CROSSING.yaw, y: ROAD_CROSSING.level, clearing: 28, draw: 300 });
+  for (const side of [-1, 1]) levelled.push({ x: ROAD_CROSSING.x + side * 24, z: roadZ(ROAD_CROSSING.x + side * 24), radius: 10, falloff: 16, level: ROAD_CROSSING.level });
+}
 /** Patches of ground levelled for something: the bridge approaches, then each small building. */
 export const GROUND_PADS = levelled;
 const poi = (id: string) => POI_PLACEMENTS.find(p => p.id === id)!;
 const entranceOf = (id: string) => { const p = poi(id); return placeLocal(p, p.entrance![0], p.entrance![1]); };
+
+// Pick the clearing after the other landmarks, before trail routing and scatter. The
+// service path then has a real grade and a clear approach to the lit edge of the pad.
+export const LANDING_PAD = shared?.pad ?? locateLandingPad();
+if (!shared) POI_PLACEMENTS.push({ id: 'landing-pad', asset: 'helipad', ...LANDING_PAD, pad: { radius: 9, falloff: 13 },
+  footprint: { cx: 0, cz: 0, hx: 6.4, hz: 6.4 }, entrance: [0, 7.7], clearing: 13, draw: 500 });
 
 // ---- footpaths ---------------------------------------------------------------------------------
 /**
@@ -669,6 +671,7 @@ function routePaths() {
   // ---- the paths to every place ----
   type Job = { from: string; to?: string; kind: TrailKind };
   const jobs: Job[] = [...['cabin', 'trailhead-board', 'logging-camp', 'relay-hut', 'hunter-camp', 'lookout', 'chapel', 'mine', 'well', 'ruin', 'pumphouse', 'shrine', 'graves', 'watertower', 'fold', 'busstop'].map(from => ({ from, kind: 'spur' as TrailKind })), { from: 'hide', to: 'fold', kind: 'link' as TrailKind }, ...LINKS.map(([from, to]) => ({ from, to, kind: 'link' as TrailKind }))];
+  jobs.push({ from: 'landing-pad', kind: 'spur' });
   // A path approaches the open side of a doorway/board, rather than taking the shortest route through the back of the object.
   const apron:Record<string,[number,number]>={'trailhead-board':[0,4.5],'relay-hut':[-.9,6.4],'graves':[0,12.2],'pumphouse':[.55,7.2]};
   const approachOf = (id: string): [number, number] => apron[id] ? placeLocal(poi(id), ...apron[id]) : entranceOf(id);
@@ -705,9 +708,18 @@ function routePaths() {
     for (const run of runs) {
       // A stretch of two or three cells is the door's own cell meeting a path that is already there, not a new path.
       if (run.length < (to ? 4 : 2)) continue;
-      // Both landmarks already have spurs. Only retain additional links reaching one of their doors; disconnected middle fragments
-      // create dead-end tracks.
-      if (to && !run.includes(goal) && !run.includes(start)) continue;
+      if (to && !run.includes(goal) && !run.includes(start)) {
+        // The relay line often shares a short stretch of road at the hut, and a
+        // piece of the loop at the fold. Discarding the entire middle section
+        // left no way from the ridge to the radio except back across the river.
+        // Keep it only when each end lands squarely on an existing route.
+        if (to !== 'relay-hut' || run.length < 5) continue;
+        const joined = (c: number) => {
+          const at = cellAt(c), other = snapToRoute(at, lines);
+          return Math.hypot(at[0] - other[0], at[1] - other[1]) <= 7;
+        };
+        if (!joined(run[0]) || !joined(run.at(-1)!)) continue;
+      }
       // Every line runs from the route it joins to a door, when it has a door at either end.
       if (to && run[0] === goal && run[run.length - 1] !== start) run.reverse();
       const atStart = run[run.length - 1] === start, atGoal = run[0] === goal;
@@ -798,7 +810,7 @@ function routePaths() {
 }
 
 /** Each route, from where it joins a road or trail to the door it serves; the first is the hiking loop. */
-const ROUTED = routePaths();
+const ROUTED = shared?.routes ?? routePaths();
 export const TRAIL_LINES: [number, number][][] = ROUTED.lines;
 export const TRAILS = TRAIL_LINES;
 /** What each line of {@link TRAIL_LINES} is. */
@@ -808,11 +820,11 @@ export const LOOP_INDEX = TRAIL_META.findIndex(m => m.kind === 'loop');
 /** The places where a path leaves a route: a waymark stands by each. */
 export const JUNCTIONS: Junction[] = ROUTED.junctions;
 /** The widest stretch of land with no path within reach, when the last cross path was laid: its radius and middle. */
-export const PATH_HOLE = HOLE;
+export const PATH_HOLE = shared?.hole ?? HOLE;
 /** Places where no second path could be found (empty when every door is on a through route). */
-export const ONWARD_FAILED_AT = ONWARD_FAILED;
+export const ONWARD_FAILED_AT = shared?.failed ?? ONWARD_FAILED;
 /** The stream's two fords, with the way the path crosses. */
-export const FORDS: Ford[] = FORD_SITES.map((site, k) => {
+export const FORDS: Ford[] = shared?.fords ?? FORD_SITES.map((site, k) => {
   let best = { d: Infinity, line: -1, i: 0 };
   TRAIL_LINES.forEach((line, li) => line.forEach((q, i) => { const d = Math.hypot(q[0] - site.x, q[1] - site.z); if (d < best.d) best = { d, line: li, i }; }));
   const line = TRAIL_LINES[best.line] ?? [[site.x, site.z], [site.x + 1, site.z]], a = line[Math.max(0, best.i - 1)], b = line[Math.min(line.length - 1, best.i + 1)], l = Math.hypot(b[0] - a[0], b[1] - a[1]) || 1;
@@ -842,7 +854,7 @@ const CLUSTERS: [string, Item[]][] = [
   ['pumphouse', [['drum', -2.6, 1.2, .3], ['drum', -3.3, .7, 1.4], ['pallet', -2.9, 2.6, .5, 'tilt'], ['wheelbarrow', 3.4, 3.4, 2.2, 'tilt']]],
   ['well', [['bucket', 1.3, 1.4, .6, 'tilt']]],
   ['ruin', [['shovel', 5.6, 2.2, 1.1, 'tilt'], ['bucket', -4.6, 3.2, .3, 'tilt'], ['wheelbarrow', 6.2, -1.4, .8, 'tilt']]],
-  ['graves', [['shovel', 2.48, 5.42, .4, 'tilt']]],
+  ['graves', [['shovel', 2.48, 5.26, -.35, 'tilt']]],
   ['watertower', [['drum', 3.6, -2.4, .2], ['crate', -3.4, 2.6, .7, 'tilt']]],
   ['mine', [['toolbox', 2.4, 1.6, .4, 'tilt'], ['bucket', -2, 3.1, 1.4, 'tilt'], ['wheelbarrow', -5.8, 4.6, 2, 'tilt'], ['shovel', 2.6, 6.2, .8, 'tilt'], ['drum', 5.2, 6.4, .3]]],
 ];
@@ -1134,9 +1146,104 @@ function scatter(): PoiPlacement[] {
   return out.filter(p => dryLand(p.x,p.z,p.id.startsWith('riprap-')?0:2) && landSlope(p.x,p.z,2)<.85);
 }
 
-export const SCATTER_PLACEMENTS: PoiPlacement[] = scatter();
+export const SCATTER_PLACEMENTS: PoiPlacement[] = shared?.scatter ?? scatter();
 
-// ---- the helicopter's places (data only: nothing here is drawn or added to POI_PLACEMENTS) ----------------------------------
+// Broken rock flanks the blasted face. The ledges are anchored to the level
+// of the fixed mine pad. Loose fragments seat on the sloping bank individually.
+// The worker sends these with the scatter so they share the island's instanced
+// outcrops, measured mesh levels, collision and vegetation clearances.
+if (WORLD_V2 && !shared) {
+  const mine = poi('mine'), floor = landform(mine.x, mine.z) + (mine.pad?.rise ?? 0);
+  // [stone, local x, local z, turn, scale, bed height]. +z points down the rails.
+  const ledges: ['a' | 'b' | 'c' | 'd', number, number, number, number, number?][] = [
+    ['d', -7.73, -.31, -.42, .77, -.19],
+    ['c',  8.53, -.16, -.92, .74, -.12],
+    ['b', -10.25, 1.58, .92, .63, -.11],
+    ['d', 10.74, -.63, -.38, .72, -.1],
+    ['d', -7.42, -2.87, .18, .91, 2.56],
+    ['d',  7.95, -2.76, 2.17, .86, 2.13],
+    ['b', -5.13, 2.18, .67, .22],
+    ['a', -4.47, 2.85, -1.86, .094],
+    ['c', -9.32, 3.68, .07, .165],
+    ['b',  8.21, 4.23, 2.35, .223],
+    ['a',  9.65, 3.96, 1.92, .125],
+    ['b', 11.46, 2.98, 1.19, .092],
+  ];
+  ledges.forEach(([stone, lx, lz, turn, scale, bed], i) => {
+    const [x, z] = placeLocal(mine, lx, lz);
+    SCATTER_PLACEMENTS.push({ id: 'mine-bedrock-' + i, asset: 'rock_' + stone, x, z, yaw: mine.yaw + turn, scale,
+      y: bed === undefined ? undefined : floor + bed, clearing: 4.12 * scale });
+  });
+}
+
+// Walk the last few metres around the objects that actually stand there. Do this after siting the props so a small
+// correction to a turn cannot move a bench, a junction or a ford. Workers receive these finished lines in layoutPacket.
+function fitFootpaths() {
+  const pad = poi('landing-pad'), [ex, ez] = entranceOf(pad.id), co = Math.cos(pad.yaw), si = Math.sin(pad.yaw);
+  const camp = poi('hunter-camp'), c = Math.cos(camp.yaw), s = Math.sin(camp.yaw);
+  for (const [t, line] of TRAIL_LINES.entries()) {
+    const tail = line.length - 1, kind = TRAIL_META[t].kind;
+    if (kind === 'loop' || tail < 3) continue;
+
+    // The door is behind the sign. Bend the approach around it, then turn in between the sign and the row of lights.
+    // Keep the actual door as a shared vertex so a second trail can leave from exactly the same spot.
+    for (const end of [0, tail]) {
+      if (Math.hypot(line[end][0] - ex, line[end][1] - ez) > 1) continue;
+      const [x, z] = line[end ? tail - 3 : 3], side = (x - pad.x) * co - (z - pad.z) * si < 0 ? -1 : 1;
+      const step = end ? -1 : 1;
+      line[end] = [ex, ez];
+      line[end + step] = placeLocal(pad, side * 1.55, 7.2);
+      for (let j = end + 2 * step; j >= 0 && j <= tail; j += step) {
+        const [u, v] = line[j], dx = u - pad.x, dz = v - pad.z;
+        const lx = dx * co - dz * si, lz = dx * si + dz * co;
+        if (Math.abs(lx) > 8.2 || lz > 9.6 || lz < 4) break;
+        line[j] = placeLocal(pad, side * Math.max(1.35, Math.abs(lx)), Math.max(7.55, lz));
+      }
+    }
+
+    // The 7 m routing cells can cut across a corner of the camp. The west side holds the tent and the east corner
+    // has a narrow passage between the drying line and the bottles. Keep a through path on the same side of both.
+    for (let i = tail - 1; i > 0; i--) {
+      const dx = line[i][0] - camp.x, dz = line[i][1] - camp.z;
+      if (Math.abs(dx) > 7 || Math.abs(dz) > 7) continue;
+      const x = dx * c - dz * s, z = dx * s + dz * c;
+      if (x < 0 && x > -4.9 && z > -4.6 && z < 2.8) line[i] = placeLocal(camp, -4.9, z);
+      if (x <= 0 || x >= 4.8 || z <= 0 || z >= 3.8) continue;
+      if (x > 3 && z < 2) {
+        const [a, b] = line[i - 1], [u, v] = line[i + 1], bend = [placeLocal(camp, 4.3, .5), placeLocal(camp, 4.3, 3.8)];
+        if ((a - u) * s + (b - v) * c > 0) bend.reverse();
+        line.splice(i, 1, ...bend);
+      } else line[i] = placeLocal(camp, x, 3.8);
+    }
+
+    // At a waypoint a cross path can double back over its own last cell. Give the two sides of a pinched hairpin
+    // 1.1 m each around their common centre. Leave the fixed lines of stepping stones alone.
+    if (kind !== 'cross') continue;
+    for (let i = 3; i < line.length - 4; i++) {
+      const a = line[i], b = line[i + 1], p = line[i - 2], q = line[i + 3];
+      if (Math.hypot(a[0] - b[0], a[1] - b[1]) > .8 || Math.hypot(p[0] - q[0], p[1] - q[1]) > 2.5) continue;
+      if (FORDS.some(f => Math.hypot(a[0] - f.x, a[1] - f.z) < 10)) continue;
+      const dx = a[0] + b[0] - p[0] - q[0], dz = a[1] + b[1] - p[1] - q[1], length = Math.hypot(dx, dz);
+      if (length < 4.5) continue;
+      const side = dz * (a[0] - b[0]) - dx * (a[1] - b[1]) < 0 ? -1 : 1, nx = side * dz / length, nz = -side * dx / length;
+      for (let j = 0; j <= 1; j++) {
+        const u = line[i - j], v = line[i + j + 1], d = Math.max(0, 1.1 - .5 * ((u[0] - v[0]) * nx + (u[1] - v[1]) * nz));
+        line[i - j] = [u[0] + d * nx, u[1] + d * nz];
+        line[i + j + 1] = [v[0] - d * nx, v[1] - d * nz];
+      }
+      i += 3;
+    }
+  }
+}
+if (!shared) fitFootpaths();
+
+/** Send the finished pads too. Scatter levels the ground at benches, stands and other small props. */
+export function layoutPacket(): LayoutPacket {
+  return { seed: WORLD_SEED, places: POI_PLACEMENTS, ground: GROUND_PADS, pad: LANDING_PAD, routes: ROUTED,
+    fords: FORDS, hole: PATH_HOLE, failed: ONWARD_FAILED_AT, scatter: SCATTER_PLACEMENTS };
+}
+
+// ---- the lair and landing site ----
 /** The places a lair can be: where parts and things lie on the design's list. One is chosen per world seed. */
 export const LAIR_CANDIDATES = ['hunter-camp', 'ruin', 'well', 'shrine', 'graves', 'fold'] as const;
 /** The id of the place the creature sleeps at by day this run: picked by the world seed among {@link LAIR_CANDIDATES}. */
@@ -1149,9 +1256,9 @@ export const LAIR_ID: string = (() => {
  * Where the helicopter lands: a flat, open spot 80 to 250 m from the relay hut (far enough that the call and the pad are two
  * trips, near enough that the call's noise and the pad's lights are one night's work), on the hut's side of the stream, on dry
  * ground with a walk to it (not beyond 90 m of the road or the main trail), clear of every place by 45 m and of the routes by 25.
- * Not a POI: there is no pad model yet, so the renderer is never handed it. `yaw` turns the pad's front towards the nearest route.
+ * The pad's front faces the nearest route.
  */
-export const LANDING_PAD: { x: number; z: number; yaw: number } = (() => {
+function locateLandingPad() {
   const hut = poi('relay-hut'), flatPad = (x: number, z: number) => 1 - Math.min(1, landSlope(x, z, 12) * 5);
   const side = (x: number, z: number) => Math.sign(x - riverX(z));
   // Trees within the pad's footprint: the mean tree density on a ring 14 m out and at the middle.
@@ -1174,9 +1281,4 @@ export const LANDING_PAD: { x: number; z: number; yaw: number } = (() => {
   }
   const toward = nearestRoute(at.x, at.z);
   return { ...at, yaw: Math.atan2(toward[0] - at.x, toward[1] - at.z) };
-})();
-
-// The landing pad is drawn: the 12 m slab as a place of its own, with its ground levelled (the site is only flat to about 1 m in 14, a slab
-// buried on one side or standing on posts on the other is not a pad) and the trees stood back. Pushed here, after the pad was sited (which
-// kept 45 m clear of every place) and before the terrain reads the placements, so the terrain and the forest see it like any building.
-POI_PLACEMENTS.push({ id: 'landing-pad', asset: 'helipad', ...LANDING_PAD, pad: { radius: 9, falloff: 13 }, footprint: { cx: 0, cz: 0, hx: 6.4, hz: 6.4 }, clearing: 13, draw: 500 });
+}

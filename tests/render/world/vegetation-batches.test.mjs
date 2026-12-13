@@ -124,3 +124,135 @@ test('merged batches keep a seen caster (the trunks) as one sector of its own, d
   assert.equal(group.children[0].count, 2);
   batches.dispose(); geometry.dispose(); material.dispose();
 });
+
+test('crowns sharing one sector are culled separately without re-uploading a steady view', () => {
+  const group = new THREE.Group(), batches = createVegetationBatcher(group, 56, { merge: () => true });
+  const geometry = new THREE.BoxGeometry(), material = new THREE.MeshBasicMaterial();
+  const crowns = { id: 'crowns', geometry, material, capacity: 8, cullMembers: true };
+  const add = z => batches.place(crowns, new THREE.Matrix4().makeTranslation(0, 0, z), 2);
+  batches.begin();
+  add(20); add(-20);
+  batches.end();
+  const [near, far] = group.children, camera = viewCamera();
+  batches.prepare(camera);
+  assert.equal(near.count, 1);
+  assert.equal(near.instanceMatrix.array[14], -20);
+  assert.equal(far.count, 0);
+  const version = near.instanceMatrix.version;
+  for (let i = 0; i < 50; i++) batches.prepare(camera);
+  assert.equal(near.instanceMatrix.version, version);
+  camera.lookAt(0, 1.7, 10); camera.updateMatrixWorld();
+  batches.prepare(camera);
+  assert.equal(near.count, 2, 'new crowns appear on the first frame and old ones can linger');
+  for (let i = 0; i < 50; i++) batches.prepare(camera);
+  assert.equal(near.count, 1);
+  assert.equal(near.instanceMatrix.array[14], 20);
+  batches.begin();
+  add(-20); add(10);
+  batches.end();
+  batches.prepare(camera);
+  assert.equal(near.count, 1, 'a reused slot cannot inherit visibility from the last ring');
+  assert.equal(near.instanceMatrix.array[14], 10);
+  batches.dispose(); geometry.dispose(); material.dispose();
+});
+
+test('crown casters follow the union of light views even within a sector', () => {
+  const group = new THREE.Group(), batches = createVegetationBatcher(group, 56, { merge: () => true });
+  const geometry = new THREE.BoxGeometry(), material = new THREE.MeshBasicMaterial();
+  const crowns = { id: 'casters', geometry, material, capacity: 8, castShadow: true, shadowOnly: true, cullMembers: true };
+  batches.begin();
+  for (const x of [-16, 16]) batches.place(crowns, new THREE.Matrix4().makeTranslation(x, 0, 0), 2);
+  batches.end();
+  const [mesh] = group.children;
+  function sunAt(x) {
+    const sun = new THREE.DirectionalLight();
+    sun.castShadow = true; sun.position.set(x, 40, 4); sun.target.position.set(x, 0, 0);
+    sun.updateMatrixWorld(); sun.target.updateMatrixWorld();
+    return sun;
+  }
+  const west = sunAt(-16), east = sunAt(16);
+  batches.prepareShadow([east]);
+  assert.equal(mesh.count, 1); assert.equal(mesh.instanceMatrix.array[12], 16);
+  const version = mesh.instanceMatrix.version;
+  batches.prepareShadow([east]);
+  assert.equal(mesh.instanceMatrix.version, version);
+  batches.prepareShadow([east, west]);
+  assert.equal(mesh.count, 2);
+  batches.prepareShadow([west]);
+  assert.equal(mesh.count, 1); assert.equal(mesh.instanceMatrix.array[12], -16);
+  batches.prepareShadow([]);
+  assert.equal(mesh.count, 0);
+  batches.dispose(); geometry.dispose(); material.dispose(); west.dispose(); east.dispose();
+});
+
+test('trunks share wood, with independent camera and sun lists including the correct ground offsets', () => {
+  const group = new THREE.Group(), batches = createVegetationBatcher(group, 192, { merge: () => true, shareStatic: true });
+  const geometry = new THREE.BoxGeometry(), material = new THREE.MeshBasicMaterial();
+  geometry.setAttribute('rootHeightsA', new THREE.InstancedBufferAttribute(new Float32Array(16), 4));
+  const trunks = { id: 'trunks', geometry, material, capacity: 4, castShadow: true, cullMembers: true };
+  batches.begin();
+  for (const z of [-20, 20]) {
+    const handle = batches.place(trunks, new THREE.Matrix4().makeTranslation(0, 0, z), 2);
+    handle.mesh.geometry.getAttribute('rootHeightsA').setXYZW(handle.index, z, z * 2, z * 3, z * 4);
+  }
+  batches.end();
+  const [view, cast] = group.children;
+  assert.equal(view.castShadow, false);
+  assert.equal(cast.castShadow, true);
+  assert.equal(cast.userData.shadowOnly, true);
+  for (const mesh of [view, cast]) {
+    assert.equal(mesh.geometry.index, geometry.index);
+    assert.equal(mesh.geometry.getAttribute('position'), geometry.getAttribute('position'));
+    assert.notEqual(mesh.geometry.getAttribute('rootHeightsA'), geometry.getAttribute('rootHeightsA'));
+  }
+  const camera = viewCamera(), sun = new THREE.DirectionalLight();
+  sun.castShadow = true; sun.position.set(0, 40, 24); sun.target.position.set(0, 0, 20);
+  sun.updateMatrixWorld(); sun.target.updateMatrixWorld();
+  batches.prepare(camera);
+  assert.equal(view.visible, true);
+  assert.equal(cast.visible, false);
+  batches.prepareShadow([sun]);
+  assert.equal(cast.visible, true);
+  assert.equal(view.count, 1); assert.equal(cast.count, 1);
+  for (const [mesh, z] of [[view, -20], [cast, 20]]) {
+    assert.equal(mesh.instanceMatrix.array[14], z);
+    assert.deepEqual([...mesh.geometry.getAttribute('rootHeightsA').array.slice(0, 4)], [z, z * 2, z * 3, z * 4]);
+  }
+  const version = view.instanceMatrix.version;
+  batches.prepareShadow([]);
+  batches.restore();
+  assert.equal(cast.visible, false);
+  assert.equal(view.visible, true);
+  assert.equal(view.instanceMatrix.version, version);
+  let releases = 0;
+  for (const mesh of [view, cast]) mesh.geometry.addEventListener('dispose', () => releases++);
+  batches.dispose();
+  assert.equal(group.children.length, 0);
+  assert.equal(releases, 0, 'retiring a ring must leave sibling vertex buffers intact');
+  geometry.dispose();
+  assert.equal(releases, 2, 'the source releases all wrappers together');
+  material.dispose(); sun.dispose();
+});
+
+test('a single plant draw packs its visible slopes and tints with the matching transforms', () => {
+  const group = new THREE.Group(), batches = createVegetationBatcher(group, 16, { merge: () => true, shareStatic: true });
+  const geometry = new THREE.BoxGeometry(), material = new THREE.MeshBasicMaterial();
+  geometry.setAttribute('plantSlope', new THREE.InstancedBufferAttribute(new Float32Array(6), 2));
+  const plants = { id: 'plants', geometry, material, capacity: 3, spatial: false, cullMembers: true };
+  batches.begin();
+  for (const [i,z] of [15,-10,-45].entries()) {
+    const handle = batches.place(plants, new THREE.Matrix4().makeTranslation(0, 0, z), 1);
+    handle.mesh.geometry.getAttribute('plantSlope').setXY(handle.index, i, -i);
+    handle.mesh.setColorAt(handle.index, new THREE.Color(i*.25, .75, .5));
+  }
+  batches.end();
+  assert.equal(group.children.length, 1);
+  const [mesh] = group.children;
+  assert.ok(mesh.instanceColor, 'the warmup pass sees the final tint attribute');
+  batches.prepare(viewCamera());
+  assert.equal(mesh.count, 2);
+  assert.deepEqual([...mesh.geometry.getAttribute('plantSlope').array.slice(0, 4)], [1, -1, 2, -2]);
+  assert.deepEqual([...mesh.instanceColor.array.slice(0, 6)], [.25, .75, .5, .5, .75, .5]);
+  assert.equal(mesh.instanceMatrix.array[14], -10); assert.equal(mesh.instanceMatrix.array[30], -45);
+  batches.dispose(); geometry.dispose(); material.dispose();
+});

@@ -63,7 +63,7 @@ export const VARIANTS = {
 
 export function terrainMaterial() {
   let m = null;
-  P().scene().traverse(o => { if (!m && o.name === 'Streamed forest terrain') m = o.material; });
+  P().scene().traverse(o => { if (!m && o.name === 'Streamed forest terrain') m = Array.isArray(o.material) ? o.material[0] : o.material; });
   return m;
 }
 

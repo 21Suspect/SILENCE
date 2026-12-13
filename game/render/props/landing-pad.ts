@@ -1,6 +1,6 @@
 import * as THREE from 'three';
 import { LIGHT_TUNING } from '../../core/light-tuning';
-import { carries, padReady, type ObjectiveAction, type ObjectiveState } from '../../sim/objectives/objectives';
+import { carries, padReady, PAD_RESERVE, watchUntil, type ObjectiveAction, type ObjectiveState } from '../../sim/objectives/objectives';
 import { placeLocal } from '../../sim/world/world-layout';
 import type { RunAudio } from '../../audio/helicopter-audio';
 import type { Interaction } from './interaction';
@@ -35,6 +35,7 @@ export type LandingPadOptions = {
   dispatch: (action: ObjectiveAction) => unknown;
   me: string;
   audio?: RunAudio;
+  watch?: (hours: number) => void;
 };
 
 export function createLandingPad(o: LandingPadOptions) {
@@ -61,7 +62,7 @@ export function createLandingPad(o: LandingPadOptions) {
   }));
   if (cord) disposers.push(o.interaction.register({
     id: 'pad:refuel', position: cord, range: 2.6, label: 'Left click to refuel the generator',
-    enabled: () => has('jerry') && pad().fuel <= 0 && !pad().lit, activate: () => { o.dispatch({ type: 'pad-refuel', player: o.me }); },
+    enabled: () => has('jerry') && pad().fuel < PAD_RESERVE && !pad().lit, activate: () => { o.dispatch({ type: 'pad-refuel', player: o.me }); },
   }));
   /** What the switch says: what is still missing, in the order the pad needs it. */
   const switchLabel = () => {
@@ -73,7 +74,12 @@ export function createLandingPad(o: LandingPadOptions) {
   if (lever) disposers.push(o.interaction.register({
     id: 'pad:switch', position: lever, range: 2.6, label: switchLabel, enabled: () => true,
     // A dry flick is allowed: it is how the player learns what is missing. The reducer refuses it and nothing happens.
-    activate: () => { o.dispatch({ type: 'pad-lights', player: o.me, on: !pad().lit }); },
+    work: () => o.watch && watchUntil(o.state()) !== undefined ? { seconds: 1.8, verb: 'keep watch until 05:20' } : undefined,
+    activate: () => {
+      const until = watchUntil(o.state());
+      if (o.watch && until !== undefined) { o.watch(until); return; }
+      o.dispatch({ type: 'pad-lights', player: o.me, on: !pad().lit });
+    },
   }));
 
   // --- the lamps: a pearl lamp in each light's socket, cap down, the same lamp as the carton's ------------------------------

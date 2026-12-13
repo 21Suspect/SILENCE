@@ -370,9 +370,11 @@ export function createCreatureNavigation(heightAt:(x:number,z:number)=>number,wo
       let length=0,from={x,z};for(const node of trial.nodes){length+=Math.hypot(node.x-from.x,node.z-from.z);from=node;}
       // What a route costs: its length, and dearly for every metre it stops short of where it is going.
       trial.length=length+Math.max(0,trial.left-enough)*4;
-      // A wider envelope keeps the route unless a tighter one is clearly shorter: it goes round a thicket in the open
-      // when that is hardly further, and threads between the trunks when going round would be a long way.
-      if(!chosen||trial.length<chosen.length!-Math.max(2.5,chosen.length!*.18))chosen=trial;
+      // Reaching an aimed point matters more than saving metres. Otherwise a wide
+      // route stopping just outside arm's reach wins every replan. When both can
+      // reach it, only fold the legs if the shortcut is worth it.
+      const arrives=trial.left<=enough,differentReach=aimed&&chosen&&arrives!==(chosen.left<=enough);
+      if(!chosen||(differentReach?arrives:trial.length<chosen.length!-Math.max(2.5,chosen.length!*.18)))chosen=trial;
       // Nearly straight and it gets there: no tighter way could be worth having.
       if(trial.left<=enough&&length<=Math.hypot(end.x-x,end.z-z)*1.25+1.5)break;
     }
@@ -463,8 +465,14 @@ export function createCreatureNavigation(heightAt:(x:number,z:number)=>number,wo
       }
       // Curvature can ease the pace, but never creates a stop-and-pivot at each
       // waypoint. Acceleration is bounded independently from frame frequency.
-      let remaining=.9+speed*.22,anchor={x:position.x,z:position.z},look=anchor,sharpness=0,lastAngle:number|undefined,routeLength=0;
-      for(const point of route){const distance=Math.hypot(point.x-anchor.x,point.z-anchor.z);routeLength+=distance;if(distance<.001){anchor=point;continue;}const angle=Math.atan2(point.x-anchor.x,point.z-anchor.z);if(lastAngle!==undefined)sharpness+=Math.abs(Math.atan2(Math.sin(angle-lastAngle),Math.cos(angle-lastAngle)));lastAngle=angle;if(distance>=remaining){look={x:anchor.x+(point.x-anchor.x)*remaining/distance,z:anchor.z+(point.z-anchor.z)*remaining/distance};break;}remaining-=distance;look=point;anchor=point;}
+      let remaining=.9+speed*.22,anchor={x:position.x,z:position.z},look=anchor,routeLength=0;
+      for(const point of route){
+        const distance=Math.hypot(point.x-anchor.x,point.z-anchor.z);
+        routeLength+=distance;
+        if(distance<.001){anchor=point;continue;}
+        if(distance>=remaining){look={x:anchor.x+(point.x-anchor.x)*remaining/distance,z:anchor.z+(point.z-anchor.z)*remaining/distance};break;}
+        remaining-=distance;look=point;anchor=point;
+      }
       // A route that has run out (the planner found no way on: a wall of trunks, a gap too narrow) is not a wall in
       // front of the body. Moving, it coasts on along its heading and eases down: to the pace it was asked to
       // slow to (a stun's eased stop) or, with none asked, at COAST_BRAKE. It never stops dead from a run.

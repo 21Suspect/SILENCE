@@ -119,7 +119,11 @@ export function createTextureSlicer(renderer: THREE.WebGLRenderer, options: { ti
     prime() {
       if (staging) return;
       const canvas = typeof OffscreenCanvas !== 'undefined' ? new OffscreenCanvas(4, 4) : undefined;
-      if (!canvas) return;
+      // An untouched OffscreenCanvas has no backing surface in Chromium. A copy
+      // from it leaves the staging framebuffer with a zero-size attachment.
+      const surface = canvas?.getContext('2d');
+      if (!canvas || !surface) return;
+      surface.fillRect(0, 0, canvas.width, canvas.height);
       const scratch = gl.createTexture();
       try {
         renderer.state.bindTexture(gl.TEXTURE_2D, scratch);

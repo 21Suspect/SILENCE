@@ -12,14 +12,14 @@ const itemSizes = [3,3,2,1,4,1];
 export type TerrainTileData = { tile: TerrainTile; index: Uint16Array; arrays: Float32Array[]; bounds:[number,number,number,number] };
 export type PreparedTerrainTile = TerrainTileData & { heights:Float32Array; layout:LayoutCell };
 
-export function groundGeometry(size:number,segments:number,ox:number,oz:number,layout?:TreeLayout) {
+export function groundGeometry(size:number,segments:number,ox:number,oz:number,layout?:TreeLayout,grid?:Float32Array) {
   const geo=new THREE.PlaneGeometry(size,size,segments,segments);geo.rotateX(-Math.PI/2);
   const pos=geo.attributes.position,uv=geo.attributes.uv;
   const biomes=layout?new Float32Array(pos.count*4):undefined,horizonHeights=layout?new Float32Array(pos.count):undefined;
   let maxMorph=0;
   for(let i=0;i<pos.count;i++){
     const x=Math.fround(pos.getX(i)+ox),z=Math.fround(pos.getZ(i)+oz);
-    pos.setXYZ(i,x,layout?heightAt(x,z):rawHeight(x,z),z);uv.setXY(i,x/480,-z/480);
+    pos.setXYZ(i,x,layout?heightAt(x,z):grid?grid[i]:rawHeight(x,z),z);uv.setXY(i,x/480,-z/480);
     if(biomes&&horizonHeights){
       horizonHeights[i]=horizonHeightAt(x,z);
       maxMorph=Math.max(maxMorph,Math.abs(pos.getY(i)-horizonHeights[i]));

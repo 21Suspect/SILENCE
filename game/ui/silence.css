@@ -1,0 +1,157 @@
+/* A single still of the real island doubles as the load screen and recording cover. */
+.sl-arrival {
+  --edge: clamp(24px, 5vw, 100px);
+  --inset: clamp(34px, 9.5vh, 128px);
+  --mono: 'Cascadia Mono', 'SFMono-Regular', Consolas, monospace;
+  position: absolute;
+  inset: 0;
+  display: grid;
+  align-items: center;
+  overflow: auto;
+  z-index: 100;
+  background: #080e10;
+  color: #e4e6dc;
+  font: 400 clamp(15px,1.12vw,20px)/1.6 'Segoe UI',system-ui,sans-serif;
+  isolation: isolate;
+}
+.sl-arrival[hidden] {display: none}
+.sl-arrival::before, .sl-arrival::after {
+  content: '';
+  position: absolute;
+  inset: 0;
+  z-index: -1;
+  pointer-events: none;
+}
+.sl-arrival::before {
+  background: url('/ui/cover.webp') 66% center / cover no-repeat;
+  animation: sl-develop 1.1s ease-out both;
+}
+.sl-arrival::after {
+  background: linear-gradient(90deg,rgba(3,8,9,.93),rgba(4,8,9,.75) 25%,rgba(4,9,10,.21) 59%,rgba(4,8,9,.07)),
+    linear-gradient(0deg,#030708bf,transparent 23%,transparent 73%,#02070a65),
+    radial-gradient(ellipse at 63% 45%,transparent 40%,#03060766 100%);
+}
+@keyframes sl-develop {from {opacity:0} to {opacity:1}}
+.sl-arrival header, .sl-arrival footer {
+  position: absolute;
+  left: var(--edge);
+  right: var(--edge);
+  font: 500 12px/1.5 var(--mono);
+  display: flex;
+  align-items: center;
+  gap: 20px;
+  color: #c9cfc5;
+  text-shadow: 0 1px 5px #000;
+}
+.sl-arrival header {top: 6vh; text-transform: uppercase; letter-spacing: .15em}
+.sl-arrival header span {color:#eb8666; display:inline-flex; align-items:center; gap:9px}
+.sl-arrival header span::before {
+  content: '';
+  width: 8px; height: 8px;
+  border-radius: 50%;
+  background: #e76546;
+  box-shadow: 0 0 10px #e7654666;
+}
+.sl-arrival footer {bottom:6vh;justify-content:space-between;font-size:13px}
+.sl-arrival footer span {display:flex;align-items:center;gap:10px}
+.sl-arrival footer small {display:flex;gap:clamp(12px,2.1vw,42px);font:inherit}
+.sl-arrival kbd {font:600 12px/1.65 var(--mono);letter-spacing:.08em;padding:0 6px;min-width:23px;text-align:center;border:1px solid #cdd8d06e;color:#edf0e7;border-radius:3px}
+.sl-opening {margin:var(--inset) auto var(--inset) 8.2vw;position:relative;width:min(48vw,79vh,800px)}
+.sl-opening h1 {margin:0 0 5.2vh;font-size:1em}
+.sl-opening h1 img {display:block;width:100%;height:auto;filter:drop-shadow(0 3px 12px #0004)}
+.sl-opening p {margin:0;max-width:26em;color:#d4d7cf;text-wrap:balance;text-shadow:0 2px 6px #030808}
+.sl-opening .sl-whisper {margin-top:.7em;color:#b9c6ba;font:italic 1.04em/1.6 Georgia,'Times New Roman',serif}
+.sl-start {position:relative;margin-top:5vh}
+.sl-arrival nav {display:flex;gap:14px;transition:opacity .4s}
+.sl-arrival:not(.sl-ready) nav {opacity:0;pointer-events:none}
+.sl-arrival button, .sl-arrival output {
+  font: 600 clamp(12px,.84vw,16px)/1.55 var(--mono);
+  text-transform: uppercase;
+  letter-spacing: .11em;
+}
+.sl-arrival button {
+  background: #0a101277;
+  border: 1px solid #ced5c888;
+  color: #e6e8df;
+  cursor: pointer;
+  padding: clamp(13px,1.6vh,20px) clamp(18px,2vw,40px);
+  display:inline-flex;
+  align-items:center;
+  gap: 16px;
+  transition: background .2s, color .2s, border-color .2s;
+}
+.sl-arrival button:first-child {background:#e2e4d8;color:#101619;border-color:transparent}
+.sl-arrival button:first-child::before {content:'';border-block:5px solid transparent;border-left:8px solid currentColor}
+.sl-arrival button:not(:disabled):is(:hover,:focus-visible) {background:#fffdf0;color:#131911;outline:1px solid #e1e1d4;outline-offset:4px}
+.sl-arrival button:disabled {opacity:.55;cursor:progress}
+.sl-arrival input {display:block;width:min(100%,520px);margin-top:24px;padding:8px 0;background:none;color:#edf2dc;border:none;border-bottom:1px solid #aaa8;font:14px var(--mono);user-select:all}
+.sl-arrival input[hidden],.sl-arrival output:empty {display:none}
+.sl-arrival output {display:block;margin-top:16px;max-width:490px;color:#edb593;text-transform:none;font-weight:400;letter-spacing:.02em}
+.sl-start .sl-loading {left:0!important;bottom:12px!important;width:min(385px,100%)!important;font:500 12px/1.5 var(--mono)!important;color:#e4e6dc!important}
+.sl-loading>div:nth-child(-n+2) {visibility:hidden}
+.sl-loading>div:nth-child(3) span:first-child {font-size:0}
+.sl-loading>div:nth-child(3) span:first-child::before {font:500 12px/1.6 Consolas,monospace;letter-spacing:.12em;text-transform:uppercase;content:attr(data-stage)}
+.sl-loading>div:last-child {overflow:hidden;position:relative}
+.sl-loading>div:last-child::after {content:'';position:absolute;inset:0;background:linear-gradient(90deg,transparent 65%,#ffb585,transparent 75%);animation:sl-scan 2.5s linear infinite}
+@keyframes sl-scan {from{transform:translateX(-80%)}to{transform:translateX(40%)}}
+@media (max-width:920px) {
+  .sl-opening {width:min(70vw,85vh)}
+  .sl-arrival footer span {font-size:12px}
+  .sl-arrival footer>span {display:none}
+  .sl-arrival::after {background:linear-gradient(90deg,#030808e5,#03080866 75%,#03080822)}
+}
+@media (max-width:560px),(max-height:520px) {
+  .sl-arrival {font-size:14px;align-items:safe center}
+  .sl-opening {width:min(85vw,98vh);margin-block:18vh}
+  .sl-opening h1 {margin-bottom:20px}
+  .sl-start {margin-top:22px}
+  .sl-arrival nav {gap:9px}
+  .sl-arrival button {padding:10px 12px;gap:8px}
+  .sl-arrival footer {display:none}
+  .sl-arrival header {font-size:10px}
+}
+@media (prefers-reduced-motion: reduce) {
+  .sl-arrival::before,.sl-loading>div:last-child::after {animation:none}
+}
+
+/* Optical falloff keeps the small readouts legible when the sky is in shot. */
+.sl-goal, .sl-tape {margin: min(1.35vw,22px) 0 0 min(1.5vw,25px)}
+.sl-goal {padding-top:5px;width:min(34vw,385px)}
+.sl-goal::before, .sl-tape::before {
+  position:absolute; content:''; pointer-events:none; z-index:-1;
+  background:radial-gradient(ellipse 96% 98% at top left,rgba(0,5,6,.78),rgba(0,5,6,.48) 42%,transparent 100%);
+}
+.sl-goal::before {inset:-86px -54px -116px -65px}
+.sl-tape::before {inset:-57px -106px -63px -65px}
+.sl-tape::after {content:'';position:absolute;left:0;top:.4em;width:.6em;height:.6em;border-radius:50%;background:#e57055;box-shadow:0 0 6px #ed684740}
+.sl-prompt::before, .sl-breath::before {
+  content:'';position:absolute;inset:-7px -30px;pointer-events:none;z-index:-1;
+  background:radial-gradient(ellipse,#060a0ce0 0%,#060a0c88 45%,transparent 72%);
+}
+.sl-prompt::before {inset:-9px -50px}
+.sl-prompt {display:flex;align-items:center;justify-content:center;gap:11px;font-weight:500;line-height:1.55}
+.sl-prompt[data-control]:not([data-control=""])::after {
+  content:attr(data-control);order:-1;flex-shrink:0;
+  padding:1px 6px;min-width:1.8em;box-sizing:border-box;
+  border:1px solid #e8e2d49c;border-bottom-width:2px;border-radius:3px;
+  color:#fff9e8;background:#080e10ad;
+  font:600 12px/1.53 Consolas,monospace;text-transform:uppercase;letter-spacing:.07em;
+}
+.sl-breath>div:first-child {font:600 clamp(12px,.85vw,16px)/1.6 Consolas,monospace;letter-spacing:.13em}
+.sl-breath.sl-held>div:first-child::before,.sl-breath.sl-held>div:first-child::after {
+  display:inline-block;content:'';margin:0 10px -2px 6px;width:4px;height:12px;border-block:1px solid currentColor;border-left:1px solid currentColor;
+}
+.sl-breath.sl-held>div:first-child::after {margin:0 6px -2px 10px;transform:rotate(180deg)}
+.sl-breath.sl-light>div:nth-child(2) {color:#eddba5}
+@media (max-width:680px) {.sl-goal {width:65vw}.sl-goal,.sl-tape{margin:0}}
+.sl-rescue {
+  position:absolute;z-index:3;right:3vw;top:5vh;pointer-events:none;
+  white-space:pre; text-align:right; color:#f0ede2;
+  font:500 13px/1.65 'Cascadia Mono',Consolas,monospace;text-shadow:0 1px 5px #000;
+}
+.sl-rescue::before {content:'';position:absolute;inset:-14px -40px;z-index:-1;background:radial-gradient(ellipse,#061010be 25%,#0610108a 48%,transparent 73%)}
+.sl-rescue.sl-near {top:auto;bottom:13%;right:50%;transform:translateX(50%);text-align:center}
+.sl-rescue b {display:block;text-transform:uppercase;letter-spacing:.13em;color:#e4be92;font-size:12px}
+.sl-rescue.sl-critical b {color:#ff916c}
+.sl-rescue i {position:absolute;inset:auto 0 -7px;height:2px;transform-origin:left center;background:#fde4be}
+.sl-rescue[hidden],.sl-rescue i[hidden] {display:none}

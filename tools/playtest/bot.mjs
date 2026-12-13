@@ -15,7 +15,7 @@ import { game, heightAt, darknessAt, createHeadlessWorld } from './world.mjs';
 const { createStamina, gaitSpeed } = await import('../../game/sim/player/stamina.ts');
 
 const W = game.world, L = game.layout, V = game.v2, B = game.brain, LV = game.lives, VIS = game.visibility, N = game.noiseScale, S = game.surface, R = game.run;
-const ENGINE = { walk: 1.8, hurry: 3.35, crouch: .95, wading: .55, offTrail: .88, stand: 1.69, low: 1.05, stride: .82 };
+const ENGINE = { walk: 1.8, hurry: 3.35, crouch: .95, wading: .55, offTrail: .88, stand: 1.69, low: 1.05 };
 export const FRAME = 1 / 30;
 export const STYLES = ['trail', 'wander', 'still', 'sprint', 'indoors', 'smart', 'careless'];
 
@@ -243,7 +243,8 @@ export async function playNight({ style, seed, minutes = 15, untilDawn = true, o
   gameRun.restore({ day: 1, elapsed: startAt, duskSeen: false, status: 'running' });
   const bot = createBot(style, seed);
   const velocity = new THREE.Vector3(), lastFoot = player.clone(), forward = new THREE.Vector3(), temp = new THREE.Vector3();
-  let yaw = Math.atan2(player.x - W.pathX(player.z - 8), 8), pitch = -.045, elapsed = 0, hours = startHour, stride = 0, cameraHeight = ENGINE.stand;
+  let yaw = Math.atan2(player.x - W.pathX(player.z - 8), 8), pitch = -.045, elapsed = 0, hours = startHour, cameraHeight = ENGINE.stand;
+  const steps = N.createFootfalls();
   let torch = false, grab, ended, heardIndex = 0, wantedSpeed = 0, moved = 0;
   const unsubscribe = world2.noise.subscribe(e => { if (e.x !== undefined && e.z !== undefined) { encounters.hear({ loudness: e.loudness, source: e.source, x: e.x, z: e.z, sustained: e.sustained }); dayNoise.record({ x: e.x, z: e.z, loudness: e.loudness, sustained: e.sustained, hours: elapsed / 60 }); } });
   const log = { style, seed, frames: 0, sightings: [], deaths: [], grabs: [], visibilityPops: [], stuns: [], hunts: [], sounds: [], transitions: [], behaviours: [], opening: [], deadAir: [], timeline: [], samples: [], openingScripted: opening, startHour, runEvents: [] };
@@ -286,10 +287,8 @@ export async function playNight({ style, seed, minutes = 15, untilDawn = true, o
     const next = game.collision.moveCharacter(player, velocity.x * dt, velocity.z * dt, crouch ? 1.05 : 1.69, heightAt, collisions);
     player.x = next.x; player.z = next.z; player.y = THREE.MathUtils.damp(player.y, next.y, 18, dt);
     const speed = Math.hypot(player.x - oldX, player.z - oldZ) / dt; moved = speed;
-    if (!grab && speed > .25 && !inWater) {
-      stride += speed * dt;
-      if (stride > ENGINE.stride) {
-        stride %= ENGINE.stride;
+    if (!grab) {
+      if (steps.advance(dt, speed, crouch) && !inWater) {
         // As the engine: one ground query, wooden floor indoors, the noise scale's footstep.
         const surface = indoors ? 'wood' : S.stepSurfaceOf(S.surfaceAt(player.x, player.z));
         const loudness = N.footstepNoise({ speed, sprinting: hurry && !crouch, crouching: crouch, surface });

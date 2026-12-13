@@ -3,6 +3,7 @@ import type { SolidCollider } from '../../sim/world/collision';
 import { obstacleClearance, type createCreatureNavigation } from '../../sim/creature/creature-navigation';
 import { createSpiderGait, type Contact, type FootPlant, type LimbClearance, type RestPose, type SpiderCommand, type SpiderSurface } from './spider-gait';
 import { createSpiderRig, SPIDER_SCALE as S, LEG_SEGMENTS, twoBone } from './spider-rig';
+import { createAttackPose, type AttackFrame } from './attack-pose';
 import layout from '../../data/spider-rig.json';
 
 const clamp = THREE.MathUtils.clamp, sstep = THREE.MathUtils.smoothstep, lerp = THREE.MathUtils.lerp, damp = THREE.MathUtils.damp;
@@ -27,6 +28,7 @@ export function createListener(scene: THREE.Scene, heightAt: (x: number, z: numb
   const root = new THREE.Group(); root.name = 'The Listener'; root.visible = false; root.scale.setScalar(S);
   const body = new THREE.Group(); root.add(body); scene.add(root);
   const rig = createSpiderRig(body), gait = createSpiderGait(root, body, rig);
+  const attack = createAttackPose(body, rig);
   const anchor = new THREE.Vector3(), up = new THREE.Vector3(0, 1, 0), forward = new THREE.Vector3(0, 0, 1), look = new THREE.Vector3(), tmp = new THREE.Vector3(), tmp2 = new THREE.Vector3();
   const elbow = new THREE.Vector3(), wrist = new THREE.Vector3(), pole = new THREE.Vector3(), a = new THREE.Vector3(), b = new THREE.Vector3(), c = new THREE.Vector3();
   const gaze = { yaw: 0, pitch: 0 }, armLift: Record<'L' | 'R', number> = { L: 0, R: 0 };
@@ -116,18 +118,23 @@ export function createListener(scene: THREE.Scene, heightAt: (x: number, z: numb
   };
   const command: SpiderCommand = { anchor, up, forward, surface: groundSurface, ride: 1.9 * S, width: 1, length: 1, crouch: 0, tension: 0, clearance, obstacles: trunks };
 
-  function secondary(dt: number, time: number, lookAt: THREE.Vector3, darkness: number) {
+  function secondary(dt: number, time: number, lookAt: THREE.Vector3, darkness: number, capture?: AttackFrame) {
     // Neck and head track the player: the head snaps round, the neck follows late.
     body.updateWorldMatrix(true, false);
     look.copy(lookAt); body.worldToLocal(look);
     const dx = look.x, dy = look.y - 1.25, dz = look.z - .8;
     const wantYaw = clamp(Math.atan2(dx, Math.max(.2, dz)), -1.5, 1.5) * lookWeight, wantPitch = clamp(Math.atan2(-dy, Math.hypot(dx, dz)), -.75, .9) * lookWeight;
     gaze.yaw = damp(gaze.yaw, wantYaw, 14, dt); gaze.pitch = damp(gaze.pitch, wantPitch, 14, dt);
-    rig.joint('neck0', gaze.pitch * .18 - neckLift * .9, gaze.yaw * .2, headRoll * .06);
-    rig.joint('neck1', gaze.pitch * .2 - neckLift * .35, gaze.yaw * .22, headRoll * .1);
-    rig.joint('neck2', gaze.pitch * .24 + neckLift * .25, gaze.yaw * .24, headRoll * .16);
-    rig.joint('head', gaze.pitch * .38 + neckLift * .35, gaze.yaw * .34, headRoll * .68);
-    rig.joint('jaw', jaw, 0, 0);
+    if (capture) {
+      attack.face(gaze.yaw, gaze.pitch, neckLift, headRoll, jaw);
+      attack.jacket(capture);
+    } else {
+      rig.joint('neck0', gaze.pitch * .18 - neckLift * .9, gaze.yaw * .2, headRoll * .06);
+      rig.joint('neck1', gaze.pitch * .2 - neckLift * .35, gaze.yaw * .22, headRoll * .1);
+      rig.joint('neck2', gaze.pitch * .24 + neckLift * .25, gaze.yaw * .24, headRoll * .16);
+      rig.joint('head', gaze.pitch * .38 + neckLift * .35, gaze.yaw * .34, headRoll * .68);
+      rig.joint('jaw', jaw, 0, 0);
+    }
     const breath = Math.sin(time * 1.1);
     rig.joint('abd0', .02 + breath * .02, Math.sin(time * .5) * .03, 0);
     rig.joint('abd1', .04 + breath * .03, Math.sin(time * .5 + .6) * .05, 0);
@@ -141,9 +148,11 @@ export function createListener(scene: THREE.Scene, heightAt: (x: number, z: numb
       armLift[side] = damp(below > 0 ? Math.max(armLift[side], below / S) : armLift[side], below > 0 ? below / S : 0, 6, dt);
       wrist.y += armLift[side];
       pole.set(limb.elbow.x + s * .5, limb.elbow.y - .1, limb.elbow.z - .4);
+      if (capture) attack.arm(side, limb.shoulder, limb.upper + limb.lower, wrist, pole);
       twoBone(limb.shoulder, wrist, pole, limb.upper, limb.lower, elbow);
       rig.setArm(side, limb.shoulder, elbow, wrist);
       rig.joint(`hand_${side}`, .1, 0, s * .62);
+      if (capture) { attack.fingers(side, time, armReach); continue; }
       for (let f = 0; f < 5; f++) {
         const curl = .1 + Math.sin(time * 1.1 + f * .9 + s) * .03 * (1 - armReach * .5) + (f === 4 ? .08 : 0);
         rig.joint(`finger_${side}${f}_0`, curl * .8, 0, 0);
@@ -153,12 +162,13 @@ export function createListener(scene: THREE.Scene, heightAt: (x: number, z: numb
     }
     rig.eyes(2.1);
   }
-  function step(dt: number, time: number, lookAt: THREE.Vector3, darkness: number) {
+  function step(dt: number, time: number, lookAt: THREE.Vector3, darkness: number, capture?: AttackFrame) {
     const safe = Math.max(dt, 1 / 240);
     navigation.refresh(anchor.x, anchor.z, safe);
     refreshSolids(safe);
+    command.braceFront = capture ? attack.brace : undefined;
     gait.update(safe, time, command);
-    secondary(safe, time, lookAt, darkness);
+    secondary(safe, time, lookAt, darkness, capture);
   }
   return {
     root,
@@ -195,8 +205,10 @@ export function createListener(scene: THREE.Scene, heightAt: (x: number, z: numb
     },
     reset() { gait.reset(); solidsAge = 9; width = 1; rear = rearing = recoil = recoiling = 0; },
     head() { return root.getObjectByName('head'); },
+    bitePoint(out: THREE.Vector3, blend = .5) { return rig.bitePoint(out, blend); },
+    contacts() { return attack.contacts; },
     /** On the ground, wherever the encounter logic has put it. */
-    walk(dt: number, time: number, position: THREE.Vector3, yaw: number, lookAt: THREE.Vector3, darkness: number, pace = 0) {
+    walk(dt: number, time: number, position: THREE.Vector3, yaw: number, lookAt: THREE.Vector3, darkness: number, pace = 0, capture?: AttackFrame) {
       climbing = undefined; groundBlend = 1;
       anchor.copy(position); up.set(0, 1, 0); forward.set(Math.sin(yaw), 0, Math.cos(yaw));
       width = damp(width, navigation.stanceWidth, 2.2, Math.max(dt, 1 / 240));
@@ -215,9 +227,11 @@ export function createListener(scene: THREE.Scene, heightAt: (x: number, z: numb
       // Rearing: the thorax lifts, the head goes up and the hands come forward. Recoiling: low and coiled, head drawn in.
       command.ride += (rearing * .28 - recoiling * .12) * S; command.crouch = recoiling * .22 * S; command.tension = Math.max(rearing, recoiling);
       // The grab: both hands come forward and the jaw drops for the screech.
-      lookWeight = 1; neckLift = rearing * .55 - recoiling * .2; armReach = Math.max(strike, rearing * .7); headRoll = 0;
-      jaw = Math.max(.05 + sstep(gait.speed, 3, 9) * .22, strike * .45, rearing * .5, recoiling * .3);
-      step(dt, time, lookAt, darkness);
+      lookWeight = 1; neckLift = rearing * .55 - recoiling * .32 + strike * .12; armReach = Math.max(strike, rearing * .7);
+      headRoll = recoiling * .27 + strike * (.22 + .06 * Math.sin(time * 31));
+      jaw = Math.max(.05 + sstep(gait.speed, 3, 9) * .22, strike * .91, rearing * .5, recoiling * .48);
+      if (capture) attack.stance(capture, position, yaw, command);
+      step(dt, time, lookAt, darkness, capture);
     },
     /** 0 at rest, 1 mid-grab. Read by walk(). */
     setStrike(amount: number) { strike = clamp(amount, 0, 1); },

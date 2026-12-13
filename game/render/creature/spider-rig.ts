@@ -1,9 +1,37 @@
 import * as THREE from 'three';
 import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js';
+import { readModel } from '../gpu/model-loader';
+import { perfOn } from '../../core/perf-flags';
 import layout from '../../data/spider-rig.json';
 import { addCreatureSkin } from './creature-skin';
+import { BITE, fitMouth, jawPose } from './jaw';
 
 export const SPIDER_MODEL_URL = '/creature/silence-creature-v2.glb';
+
+// Keep every pore of the close-up face. The body spans all eight legs, never
+// fills the view, and has a separate detail skin. Roughness is a soft mask.
+// Choose the decode size before any 4k RGBA copies reach the GPU.
+export function skinImageSize(name: string) {
+  if (name === 'skin-face-rough' || name === 'skin-rough') return 1024;
+  if (name === 'skin-color' || name === 'skin-normal') return 2048;
+  return undefined;
+}
+
+function skinLoader() {
+  const gltf = new GLTFLoader();
+  if (perfOn('skinBudget')) gltf.register(parser => {
+    const read = parser.loadTextureImage.bind(parser);
+    parser.loadTextureImage = (index, source, loader) => {
+      const size = skinImageSize(parser.json.images[source]?.name);
+      if (!size || !(loader instanceof THREE.ImageBitmapLoader)) return read(index, source, loader);
+      const scaled = new THREE.ImageBitmapLoader(loader.manager);
+      scaled.setOptions({ premultiplyAlpha: 'none', resizeWidth: size, resizeHeight: size, resizeQuality: 'high' });
+      return read(index, source, scaled);
+    };
+    return { name: 'SILENCE_skin' };
+  });
+  return gltf;
+}
 /** The sculpt is authored at full size. In-game it runs at this scale, so it
  * fits between trunks and can actually wrap its legs around one. */
 /** Twenty percent smaller than the 1.15-scale sculpt, including its stance. */
@@ -86,15 +114,17 @@ export function createSpiderRig(parent: THREE.Group) {
   let model: THREE.Group | undefined, disposed = false;
   let eyeMaterial: THREE.MeshStandardMaterial | undefined;
   const skinDisposers: (() => void)[] = [];
+  const pose = { angle: 0, dy: 0, dz: 0 };
+  let sliding = false;
   const tmpQ = new THREE.Quaternion(), tmpQ2 = new THREE.Quaternion(), tmpQ3 = new THREE.Quaternion(), tmpV = new THREE.Vector3(), tmpN = new THREE.Vector3(), tmpE = new THREE.Euler();
   const names = ['femur', 'tibia', 'meta', 'tarsus'];
 
-  new GLTFLoader().load(SPIDER_MODEL_URL, gltf => {
+  readModel(skinLoader(),SPIDER_MODEL_URL,gltf => {
     if (disposed) return;
-    model = gltf.scene;
-    model.name = 'Listener v2';
-    model.updateMatrixWorld(true);
-    model.traverse(o => {
+    const root = gltf.scene;
+    root.name = 'Listener v2';
+    root.updateMatrixWorld(true);
+    root.traverse(o => {
       if (o instanceof THREE.Bone) {
         const bodyPos = new THREE.Vector3(), bodyQuat = new THREE.Quaternion(), scale = new THREE.Vector3();
         o.matrixWorld.decompose(bodyPos, bodyQuat, scale);
@@ -104,6 +134,10 @@ export function createSpiderRig(parent: THREE.Group) {
       if (o instanceof THREE.Mesh) {
         o.castShadow = true; o.receiveShadow = true; o.frustumCulled = false;
         const m = o.material as THREE.MeshStandardMaterial;
+        if (m.name === 'Skin v2 face' && o instanceof THREE.SkinnedMesh) {
+          const bones = o.skeleton.bones;
+          sliding = fitMouth(o.geometry, bones.findIndex(b => b.name === 'head'), bones.findIndex(b => b.name === 'jaw'));
+        }
         if (m.name === 'Dead white eyes') {
           // An older build: the pale eyes lit from inside.
           eyeMaterial = m; m.color.set(0xd0ded4); m.emissive.set(0xc5ded6); m.emissiveIntensity = 2.1; m.roughness = .24;
@@ -116,7 +150,12 @@ export function createSpiderRig(parent: THREE.Group) {
           m.vertexColors = false; m.envMapIntensity = .6; m.normalScale.set(1.15, 1.15);
           for (const map of [m.map, m.normalMap, m.roughnessMap]) if (map) map.anisotropy = 8;
           // The face's atlas and the body's take the scanned skin, tissue, hide and bone (creature-skin.ts); the bristles keep their plain dark.
-          if (m.name.startsWith('Skin v2')) skinDisposers.push(addCreatureSkin(m));
+          if (m.name.startsWith('Skin v2')) {
+            // Both atlases retain one shared skin program. Zero alpha keeps
+            // unmodified skin wholly in its baked texture and mask.
+            if (!o.geometry.hasAttribute('mouthTone')) o.geometry.setAttribute('mouthTone', new THREE.BufferAttribute(new Uint8Array(4 * o.geometry.attributes.position.count), 4, true));
+            skinDisposers.push(addCreatureSkin(m));
+          }
         }
       }
     });
@@ -133,8 +172,9 @@ export function createSpiderRig(parent: THREE.Group) {
       restFrames.set(`upperarm_${side}`, frameQuat(a, b, normal, new THREE.Quaternion()));
       restFrames.set(`forearm_${side}`, frameQuat(b, c, normal, new THREE.Quaternion()));
     }
-    parent.add(model);
-  }, undefined, e => console.error('SILENCE: creature v2 failed to load.', e));
+    parent.add(root);
+    model = root;
+  }, e => console.error('SILENCE: creature v2 failed to load.', e));
 
   /** Pose a bone from body-space end points, keeping its limb plane upright. */
   function setSegment(name: string, a: THREE.Vector3, b: THREE.Vector3, normal: THREE.Vector3) {
@@ -155,6 +195,14 @@ export function createSpiderRig(parent: THREE.Group) {
   function delta(name: string, x: number, y: number, z: number, damp = 1) {
     const r = rest.get(name);
     if (!r) return;
+    if (name === 'jaw' && sliding) {
+      const skull = rest.get('head')!;
+      jawPose(x, pose);
+      x = pose.angle;
+      tmpV.set(0, pose.dy, pose.dz).applyQuaternion(tmpQ.copy(skull.bodyQuat).invert()).add(r.localPos);
+      if (damp >= 1) r.bone.position.copy(tmpV);
+      else r.bone.position.lerp(tmpV, damp);
+    }
     tmpE.set(x, y, z, 'YXZ');
     tmpQ.setFromEuler(tmpE);
     tmpQ2.copy(r.bodyQuat).invert().multiply(tmpQ).multiply(r.bodyQuat);
@@ -162,25 +210,41 @@ export function createSpiderRig(parent: THREE.Group) {
     if (damp >= 1) r.bone.quaternion.copy(tmpQ3); else r.bone.quaternion.slerp(tmpQ3, damp);
   }
 
+  function tooth(r: Rest, v: THREE.Vector3, depth: number) {
+    return r.bone.localToWorld(v.set(0, BITE.y, depth).sub(r.bodyPos).applyQuaternion(tmpQ.copy(r.bodyQuat).invert()));
+  }
+
   return {
     get ready() { return !!model; },
     get model() { return model; },
     setLeg(leg: number, hip: THREE.Vector3, joints: LegJoints, foot: THREE.Vector3) {
       const label = layout.legs[leg].label;
-      tmpN.subVectors(joints.knee, hip).cross(tmpV.subVectors(joints.tarsal, hip)).normalize();
-      const normal = tmpV.copy(tmpN).clone();
+      const normal = tmpN.subVectors(joints.knee, hip).cross(tmpV.subVectors(joints.tarsal, hip)).normalize();
       setSegment(`femur_${label}`, hip, joints.knee, normal);
       setSegment(`tibia_${label}`, joints.knee, joints.ankle, normal);
       setSegment(`meta_${label}`, joints.ankle, joints.tarsal, normal);
       setSegment(`tarsus_${label}`, joints.tarsal, foot, normal);
     },
     setArm(side: 'L' | 'R', shoulder: THREE.Vector3, elbow: THREE.Vector3, wrist: THREE.Vector3) {
-      tmpN.subVectors(elbow, shoulder).cross(tmpV.subVectors(wrist, shoulder)).normalize();
-      const normal = tmpN.clone();
+      const normal = tmpN.subVectors(elbow, shoulder).cross(tmpV.subVectors(wrist, shoulder)).normalize();
       setSegment(`upperarm_${side}`, shoulder, elbow, normal);
       setSegment(`forearm_${side}`, elbow, wrist, normal);
     },
     joint(name: string, x: number, y: number, z: number, damp = 1) { delta(name, x, y, z, damp); },
+    /** A posed forearm can twist underneath a hand still planted on a shoulder. */
+    handFrame(side: 'L' | 'R', rotation: THREE.Quaternion, amount = 1) {
+      const hand = rest.get(`hand_${side}`), forearm = posed.get(`forearm_${side}`);
+      if (hand && forearm) {
+        tmpQ.copy(forearm.q).invert().multiply(rotation).multiply(hand.bodyQuat);
+        hand.bone.quaternion.slerp(tmpQ, amount);
+      }
+    },
+    /** World position of the bite, between the upper (0) and lower (1) incisors. */
+    bitePoint(out: THREE.Vector3, blend = .5) {
+      const upper = rest.get('head'), lower = rest.get('jaw');
+      if (!upper || !lower) return parent.localToWorld(out.set(0, BITE.y, (BITE.upper + BITE.lower) / 2));
+      return tooth(upper, out, BITE.upper).lerp(tooth(lower, tmpV, BITE.lower), blend);
+    },
     /** World direction the face is pointing right now. */
     headForward(out: THREE.Vector3) {
       const r = rest.get('head');

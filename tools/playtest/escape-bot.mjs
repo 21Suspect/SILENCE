@@ -1,10 +1,10 @@
 /**
- * A bot that plays a whole run to the helicopter and boards it (tools/playtest/escape.mjs runs it on many seeds).
+ * A bot that plays a whole run to one selected exit (tools/playtest/escape.mjs runs it on many seeds).
  *
  * It uses the game's own pieces and none of the renderer: the real world (terrain, trees, buildings' colliders, stairs), world-v2's
  * objectives runtime with its real prompts (every action is a click on whatever the camera is looking at: world2.activate), the
- * run's clock, the real HUD text, and the stamina model's speeds. Like a player it wakes by the bed, takes the backpack, reads the
- * notice board, goes to the places the board names, picks up the parts and carries them where the HUD says, fits the fuses, fuels
+ * run's clock, the real HUD text, and the stamina model's speeds. Like a player it wakes by the bed, takes the backpack and torch, reads the
+ * notice board, uses the seed to look up the hidden sites, searches cases, picks up parts, fits the fuses, fuels
  * and starts the relay generator, calls the helicopter, switches the generator off, readies the landing pad, lights it before dawn
  * and boards. Every step is checked: the action was accepted (no `refused` event), the prompt under the crosshair was the one
  * meant, the HUD names the next step it is about to take and never says nothing, every part has a place the map knows, and the run
@@ -22,10 +22,12 @@ import { createWalker, planCoarse, FRAME } from './walk.mjs';
 
 const O = await import('../../game/sim/objectives/objectives.ts');
 const T = await import('../../game/sim/objectives/objective-text.ts');
+const { goal, notebook, routeProgress, routeOf, clockText: watchText } = await import('../../game/sim/objectives/guide.ts');
+const { createBreathHold } = await import('../../game/sim/player/breath-hold.ts');
+const { foundInCases } = await import('../../game/sim/run/field-cases.ts');
 const P = await import('../../game/sim/world/places.ts');
 const { WORLD_SEED } = await import('../../game/sim/world/world-flags.ts');
 const { waterDepthAt } = await import('../../game/sim/world/water-depth.ts');
-const { HELI } = await import('../../game/render/props/helicopter.ts');
 const LAD = await import('../../game/sim/player/ladders.ts');
 const V = game.v2, R = game.run, L = game.layout;
 
@@ -34,25 +36,42 @@ class Caught extends Error {}
 class Lost extends Error {}
 
 const mulberry = seed => { let a = seed >>> 0; return () => { a = (a + 0x6d2b79f5) >>> 0; let t = a; t = Math.imul(t ^ (t >>> 15), t | 1); t ^= t + Math.imul(t ^ (t >>> 7), t | 61); return ((t ^ (t >>> 14)) >>> 0) / 4294967296; }; };
-const clockText = abs => { const d = Math.floor(abs / 24) + 1, h = abs % 24; return `day ${d} ${String(Math.floor(h)).padStart(2, '0')}:${String(Math.floor((h % 1) * 60)).padStart(2, '0')}`; };
+const clockText = abs => {
+  const minutes = Math.floor(abs * 60 + 1e-8), day = Math.floor((minutes - R.RUN.dawnHour * 60) / 1440) + 1;
+  return `day ${day} ${watchText(abs)}`;
+};
 const flat = (a, b) => Math.hypot(a.x - b.x, a.z - b.z);
 const fmt = p => `(${p.x.toFixed(0)}, ${p.z.toFixed(0)})`;
 
 /**
  * @param seed     the world seed this process was started with (SILENCE_WORLD_SEED); a mismatch is an error
- * @param pace     'sprint' (default: sprints while stamina lasts and nothing heavy is carried) or 'walk' (always walks)
+ * @param pace     'sprint' (while stamina and carried weight permit), 'walk' or 'adapt' (walk after being caught)
  * @param luck     'seeded' (the cord's draws come from a seeded generator) or 'worst' (every pull rolls the worst: six pulls)
  * @param creature play the Listener too (counts catches)
  */
-export async function playEscape({ seed, pace = 'sprint', luck = 'seeded', creature = false, bank = true, trace = false } = {}) {
+export async function playEscape({ seed, pace = 'sprint', luck = 'seeded', creature = false, bank = true, trace = false, route = 'helicopter', quietCord = false, search = false, drop = false, missFlight = false } = {}) {
   if (WORLD_SEED !== seed) throw new Error(`this process holds world seed ${WORLD_SEED}, not ${seed} (set SILENCE_WORLD_SEED before importing)`);
   const realRandom = Math.random, draw = mulberry(seed * 977 + 13);
-  Math.random = luck === 'worst' ? () => .9999 : draw;
+  let pulling = false;
+  // Bad generator luck must not change the entire island's random stream or creature behaviour.
+  Math.random = () => luck === 'worst' && pulling ? .9999 : draw();
   const warnings = [], realWarn = console.warn;
   console.warn = (...a) => { warnings.push(a.join(' ').slice(0, 300)); };
 
-  const result = { seed, pace, luck, creature, ok: false, escaped: false, steps: 0, hours: 0, metres: 0, seconds: 0, issues: [], caught: 0, timeline: [], notes: [], parts: [] };
-  const world = await createHeadlessWorld({ creatureSeed: seed * 131 + 7, creature });
+  const result = { seed, route, pace, luck, creature, search, cases: [], ok: false, escaped: false, steps: 0, hours: 0, metres: 0, seconds: 0, issues: [], caught: 0, timeline: [], notes: [], parts: [] };
+  const machines = new Map(), breath = createBreathHold();
+  let wantsHold = false, watchAt;
+  const world = await createHeadlessWorld({
+    creatureSeed: seed, creature, collectTorch: true,
+    routes: { current: () => route, choose: () => {} },
+    breath: { held: () => breath.state.held, label: () => '[B]' },
+    watch: until => { watchAt = until; },
+    onMachine(id, at, kind) {
+      if (at) machines.set(id, { at, kind });
+      else machines.delete(id);
+      return kind === 'generator';
+    },
+  });
   const { world2, collisions } = world;
   const dbg = world2.debug, me = world2.localPlayer, objectives = dbg.objectives, interaction = dbg.interaction;
   const S = () => world2.objectiveState;
@@ -73,45 +92,140 @@ export async function playEscape({ seed, pace = 'sprint', luck = 'seeded', creat
   };
 
   // ---- the creature, when asked for ----------------------------------------------------------------------------------
-  let creatureTick;
+  const steps = game.noiseScale.createFootfalls(), { NOISE } = game.noiseScale;
+  let creatureTick, firstSearch = false, grab;
   if (creature) {
     const { encounters, view, dayNoise } = world;
-    const forward = new THREE.Vector3(), lastFoot = new THREE.Vector3(), head = new THREE.Vector3();
-    let started = false;
-    world2.noise.subscribe(e => { if (e.x !== undefined && e.z !== undefined) { encounters.hear({ loudness: e.loudness, source: e.source, x: e.x, z: e.z, sustained: e.sustained }); dayNoise.record({ x: e.x, z: e.z, loudness: e.loudness, sustained: e.sustained, hours: absHours() }); } });
+    const forward = new THREE.Vector3(), lastFoot = new THREE.Vector3(), audible = new Map();
+    const threat = result.threat = { secondsNear: 0, nearest: null, firstContact: null, sounds: {} };
+    let started = false, previousMode, nextSample = 0, soundCount = 0, wasVisible = false;
+    // Keep an opt-in record of the lead it followed, including off-screen travel.
+    // A close approach requires an awake physical body, not a ping on the map.
+    const traceHunt = (body, pos) => {
+      const mode = [body.phase, body.script, body.behaviour, body.visible].join('/');
+      const sounds = world.sounds;
+      if (mode === previousMode && soundCount === sounds.length && seconds < nextSample) return;
+      const { brain } = encounters.visibilityStatus();
+      const at = p => p && [Math.round(p.x), Math.round(p.z)];
+      const row = { t: +seconds.toFixed(1), at: clockText(absHours()), step: step.n, mode, player: at(pos), body: at(body),
+        metres: +flat(body, pos).toFixed(1), sight: body.directSight, source: brain.lead?.source,
+        target: at(brain.intent?.target ?? brain.target), stuck: body.blocked };
+      if (sounds.length !== soundCount) row.cues = sounds.slice(soundCount).map(e => e.kind);
+      console.error('hunt ' + JSON.stringify(row));
+      previousMode = mode; nextSample = seconds + 5; soundCount = sounds.length;
+    };
+    world2.noise.subscribe(e => {
+      if (e.x === undefined || e.z === undefined) return;
+      encounters.hear({ loudness: e.loudness, source: e.source, x: e.x, z: e.z, sustained: e.sustained, hiker: me });
+      dayNoise.record({ x: e.x, z: e.z, loudness: e.loudness, sustained: e.sustained, hours: absHours() });
+    });
     creatureTick = (dt, pos, yaw, moved, events) => {
       if (!started) { lastFoot.copy(pos); started = true; }
       world.setClock(seconds);
-      for (const e of events) if (e.type === 'dusk') { const l = dayNoise.loudest(); encounters.dusk(l ? { x: l.x, z: l.z } : null); }
-      forward.set(-Math.sin(yaw), 0, -Math.cos(yaw));
-      view.position.set(pos.x, pos.y + 1.69, pos.z); view.forward.copy(forward); view.right.set(Math.cos(yaw), 0, -Math.sin(yaw)); view.up.crossVectors(view.right, view.forward).normalize();
-      const senses = { vx: (pos.x - lastFoot.x) / dt, vz: (pos.z - lastFoot.z) / dt, sprinting: moved / dt > 3, crouching: false, flashlightOn: false, inWater: false, onLadder: false, indoors: V.indoorsAt(pos.x, pos.z), untouchable: false, blackout: false, day: run.day, breathHeld: false };
-      encounters.update(dt, seconds, pos, forward, darknessAt(hours), hours, senses); lastFoot.copy(pos);
-      if (encounters.takeStrike()) {
-        // Taken: the run moves to the next dawn, everything carried is kept, and the player wakes by the bed.
-        result.caught++;
+      // The runtime will not remove a creature the camera can still see. As
+      // in the engine, wake only after the blackout has been seen by the AI.
+      const screen = grab && game.lives.grabTimeline(grab.time);
+      if (screen?.respawn && !grab.woke) {
         const r = run.caught();
         if (r.outcome === 'lost') throw new Lost('caught on the last night');
-        hours = r.wakeHour;
-        const wake = V.bedWakePoint();
-        walker.teleport({ x: wake.x, z: wake.z }); encounters.relocate(walker.pos, seconds);
+        hours = r.wakeHour; dayNoise.dawn(); world2.time(absHours(), true);
+        collisions.replace('creature', []); wasVisible = false;
+        walker.teleport(world2.wakePoint()); lastFoot.copy(pos); yaw = walker.yaw;
+        if (!encounters.relocate(pos, seconds)) throw new Fatal('wake-failed', 'the Listener could not let go during blackout');
+        grab.woke = true;
+      }
+      for (const e of events) {
+        if (e.type === 'dusk') { const l = dayNoise.loudest(); encounters.dusk(l ? { x: l.x, z: l.z } : null); }
+        if (e.type === 'dawn') dayNoise.dawn();
+      }
+      if (!firstSearch && run.day === 1 && (seconds >= 125 || run.phase === 'night')) {
+        firstSearch = true;
+        const lead = dayNoise.loudest();
+        if (lead && (lead.sustained || lead.loudness >= NOISE.sprintStep) && encounters.probe().behaviour === 'asleep') encounters.alert(lead);
+      }
+      for (const [id, { at, kind }] of machines) {
+        const loudness = kind === 'helicopter' ? NOISE.island : NOISE.generator;
+        encounters.source(id, { x: at.x, z: at.z, loudness });
+        // The engine refreshes the day's noise every seven seconds, including
+        // machines that keep running through dawn or while a hiker is taken.
+        const left = (audible.get(id) ?? 0) - dt;
+        if (left <= 0) dayNoise.record({ x: at.x, z: at.z, loudness, sustained: true, hours: absHours() });
+        audible.set(id, left <= 0 ? 7 : left);
+      }
+      for (const id of audible.keys()) if (!machines.has(id)) { encounters.source(id, null); audible.delete(id); }
+      const speed = moved / dt, indoors = V.indoorsAt(pos.x, pos.z);
+      const surfaceY = game.world.riverSurfaceAt(pos.x, pos.z), inWater = surfaceY !== undefined && pos.y < surfaceY + .10;
+      const sprinting = walker.stamina.state.sprinting;
+      if (!world2.climbing && steps.advance(dt, speed, false) && !inWater) {
+        const surface = indoors ? 'wood' : game.surface.stepSurfaceOf(game.surface.surfaceAt(pos.x, pos.z));
+        const loudness = game.noiseScale.footstepNoise({ speed, sprinting, crouching: false, surface });
+        if (loudness > 0) world2.noise.emit({ type: 'noise', source: 'footstep', loudness, x: pos.x, z: pos.z });
+      }
+      world.camera.getWorldDirection(forward);
+      view.position.copy(world.camera.position); view.forward.copy(forward); view.right.set(Math.cos(yaw), 0, -Math.sin(yaw)); view.up.crossVectors(view.right, view.forward).normalize();
+      const protectedNow = !!grab || R.openingGrace(run.day, hours, seconds) || (S().pad.lit && flat(pos, L.LANDING_PAD) < 6.5);
+      const senses = { hiker: me, vx: (pos.x - lastFoot.x) / dt, vz: (pos.z - lastFoot.z) / dt, sprinting, crouching: false,
+        flashlightOn: false, inWater, onLadder: world2.climbing, indoors, untouchable: protectedNow, blackout: screen?.black === 1, day: run.day, breathHeld: breath.state.held };
+      encounters.update(dt, seconds, pos, forward, darknessAt(hours), hours, senses); lastFoot.copy(pos);
+      const body = encounters.probe();
+      if (body.visible || wasVisible) collisions.replace('creature', encounters.solidColliders());
+      wasVisible = body.visible;
+      if (!grab && body.visible && !body.grabbing && !world2.climbing && flat(body, pos) < 6) {
+        const separated = game.collision.moveCharacter(pos, 0, 0, 1.69, heightAt, collisions);
+        pos.x = separated.x; pos.z = separated.z; walker.syncCamera();
+      }
+      if (trace) traceHunt(body, pos);
+      if (!grab && body.visible && body.behaviour !== 'asleep') {
+        const distance = flat(body, pos);
+        threat.nearest = Math.min(threat.nearest ?? Infinity, distance);
+        if (distance < 24 && !protectedNow) {
+          threat.secondsNear += dt;
+          threat.firstContact ??= { seconds: Math.round(seconds), at: clockText(absHours()), step: step.name };
+        }
+      }
+      if (!grab && encounters.takeStrike()) {
+        // Taken: the run moves to the next dawn, everything carried is kept, and the player wakes by the bed.
+        result.caught++;
+        result.notes.push(`caught at ${clockText(absHours())} ${fmt(pos)} during "${step.name}"`);
+        wantsHold = working = false; watchAt = undefined;
+        world2.letGo(); interaction.update(false); steps.reset(); breath.reset();
+        grab = { time: 0, woke: false };
+        walker.wait(game.lives.GRAB.done);
+        if (!grab.woke || encounters.grabbing) throw new Fatal('wake-failed', 'the Listener was still holding on at dawn');
+        grab = undefined;
         throw new Caught();
       }
     };
   }
 
   // ---- the world's frame -------------------------------------------------------------------------------------------------
-  let walker;
+  let walker, working = false;
   const tick = (dt, moved) => {
-    seconds += dt; hours = (hours + dt / 60) % 24;
+    if (S().phase === 'escaped') return;
+    if (grab) grab.time += dt;
+    const rate = R.runClockRate(run.day, hours, machines.size, S().repairs.pulls);
+    seconds += dt; hours = (hours + dt * rate / 60) % 24;
     const events = run.advance(hours);
     for (const e of events) { if (e.type === 'lost') throw new Lost('the sixth dawn came'); }
     world2.time(absHours());
-    world2.update({ dt, time: seconds, player: walker.pos, darkness: darknessAt(hours), active: true, simulate: true });
-    creatureTick?.(dt, walker.pos, walker.yaw, moved, events);
+    const lungs = breath.update(dt, wantsHold, walker.stamina.state.exhausted);
+    if (lungs.gasp) world2.noise.emit({ type: 'noise', source: 'gasp', x: walker.pos.x, z: walker.pos.z, loudness: lungs.noise });
+    world2.update({ dt, time: seconds, player: walker.pos, darkness: darknessAt(hours), active: !grab, simulate: true, work: working });
+    if (watchAt !== undefined) {
+      const body = world.encounters?.probe();
+      if (run.day < R.RUN.days && (!body?.visible || flat(body, walker.pos) >= 32) && watchAt > absHours()) {
+        hours = watchAt % 24;
+        events.push(...run.advance(hours));
+        world2.time(watchAt, true);
+        result.watch = clockText(watchAt);
+      }
+      watchAt = undefined;
+    }
+    if (S().phase !== 'escaped') creatureTick?.(dt, walker.pos, walker.yaw, moved, events);
   };
   const wake = V.bedWakePoint();
-  walker = createWalker({ world, tick, pace, canSprint: () => O.canSprint(S(), me), start: { x: wake.x, z: wake.z } });
+  const walking = () => pace === 'walk' || (pace === 'adapt' && result.caught > 0);
+  walker = createWalker({ world, tick, canSprint: () => !walking() && O.canSprint(S(), me), start: { x: wake.x, z: wake.z } });
   const pos = walker.pos;
 
   // ---- looking things up ---------------------------------------------------------------------------------------------------
@@ -132,19 +246,14 @@ export async function playEscape({ seed, pace = 'sprint', luck = 'seeded', creat
   const idOfPart = part => Object.entries(S().items).find(([, i]) => i.part === part)?.[0];
 
   // ---- checks ------------------------------------------------------------------------------------------------------------------
-  const placeNames = new Set(P.PLACES.map(p => p.name));
-  const hud = () => T.objectiveText(S(), O.guideKind(S(), me), { room: O.hasRoom(S(), me) });
-  /** The HUD is never empty, never says "undefined", and every place it names is one the map knows. Then, if given, it must match. */
+  const hud = () => notebook({ state: S(), me, route, torch: world.flashlight.owned, briefed: S().boardRead, finalDay: run.day === R.RUN.days, touchdown: world2.touchdown });
+  /** The notebook and map read only the players' progress. The bot uses its own exact locations below. */
   function checkHud(expect, why) {
-    const h = hud(), text = [h.title, h.detail ?? '', ...(h.lines ?? [])].join(' | ');
+    const h = hud(), lines = routeProgress(S(), me, route), text = [h.title, h.detail, ...lines].join(' | ');
     if (!h.title || !h.title.trim()) issue('hud-empty', `the objective title is empty (${why})`);
     if (/undefined|NaN|null|\[object/.test(text)) issue('hud-garbage', `HUD text has a bad value: ${text}`);
-    for (const line of h.lines ?? []) {
-      if (!line.trim()) issue('hud-empty', `a checklist line is empty: ${JSON.stringify(h.lines)}`);
-      const m = /around (the [a-z ]+?)(?:$|,)/i.exec(line);
-      if (m && !placeNames.has(m[1].toLowerCase())) issue('hud-unknown-place', `"${line}" names a place the map does not know`);
-    }
-    if ((h.lines ?? []).length > T.MAX_LINES) issue('hud-long', `more than ${T.MAX_LINES} lines`);
+    if (!lines.length || lines.some(line => !line.trim())) issue('hud-empty', `empty checklist entry: ${JSON.stringify(lines)}`);
+    if ('target' in h || /around the /i.test(text)) issue('hud-spoiler', `the notebook exposed a hiding place: ${text}`);
     if (expect && !expect.test(h.title + ' ' + (h.detail ?? ''))) issue('hud-mismatch', `${why}: the HUD says "${h.title}"${h.detail ? ` (${h.detail})` : ''}, expected something matching ${expect}`);
     return h;
   }
@@ -166,7 +275,18 @@ export async function playEscape({ seed, pace = 'sprint', luck = 'seeded', creat
       const got = interaction.focused?.id, text = interaction.text;
       if (got && got.startsWith(prefix)) {
         const before = eventLog.length, refusedBefore = refusals().length;
-        const done = world2.activate(key);
+        let done;
+        try {
+          if (got === 'pickup:cord' && quietCord) {
+            if (walker.stamina.state.exhausted) walker.wait(3);
+            wantsHold = true; walker.wait(FRAME);
+          }
+          const hold = interaction.focused.work?.();
+          pulling = got === 'generator:cord';
+          done = world2.activate(key);
+          pulling = false;
+          if (hold) { working = true; walker.wait(hold.seconds + .2); }
+        } finally { working = false; wantsHold = false; pulling = false; }
         walker.wait(.4);
         expectAfterRefusal(refusedBefore, name);
         if (!done) throw new Fatal('no-prompt', `${name}: activating ${prefix} did nothing`);
@@ -253,22 +373,68 @@ export async function playEscape({ seed, pace = 'sprint', luck = 'seeded', creat
     const before = refusals().length;
     if (!world2.moveItem('hand', slot)) throw new Fatal('refused', `moving the hand's item to pack slot ${slot} failed (${refusals().slice(before).map(e => e.reason).join(',')})`);
   }
+  function openCase(box) {
+    const events = click(interaction.position(box), box, { name: 'search tool case' });
+    sawEvent(events, 'case-opened', box);
+    const found = events.find(e => e.type === 'case-opened');
+    const here = { seconds: Math.round(seconds), metres: Math.round(walker.stats.walked) };
+    result.cases.push({ ...here, site: found.site, found: found.found, note: found.note });
+    if (!result.firstCase) result.firstCase = here;
+    if (!result.firstFind && found.found && routeOf(found.found) === route) result.firstFind = here;
+  }
+  // Use the same hand or inventory key as a player. A wall may force us to turn
+  // before dropping, but the object must remain in that slot until then.
+  function dropProbe(id, item) {
+    const kind = O.isHeavy(item.kind) ? 'heavy' : item.status;
+    const drops = result.drops ??= {};
+    if (drops[kind]) return;
+    const slot = item.status === 'held' ? 'hand' : S().packs[me].indexOf(id);
+    const yaw = walker.yaw;
+    for (let turn = 0; turn < 4; turn++) {
+      if (turn) walker.lookAt({ x: pos.x - Math.sin(yaw + turn * Math.PI / 2), y: pos.y, z: pos.z - Math.cos(yaw + turn * Math.PI / 2) });
+      if (!world2.drop(slot)) {
+        if (S().items[id].status !== item.status) throw new Fatal('lost-drop', `${id} disappeared after a refused drop`);
+        continue;
+      }
+      const { at, status } = S().items[id];
+      if (status !== 'world' || !at || !Number.isFinite(at.y) || flat(at, pos) > 1.4) throw new Fatal('bad-drop', `${id} at ${JSON.stringify(at)}`);
+      walker.wait(.25);
+      const events = click(interaction.position('pickup:' + id), 'pickup:' + id, { name: 'recover ' + id });
+      sawEvent(events, 'picked-up', 'recover ' + id);
+      if (events.some(e => e.type === 'rescue-bell')) issue('bell-repeated', 'the bell rang on a dropped cord');
+      drops[kind] = { id, turn, at };
+      return;
+    }
+    throw new Fatal('no-drop', `no clear ground for ${id} near ${fmt(pos)}`);
+  }
   function pickup(id) {
     let item = S().items[id];
     if (item.status !== 'world') throw new Fatal('not-lying', `${id} is ${item.status}, not on the ground`);
-    const target = itemPoint(item);
+    const target = interaction.position('pickup:' + id) ?? itemPoint(item);
     if (!target) throw new Fatal('no-position', `${id} has no position`);
     if (O.isHeavy(item.kind) && S().carrying[me] !== undefined) moveHandToPack();
     // The ground part must lie on land and not in a wall: the checks a player cannot make but a bug would break.
     if (!item.hook && item.at) {
       if (waterDepthAt(target.x, target.z) > .05) issue('part-in-water', `${id} lies in water at ${fmt(target)}`);
     }
-    getTo(target, { reach: 1.9 });
+    const box = 'case:' + item.inCase;
+    const unopened = item.inCase && !S().searched?.includes(item.inCase);
+    getTo(unopened ? interaction.position(box) : target, { reach: 1.9 });
     if (!item.hook && item.at && collisions.nearby(target.x, target.z, .05).some(c => c.minY < target.y && c.maxY > target.y - .1 && game.collision.solidContact(c, target.x, target.z, 0).depth > 0)) issue('part-inside-solid', `${id} at ${fmt(target)} lies inside a collider`);
-    const events = click(target, `pickup:${id}`, { name: `pick up ${id}` });
+    if (unopened) {
+      if (interaction.entries().find(e => e.id === 'pickup:' + id)?.enabled) issue('case-spoiler', `${id} was offered before opening the case`);
+      openCase(box);
+    }
+    const events = click(interaction.position('pickup:' + id) ?? target, `pickup:${id}`, { name: `pick up ${id}` });
     sawEvent(events, 'picked-up', `pick up ${id}`);
+    if (item.bell) {
+      const bell = events.find(e => e.type === 'rescue-bell');
+      if (bell?.quiet !== quietCord) issue('wrong-bell', `expected quiet=${quietCord}, got ${bell?.quiet}`);
+      result.quietCord = bell?.quiet;
+    }
     item = S().items[id];
     if (item.status !== 'held' && item.status !== 'packed' && item.status !== 'worn') throw new Fatal('no-effect', `${id} is ${item.status} after being picked up`);
+    if (drop && item.status !== 'worn') dropProbe(id, item);
   }
   function deliverFuses() {
     const box = need('relay-hut', 'fusebox');
@@ -323,12 +489,12 @@ export async function playEscape({ seed, pace = 'sprint', luck = 'seeded', creat
       getTo(box, { reach: 1.9 });
       sawEvent(click(box, 'pad:cable', { name: 'lay the cable' }), 'pad-fitted', 'lay the cable');
     }
-    if (O.carries(S(), me, 'jerry') && S().pad.fuel <= 0) {
+    if (O.carries(S(), me, 'jerry') && S().pad.fuel < O.PAD_RESERVE) {
       getTo(cord, { reach: 1.9 });
       sawEvent(click(cord, 'pad:refuel', { name: 'fuel the pad generator' }), 'pad-refueled', 'fuel the pad generator');
     }
   }
-  /** Put something in the pad's crate and take it out again: banking has to work, and the board and HUD have to say where it is. */
+  /** Put something in the pad's crate and take it out again using only physical prompts. */
   function bankProbe() {
     const crate = sites.padCrate;
     if (!crate) { issue('no-crate', 'the pad has no crate'); return; }
@@ -339,16 +505,16 @@ export async function playEscape({ seed, pace = 'sprint', luck = 'seeded', creat
     sawEvent(click(crate, 'bank:pad:put', { name: `bank ${id}` }), 'banked', `bank ${id}`);
     const board = T.boardLines(S()).find(l => PART_NAME[part] && l.startsWith(PART_NAME[part] + ':'));
     if (!board || !/banked in the crate at the landing pad/.test(board)) issue('board-bank', `after banking ${id} the board says "${board}"`);
-    const h = hud(), line = (h.lines ?? []).find(l => PART_NAME[part] && l.includes(PART_NAME[part].replace('Fuel for the pad lights', 'Pad fuel')));
-    if (line !== undefined && !/banked at the landing pad/.test(line)) issue('hud-bank', `after banking ${id} the HUD line says "${line}"`);
     checkHud(undefined, 'after banking');
     walker.wait(.3);
-    try { sawEvent(click(crate.clone().setY(crate.y - .46), 'bank:pad:take', { name: `take ${id} out` }), 'withdrawn', `take ${id} out`); }
-    catch (e) {
-      if (!(e instanceof Fatal) || e.kind !== 'wrong-prompt') throw e;
-      result.bankTakeShadowed = true; result.notes.push(`the crate's take prompt could not be aimed at while carrying something (the put prompt 46 cm above it wins): ${e.detail}`.slice(0, 200));
-      objectives.dispatch({ type: 'withdraw', player: me, bank: 'pad', item: id });
-    }
+    retrieve(id);
+  }
+  function retrieve(id) {
+    const handle = interaction.position('bank:pad:take');
+    // The crate lid has a clear sight line. The take prompt sits lower
+    // on its front, within its own collider, and permits aiming through it.
+    getTo(sites.padCrate, { reach: 1.9 });
+    sawEvent(click(handle, 'bank:pad:take', { name: `take ${id} out` }), 'withdrawn', `take ${id} out`);
     if (!['held', 'packed'].includes(S().items[id].status)) throw new Fatal('no-effect', `${id} is ${S().items[id].status} after taking it out of the crate`);
   }
   const PART_NAME = { 'call-fuse-1': 'Fuse 1', 'call-fuse-2': 'Fuse 2', 'call-fuse-3': 'Fuse 3', 'call-fuel': 'Fuel for the generator', 'pad-bulbs': 'Bulbs', 'pad-cable': 'Cable', 'pad-fuel': 'Fuel for the pad lights' };
@@ -361,29 +527,30 @@ export async function playEscape({ seed, pace = 'sprint', luck = 'seeded', creat
     walker.lookAt(spot); interaction.update(true);
     const got = interaction.focused?.id;
     if (got !== 'board') throw new Fatal('wrong-prompt', `reading the board: the prompt under the crosshair was ${got ?? 'nothing'} ("${interaction.text}")`);
-    try { world2.activate(false); } catch (e) { result.notes.push(`the board panel threw in the headless page (${e.message}); the read was dispatched instead`); }
-    if (S().boardRead !== true) { objectives.dispatch({ type: 'read-board', player: me }); if (S().boardRead !== true) throw new Fatal('board-unread', 'reading the board did not register'); }
+    if (!world2.activate(false) || S().boardRead !== true) throw new Fatal('board-unread', 'reading the board did not register');
     walker.wait(.5);
-    // Every part is listed, with a place the map knows, and the part really lies in that place.
+    world2.closeBoard();
+    // The checklist may not disclose unopened stores. Check the physical placement
+    // independently using the layout data that only this diagnostic walker sees.
     const lines = T.boardLines(S()).filter(l => !l.startsWith(T.BOARD_HEADING));
     for (const part of Object.keys(PART_NAME)) {
       const line = lines.find(l => l.startsWith(PART_NAME[part] + ':'));
       const id = idOfPart(part), item = id && S().items[id];
       if (!line) { issue('board-missing', `the board has no line for ${part}`); continue; }
-      const m = /around (the [a-z ]+)$/i.exec(line);
-      const place = m && P.PLACES.find(p => p.name === m[1].toLowerCase());
-      if (!place) { issue('board-unknown-place', `board line "${line}" names a place the map does not know`); continue; }
+      if (/around the /i.test(line)) issue('board-spoiler', `board discloses an unexplored item: ${line}`);
+      const place = item && P.placeOf(item.poiId ?? item.poi);
+      if (!place) { issue('unknown-place', `no place for ${part}`); continue; }
       const at = item && itemPoint(item), actual = at && P.placeAt(at.x, at.z);
       result.parts.push({ part, place: place.id, at: at ? fmt(at) : '?' });
-      if (!actual || actual.id !== place.id) issue('board-place-mismatch', `${part}: the board says "${m[1]}" but it lies at ${at ? fmt(at) : '?'}, which the map calls ${actual?.name ?? 'nowhere (open woods)'}`);
+      if (!actual || actual.id !== place.id) issue('part-place-mismatch', `${part}: expected ${place.id} but found ${actual?.name ?? 'open woods'}`);
     }
     return lines;
   }
-  /** The parts' places from the board, as the bot knows them. */
+  /** Check that every possible find is on land and reachable. */
   function preflight() {
     const cabin = L.POI_PLACEMENTS.find(p => p.id === 'cabin'), door = V.cabinWakePoint();
     for (const [id, item] of Object.entries(S().items)) {
-      if (item.kind === 'backpack') continue;
+      if (item.kind === 'backpack' || routeOf(item.kind) !== route) continue;
       const at = itemPoint(item); if (!at) { issue('no-position', `${id} has no position`); continue; }
       if (waterDepthAt(at.x, at.z) > .05) issue('part-in-water', `${id} at ${fmt(at)} lies in water`);
       const plan = planCoarse(door, at);
@@ -395,35 +562,88 @@ export async function playEscape({ seed, pace = 'sprint', luck = 'seeded', creat
 
   // ---- what to do next ------------------------------------------------------------------------------------------------------------------
   const lyingParts = pred => Object.entries(S().items).filter(([, i]) => i.part && i.status === 'world' && pred(i));
-  const nearest = list => list.map(([id, i]) => ({ id, d: flat(pos, itemPoint(i) ?? pos) })).sort((a, b) => a.d - b.d)[0]?.id;
+  const groundItem = (id, item) => interaction.position('pickup:' + id) ?? itemPoint(item);
+  const nearest = list => list.map(([id, i]) => ({ id, d: flat(pos, groundItem(id, i) ?? pos) })).sort((a, b) => a.d - b.d)[0]?.id;
+  // After a missed flight the first can to reappear may be the one
+  // originally used at the relay. The two cans are interchangeable.
+  const padParts = () => {
+    const wanted = lyingParts(i => i.part.startsWith('pad'));
+    if (S().pad.fuel < O.PAD_RESERVE && !O.carries(S(), me, 'jerry') && !wanted.some(([, i]) => i.kind === 'jerry')) {
+      const can = lyingParts(i => i.kind === 'jerry')[0];
+      if (can && O.generatorHours(S()) > 0) wanted.push(can);
+    }
+    return wanted;
+  };
   /** The hours to dawn the pad's work needs, roughly: a generous walk over what is left, at 2.5 m/s. */
   function padEstimateHours() {
-    const s = S(), points = [pos];
-    for (const [, i] of lyingParts(i => i.group !== 'call' && ['bulbs', 'cable', 'jerry'].includes(i.kind) && i.part.startsWith('pad'))) points.push(itemPoint(i));
+    const points = [pos];
+    for (const [id, i] of padParts()) points.push(groundItem(id, i));
     points.push(need('landing-pad', 'switch'));
     let d = 0; for (let i = 1; i < points.length; i++) d += flat(points[i - 1], points[i]) * 1.4;
-    void s; return d / (pace === 'walk' ? 1.8 : 3) / 60 + .15;
+    return d / (walking() ? 1.8 : 3) / 60 + .15;
   }
 
   let padFirst = false;
+  // This walker knows the landmarks and can recognise the cases. It can only read
+  // the contents once opened. Prefer a nearby case in the direction of the next job.
+  function scoutCase() {
+    const s = S(), r = s.repairs;
+    if (route === 'mine' && r.drainedAt === null && (r.belt || O.carries(s, me, 'belt'))) return;
+    const wanted = (route === 'boat' ? ['cord', 'patch'] : ['belt', 'wheel']).filter(k => !r[k] && !O.carries(s, me, k));
+    if (!wanted.length) return;
+    const visible = Object.entries(foundInCases(s.items, s.searched)).find(([, item]) => wanted.includes(item.kind));
+    if (visible) return { name: 'take ' + visible[0], run: () => pickup(visible[0]) };
+    const station = interaction.position(route === 'boat' ? 'exit:stern' : !r.belt ? 'exit:pump' : 'exit:gallery');
+    const score = e => flat(pos, e.position) + .35 * flat(e.position, station);
+    const next = interaction.entries().filter(e => e.enabled && e.id.startsWith('case:')).sort((a, b) => score(a) - score(b))[0];
+    if (!next) throw new Fatal('not-found', `all cases searched but still missing ${wanted.join(', ')}`);
+    return { name: 'search ' + next.id, run: () => {
+      getTo(next.position, { reach: 1.9 });
+      openCase(next.id);
+    } };
+  }
+  // Follow a diagnostic target. Never give the bot a part, a finished repair
+  // or a teleport. Waiting consumes simulation time and the Listener can interrupt work.
+  function followGuide() {
+    const g = goal({ state: S(), me, player: pos, route, torch: world.flashlight.owned, briefed: true,
+      locate: id => interaction.position(id) });
+    if (!g.id || !g.target) throw new Fatal('no-guidance', g.title);
+    if (g.id.startsWith('pickup:')) return { name: g.title, run: () => pickup(g.id.slice(7)) };
+    return { name: g.title, run: () => {
+      getTo(g.target, { reach: 2.2 });
+      if (g.id === 'exit:stern' && S().repairs.lastPull !== null) walker.wait(O.STARTER_SECONDS + .2);
+      if (g.id === 'exit:gallery' && S().repairs.wheel && O.draining(S())) walker.wait((S().repairs.drainedAt - S().clock) * 60 + .6);
+      const effects = click(g.target, g.id);
+      if (!effects.length) throw new Fatal('no-effect', g.title + ' did not complete');
+    } };
+  }
   function decide() {
     const s = S();
-    if (!O.hasPack(s, me)) return { name: 'take the backpack', expect: /notice board/i, run: () => pickup(Object.keys(s.items).find(k => s.items[k].kind === 'backpack')) };
+    if (!O.hasPack(s, me)) return { name: 'take the backpack', expect: /backpack/i, run: () => pickup(Object.keys(s.items).find(k => s.items[k].kind === 'backpack')) };
+    if (!world.flashlight.owned) return { name: 'take the flashlight', expect: /flashlight/i, run: () => {
+      const bench = interaction.position('flashlight');
+      getTo(bench, { reach: 1.9 });
+      click(bench, 'flashlight');
+      if (!world.flashlight.owned) throw new Fatal('no-torch', 'the porch pickup did not give the flashlight');
+    } };
     if (s.boardRead === false) return { name: 'read the notice board', expect: /notice board/i, run: () => { readBoard(); preflight(); } };
+    if (route !== 'helicopter') return (search && scoutCase()) || followGuide();
+    const cached = Object.entries(s.items).find(([, i]) => i.status === 'banked' && i.bank === 'pad');
+    if (cached) return { name: 'return to the pad crate', run: () => retrieve(cached[0]) };
     if (s.phase !== 'signalSent') {
       const left = O.FUSE_SLOTS - O.insertedFuses(s), hours = O.generatorHours(s);
       const fuses = lyingParts(i => i.kind === 'fuse');
       // A fuse in hand goes to the box; with more to find the player takes them all in one trip (the pack has room).
-      if (O.carries(s, me, 'fuse') && left > 0 && (fuses.length === 0 || O.insertedFuses(s) + kindsCarriedCount('fuse') >= O.FUSE_SLOTS)) return { name: 'fit the fuses', expect: /fuse box/i, run: deliverFuses };
+      if (O.carries(s, me, 'fuse') && left > 0 && (fuses.length === 0 || O.insertedFuses(s) + kindsCarriedCount('fuse') >= O.FUSE_SLOTS)) return { name: 'fit the fuses', expect: /fit.*fuses/i, run: deliverFuses };
       if (left > 0 && fuses.length) return { name: `fetch ${nearest(fuses)}`, expect: /fuse/i, run: () => pickup(nearest(fuses)) };
       if (left > 0 && !O.carries(s, me, 'fuse')) throw new Fatal('no-fuses', `${left} fuse slots are empty and none lies anywhere`);
-      const padWork = lyingParts(i => i.part.startsWith('pad')).length > 0 || ['bulbs', 'cable'].some(k => O.carries(s, me, k)) && !O.padReady(s) || (O.carries(s, me, 'jerry') && s.pad.fuel <= 0);
+      const padWork = padParts().length > 0 || ['bulbs', 'cable'].some(k => O.carries(s, me, k)) && !O.padReady(s) || (O.carries(s, me, 'jerry') && s.pad.fuel < O.PAD_RESERVE);
       if (!padWork) padFirst = false;
-      if (O.carries(s, me, 'jerry') && hours <= 0 && !s.generator.running && !padFirst) return { name: 'fuel the relay generator', expect: /fuel to the relay hut's generator/i, run: refuelRelay };
+      if (O.carries(s, me, 'jerry') && hours <= 0 && !s.generator.running && !padFirst) return { name: 'fuel the relay generator', expect: /fuel.*generator/i, run: refuelRelay };
       // Starting the generator and then walking off to the pad would burn its 4 h: when dawn is too near for the pad's work, that first.
       if (left === 0 && !s.generator.running && padWork && (padFirst || O.nextDawn(absHours()) - absHours() < padEstimateHours() + 1.5)) return { name: 'ready the pad before calling (too close to dawn)', expect: null, run: () => { padFirst = true; fetchPadParts(); } };
       if (left === 0 && hours > 0 && !s.generator.running && s.phase !== 'powered') return { name: 'start the relay generator', expect: /Start the generator/i, run: startRelay };
-      if (s.phase === 'powered') return { name: 'call the helicopter', expect: /Call the helicopter/i, run: callHeli };
+      if (s.phase === 'powered') return { name: 'call the helicopter', expect: /radio/i, run: callHeli };
       if (hours <= 0 && !O.carries(s, me, 'jerry')) {
         const cans = lyingParts(i => i.kind === 'jerry' && i.part === 'call-fuel');
         if (cans.length) return { name: `fetch ${cans[0][0]}`, expect: /fuel|generator/i, run: () => pickup(cans[0][0]) };
@@ -432,27 +652,37 @@ export async function playEscape({ seed, pace = 'sprint', luck = 'seeded', creat
       throw new Fatal('stuck-plan', `no next step before the call (phase ${s.phase}, fuses left ${left}, generator ${hours} h, carrying ${kindsCarried()})`);
     }
     // The call is made.
-    if (s.generator.running && !['landed', 'circling'].includes(s.helicopter.status)) return { name: 'switch the generator off', expect: /Switch the generator off/i, run: stopRelay };
+    if (s.generator.running && !['landed', 'circling'].includes(s.helicopter.status)) return { name: 'switch the generator off', expect: /stop.*generator/i, run: stopRelay };
     if (s.helicopter.status === 'gone') throw new Fatal('helicopter-gone', `the helicopter left (${eventLog.filter(e => e.type === 'helicopter-left').map(e => e.reason)}) and the call has to be made again`);
     const carriedPad = ['bulbs', 'cable', 'jerry'].some(k => O.carries(s, me, k));
-    const lacking = lyingParts(i => i.part.startsWith('pad'));
+    const lacking = padParts();
     if (lacking.length) return { name: `fetch ${nearest(lacking)}`, expect: /pad/i, run: () => pickup(nearest(lacking)) };
     if (carriedPad) return { name: 'fit the pad', expect: /pad/i, run: () => { if (bank && !result.banked) { result.banked = true; bankProbe(); } deliverPad(); } };
-    if (O.padReady(s) && !s.pad.lit) return { name: 'light the pad', expect: /Switch on the pad lights|lit|Get to the helicopter|Light the landing pad/i, run: lightPad };
-    if (s.pad.lit || ['landed', 'circling'].includes(s.helicopter.status)) return { name: 'board the helicopter', expect: /pad is lit|Get to the helicopter|wait for dawn/i, run: boardHeli };
+    if (O.padReady(s) && !s.pad.lit) return { name: 'light the pad', expect: /pad/i, run: lightPad };
+    if (missFlight && s.helicopter.calls === 1 && s.pad.lit) return { name: 'miss the helicopter and let the pad run dry', run: () => {
+      walker.wait(s.pad.fuel * 60 + 1);
+      if (!eventLog.some(e => e.type === 'helicopter-left') || S().pad.lit || S().pad.fuel > 0) throw new Fatal('no-missed-flight', 'the first flight never left');
+      result.missedFlight = { at: clockText(absHours()), restored: padParts().map(([id]) => id) };
+    } };
+    if (s.pad.lit || ['landed', 'circling'].includes(s.helicopter.status)) return { name: 'board the helicopter', expect: /lights|lit ring|helicopter/i, run: boardHeli };
     throw new Fatal('stuck-plan', `no next step after the call (pad ${JSON.stringify(s.pad)}, carrying ${kindsCarried()}, helicopter ${s.helicopter.status})`);
   }
   function fetchPadParts() {
-    const lacking = lyingParts(i => i.part.startsWith('pad'));
+    const lacking = padParts();
     if (lacking.length) { pickup(nearest(lacking)); return; }
     deliverPad();
   }
   function lightPad() {
     const s = S(), { lever } = padSpot();
-    // The pad's fuel is 1.5 h; the helicopter comes at dawn: be at the switch early and wait for the minute.
+    // Test the same hold that skips the long wait. An approaching Listener can prevent it.
     getTo(lever, { reach: 1.9 });
-    const arrives = s.helicopter.arrives ?? O.nextDawn(absHours()), lightAt = arrives - 1 / 12;
-    while (absHours() < lightAt) walker.wait(2);
+    const arrives = s.helicopter.arrives ?? O.nextDawn(absHours());
+    if (O.watchUntil(S()) !== undefined && arrives - absHours() > 1.06) {
+      click(lever, 'pad:switch', { name: 'keep watch' });
+      if (!creature && !result.watch) throw new Fatal('watch-failed', 'holding the pad switch did not advance to first light');
+    }
+    const lightAt = arrives - Math.min(40 / 60, Math.max(0, S().pad.fuel - O.PAD_RESERVE));
+    while (absHours() < lightAt) walker.wait(.5);
     const events = click(lever, 'pad:switch', { name: 'switch the pad lights on' });
     sawEvent(events, 'pad-lights', 'switch the pad lights on');
     result.litAt = clockText(absHours());
@@ -460,30 +690,65 @@ export async function playEscape({ seed, pace = 'sprint', luck = 'seeded', creat
   function boardHeli() {
     const heli = dbg.helicopter;
     const arrives = S().helicopter.arrives ?? O.nextDawn(absHours());
-    const lever = need('landing-pad', 'switch');
-    // Wait at the pad for the helicopter. Where to stand: beside its door when it is down.
+    // The switch is outside the ring. Follow the watch prompt and walk into
+    // the light, leaving the centre clear until the aircraft has touched down.
+    const pad = L.LANDING_PAD;
+    if (flat(pos, pad) > 20) {
+      const r = walker.goTo(pad.x, pad.z, { radius: 12 });
+      if (!r.ok) throw new Fatal('pad-unreachable', r.reason);
+    }
+    if (flat(pos, pad) >= 6) {
+      const r = walker.reachGoal((x, y, z) => Math.hypot(x - pad.x, z - pad.z) <= 5.5, pad);
+      if (!r.ok) throw new Fatal('pad-unreachable', r.reason);
+    }
+    result.waitRadius = +flat(pos, pad).toFixed(2);
     let landedSince, lastPhase;
     for (let guard = 0; guard < 4000; guard++) {
       const s = S();
       if (s.phase === 'escaped') return;
       if (heli.phase !== lastPhase) { (result.heliPhases ??= []).push(`${heli.phase}@${clockText(absHours())}+${seconds.toFixed(0)}s status ${s.helicopter.status}`); lastPhase = heli.phase; }
-      if (s.helicopter.status === 'landed' && landedSince === undefined) { landedSince = seconds; result.landedAt = clockText(absHours()); }
-      if (s.helicopter.status === 'gone') throw new Fatal('helicopter-left', `it left (${eventLog.filter(e => e.type === 'helicopter-left').slice(-1).map(e => e.reason)}) ${landedSince !== undefined ? `${(seconds - landedSince).toFixed(1)} s after it landed, before it could be boarded (visual phase ${heli.phase})` : 'without landing'}`);
+      if (s.helicopter.status === 'landed' && landedSince === undefined) {
+        landedSince = seconds; result.approachAt = clockText(absHours());
+        if (!world2.touchdown) checkHud(/helicopter descending/i, 'the doors are still in the air');
+      }
+      if (s.helicopter.status === 'gone') {
+        const reason = eventLog.findLast(e => e.type === 'helicopter-left')?.reason;
+        if (!result.caught) throw new Fatal('helicopter-left', `it left (${reason}) before boarding, visual phase ${heli.phase}`);
+        result.notes.push(`rescue missed after being caught (${reason}), call again`);
+        return;
+      }
       if (s.helicopter.status === 'landed' && heli.phase === 'landed') {
         const doors = heli.doors(), door = flat(pos, doors.left) < flat(pos, doors.right) ? doors.left : doors.right;
-        checkHud(/Get to the helicopter/i, 'the helicopter is down');
-        result.boardWindow = +(seconds - landedSince).toFixed(1);
+        checkHud(/Board the helicopter/i, 'the helicopter is down');
+        result.landedAt = clockText(absHours());
+        result.descentSeconds = +(seconds - landedSince).toFixed(1);
+        result.boardWindow = +Math.max(0, (Math.min(s.helicopter.until, s.clock + s.pad.fuel) - absHours()) * 60).toFixed(1);
         getTo(door, { reach: 2.4 });
         sawEvent(click(door, 'helicopter:', { name: 'board the helicopter' }), 'escaped', 'board the helicopter');
         return;
       }
-      if (landedSince === undefined && s.pad.lit && s.helicopter.status === 'circling') checkHud(/Get to the helicopter/i, 'it is circling over the lit pad');
-      // Wait within the pad's reach, near the switch, a good way off the landing spot.
-      if (flat(pos, lever) > 12) getTo(lever, { reach: 3 });
+      if (landedSince === undefined && s.pad.lit && s.helicopter.status === 'circling') checkHud(/pad lights/i, 'it is circling over the lit pad');
       walker.wait(.5);
       if (absHours() > arrives + 2) throw new Fatal('helicopter-never-came', `it was due ${clockText(arrives)} and by ${clockText(absHours())} had not landed (status ${s.helicopter.status})`);
     }
     throw new Fatal('helicopter-never-came', 'waited out the guard');
+  }
+
+  // Exercise the real departure motion and finish latch without a renderer.
+  function checkEnding() {
+    let first;
+    const camera = world.camera;
+    for (let i = 0; i < 8 / FRAME && !world2.finished; i++) {
+      world2.update({ dt: FRAME, time: seconds, player: walker.pos, darkness: darknessAt(hours), active: false, simulate: false });
+      if (!world2.ended) throw new Fatal('no-ending', 'an accepted escape did not start a departure');
+      if (![...camera.position.toArray(), ...camera.quaternion.toArray()].every(Number.isFinite)) {
+        throw new Fatal('invalid-camera', 'non-finite departure camera');
+      }
+      first ??= camera.position.clone();
+    }
+    if (!world2.finished) throw new Fatal('no-ending', 'departure did not finish');
+    result.rideMetres = +first.distanceTo(camera.position).toFixed(2);
+    if (result.rideMetres < .5) issue('no-motion', 'the camera stayed still at the exit');
   }
 
   // ---- play ----------------------------------------------------------------------------------------------------------------------------------
@@ -493,24 +758,31 @@ export async function playEscape({ seed, pace = 'sprint', luck = 'seeded', creat
     result.hours = +run.state().elapsed.toFixed(2); result.day = run.day;
     result.metres = Math.round(walker.stats.walked); result.seconds = Math.round(seconds);
     result.fine = walker.stats.fine; result.replans = walker.stats.replans;
+    if (result.threat) {
+      const { threat } = result;
+      if (threat.nearest !== null) threat.nearest = +threat.nearest.toFixed(1);
+      threat.secondsNear = +threat.secondsNear.toFixed(1);
+      threat.sounds = {};
+      for (const e of world.sounds) threat.sounds[e.kind] = (threat.sounds[e.kind] ?? 0) + 1;
+    }
   };
   try {
     if (objectives.stats().hooksMissing.length) issue('hooks-missing', `the runtime lacked hooks: ${objectives.stats().hooksMissing.join(', ')}`);
-    checkHud(/notice board/i, 'at the start of the run');
+    checkHud(/backpack/i, 'at the start of the run');
     const progress = new Map();
     for (let n = 1; n <= 160; n++) {
       step = { n, name: 'deciding' };
       let next;
       try { next = decide(); } catch (e) { if (e instanceof Fatal) { issue(e.kind, e.detail); break; } throw e; }
       step = { n, name: next.name };
-      result.timeline.push({ n, step: next.name, at: clockText(absHours()), metres: Math.round(walker.stats.walked) });
+      result.timeline.push({ n, step: next.name, at: clockText(absHours()), seconds: Math.round(seconds), metres: Math.round(walker.stats.walked), hud: hud().title });
       if (trace) console.error(`#${n} ${clockText(absHours())} ${next.name}`);
       const seen = (progress.get(next.name) ?? 0) + 1; progress.set(next.name, seen);
       if (seen > 6 && !/pull|wait/.test(next.name)) { issue('no-progress', `"${next.name}" was tried ${seen} times`, false); break; }
       checkHud(next.expect, `about to ${next.name}`);
       try { next.run(); }
       catch (e) {
-        if (e instanceof Caught) { result.notes.push(`caught at ${clockText(absHours())} during "${next.name}"`); continue; }
+        if (e instanceof Caught) continue;
         if (e instanceof Fatal) { issue(e.kind, e.detail); break; }
         throw e;
       }
@@ -519,14 +791,18 @@ export async function playEscape({ seed, pace = 'sprint', luck = 'seeded', creat
     }
     finish();
     if (result.escaped) {
-      checkHud(/You are away/i, 'after boarding');
-      for (const [id, item] of Object.entries(S().items)) if (item.part && item.status !== 'used') issue('part-unused', `${id} (${item.part}) is ${item.status} after the escape`);
+      checkEnding();
+      checkHud(/Off the island/i, 'after escape');
+      if (S().repairs.exit !== route) issue('wrong-exit', S().repairs.exit);
+      if (missFlight && S().helicopter.calls < 2) issue('no-recall', 'the flight recovery path was not exercised');
+      for (const [id, item] of Object.entries(S().items)) if (item.part && routeOf(item.kind) === route && item.status !== 'used') issue('part-unused', `${id} (${item.part}) is ${item.status} after the escape`);
       const boardAfter = T.boardLines(S()).filter(l => !l.startsWith(T.BOARD_HEADING));
-      if (boardAfter.length !== 7 || boardAfter.some(l => !/fitted$/.test(l))) issue('board-final', `after the escape the board reads ${JSON.stringify(boardAfter)}`);
+      if (route === 'helicopter' && (boardAfter.length !== 7 || boardAfter.some(l => !/fitted$/.test(l)))) issue('board-final', `after the escape the board reads ${JSON.stringify(boardAfter)}`);
     } else if (!result.issues.length) issue('not-escaped', 'the run ended without escaping');
   } catch (e) {
     finish();
     if (e instanceof Lost) issue('run-lost', `${e.message}: the run was lost at ${clockText(absHours())} (${result.steps} steps in, step "${step.name}")`);
+    else if (e instanceof Fatal) issue(e.kind, e.detail);
     else issue('crash', `${e.stack ?? e}`);
   } finally {
     Math.random = realRandom; console.warn = realWarn;
@@ -535,7 +811,6 @@ export async function playEscape({ seed, pace = 'sprint', luck = 'seeded', creat
   result.warnings = warnings.slice(0, 5);
   result.stats = { ...walker.stats };
   result.refusals = refusals().map(e => `${e.action}:${e.reason}`);
-  void HELI;
   world.dispose();
   return result;
 }

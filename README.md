@@ -1,35 +1,75 @@
 # SILENCE
 
-PLAY HERE: https://silence-forest-fabian-nov26.sebion.chatgpt.site/
+Our boat struck rocks off a forest island. There is a bed in the cabin, a flashlight on the porch and a note on the door.
 
-A first-person psychological horror vignette in a dense, fogbound conifer forest. The world has contextual interaction prompts and a fullscreen pause menu; exploration remains in first person. Walk, listen, and allow the light to fade.
+> It’s blind. When the clicking stops, hold your breath.
 
-## Play
+A first-person survival horror game for the browser. Escape in five days on your own or with up to three friends. The game needs WebGL2 and hardware acceleration. Headphones help with direction.
 
-Click anywhere in the forest to capture the mouse and enable audio. Use headphones.
+[Earlier hosted build](https://silence-forest-fabian-nov26.sebion.chatgpt.site/) · [Overhaul plan and playtest checklist](docs/silence-overhaul.md) · [Code map](ARCHITECTURE.md)
 
-- **W A S D** — walk
-- **Mouse** — look
-- **Shift** — sprint (about 9 seconds from full stamina; it refills while you walk or stand, and after running dry you walk until a quarter has come back)
-- **Control** — crouch
-- **E** or **left click** — interact with a nearby object; the flashlight rests on the cabin porch bench
-- **Left click** — toggle the flashlight after pickup
-- **F2** or **backtick** — developer controls (time, flight, encounters)
-- **F** — fullscreen
-- **Escape** — pause menu / resume
-- **Q** — drop the carried objective item
-- **O** — hide or show the objective in the top-left corner (remembered between sessions; also in Settings)
-- **Space** — release a ladder (or fly up in noclip)
+## Your first trip
 
-Click again to resume. When pointer lock is unavailable in an embedded browser, hold the mouse button and drag to look. On phones, play in portrait. Drag the left side to move (a light push walks, a push of about 44 px sprints, using the same stamina) and the right side to look; there are no visible joysticks. A short stationary tap anywhere picks up or toggles the flashlight. Holds, drags, cancelled touches and multitouch gestures cannot toggle it.
+Select **Play solo** or start a room. The clock waits at the title. You wake at 07:00. Take the pack by the cabin wall, check the porch bench, and read the board outside. The first 75 seconds give you a head start. The first morning passes faster until machinery starts running or late afternoon arrives.
 
-The game begins at 16:00 and completes one day/night cycle every 24 minutes of active play. The original HDR illumination, calibrated blue sky gradient, moving clouds and resolved stars follow the rotating sun. Night retains a small visibility floor. Time and sound pause when the page loses focus. Sightings are rare and intentionally unpredictable, and there is no combat, score, inventory, death screen, or ending.
+The corner tells you what you need. Search the island for it. Open the map to read the terrain or change plans without losing repairs. The red cross and arrow show where you are and which way you face. A check marks a searched case. A pencil circle means you found gear there and left it behind. Squares mark dropped gear. Friends appear as dots in their jacket colours and a blue diamond marks the last crew signal.
 
-## Encounters
+| Escape | What to do |
+| --- | --- |
+| **1 · Boat** | Search the crew's tool cases for a hull patch and starter cord. Beware the bell. For a quiet release hold B first and keep holding it while you hold E. Fit both parts at the stern, pull three times and cast off. Release between pulls. |
+| **2 · Mine** | Fit the belt outside the pump house. Start the pump and head to the mine. Fit the valve wheel beyond the cart. Open the floodgate once the water has receded. The pump runs for 105 seconds at normal speed. |
+| **3 · Helicopter** | Bring three fuses to the relay hut. Find fuel, start the generator, radio for dawn pickup and shut it down. Fit bulbs, cable and fuel at the pad. Hold at the switch to keep watch until 05:20 when it’s safe. Light the pad for 06:00 and board after touchdown. Call again if you miss it. The last pickup is at dawn on day five. |
 
-The first natural encounter is scheduled randomly between 17:30 and 18:30; the second (tree ambush) between 19:30 and 22:00. These use the actual solar clock and follow cycle speed or admin time changes. Failed placements retry every 3–7 seconds within the window. If no safe placement exists before it closes, the encounter waits for the next matching window; visible spawning is never forced. A creature is never introduced, teleported or removed within the protected direct/reflected view. Unseen encounters persist and stalk toward the player’s flank; up to three spaced directional sounds help attract attention. The supplied MP3 plays once when a creature successfully spawns, including offscreen spawns; repositioning and later recognition do not repeat it. Direct unobstructed visibility within 30 m held for 0.18 seconds still controls recognition and retreat. After recognition it retreats, but remains present until safely offscreen. Subsequent encounters wait 110–170 seconds after removal.
+Check the contents before moving on. An empty case can hold a packing slip with a lead. Different crews used the cases, and each crew worked at several sites. The map shows the latest clue for your chosen escape until someone finds that part. A case stays open for everyone once searched. For loose items, look directly at the pickup prompt for a moment to note the place on your own map.
 
-The second natural encounter uses a tall tree: it clings head-down 14–20 metres above the ground, with its torso tucked close to the bark, waits for 0.18 seconds of direct unobstructed camera visibility (up to 48 m for the elevated perch), spirals down with world-locked bark contacts, transfers its feet onto the ground in sequence at a steady 1.4 m/s, then immediately accelerates away. The dismount takes about four seconds; airborne feet carry their ongoing steps into the running gait without a planted-foot wait. Tree selection checks for an escape route; failed placement retries rather than substituting a ground spawn. Escape navigation prefers wide, curved paths, then folds the shoulders and leg stance to use centred gaps between trunks when needed. Stalled escapes replan, and approaching within ten metres triggers ground retreat. F2 → Tree ambush tests this encounter without advancing the natural encounter counter.
+Your left hand carries gear, your right holds the flashlight. Look down to check what’s in hand. A can needs a free hand and slows you to a walk. Strap it to a bicycle, or stash things at the cabin chest, relay crate or pad crate. Your flashlight moves to your hood while you steer. If the tanks run low after a missed flight, look for replacement fuel where you found the cans.
+
+## Survive the Listener
+
+It follows sound. The meter shows how far a footfall, a splash or a loud action carries. It checks where it last heard you, pauses and searches nearby. A running generator is a lure. At dusk the day's noisiest places become dangerous. It starts earlier and searches longer each day.
+
+Listen for claws, clicks and a sudden intake of breath. A short caption gives the direction you heard the sound from. The Listener can move on while you turn. Press **O** to hide hints.
+
+- When it’s close, **stop moving and hold B**. A full breath lasts eight seconds, or three if exhausted. Release before the bar runs out. Gasping gives you away. Holding your breath leaves your footsteps audible.
+- Toss a pebble away from your escape line. Wait for the impact, then slip away. A bicycle bell carries much farther than quiet steps.
+- Keep the flashlight on its face. When it recoils, back away. It recovers sooner with repeated exposure. A steady beam during the final warning can buy you time.
+- On your own, a catch costs the rest of the day. You wake by the bed with your gear. You can also bar the cabin and try to sleep through a quiet night. The sixth dawn ends the run.
+
+## Controls
+
+| Default | Action |
+| --- | --- |
+| W A S D · mouse | Move and look. Drag to look if the browser blocks mouse capture. |
+| Shift · Ctrl · Space | Sprint, crouch, jump or let go of a ladder. Use W and S to climb. |
+| E | Use the prompt, operate doors, mount or dismount. Hold for repairs and release between actions. |
+| Left click | Pick up an item under the cursor or toggle the flashlight when looking away. |
+| B · R · Z | Hold your breath, toss a pebble, ring the bike bell. |
+| M · 1 / 2 / 3 | Open the map. Choose a route on the map or notice board. |
+| + / − · scroll | Zoom in on your location or return to the whole island. You can also click the map, then drag. |
+| I · Q | Open the pack or drop the held item. Click a slot to equip or stow. Drag to move things between slots or out to the left to drop. |
+| Q · hold E near a fallen friend | Lift or set them down with Q. Hold E for three seconds to use one first-aid kit. |
+| T | Mark a spot ahead for your crew. Look down to mark a closer point. |
+| O · P | Toggle objective hints or the performance overlay. |
+| Esc · F | Menu or fullscreen. Settings include motion reduction, controls, sound, render resolution and frame cap. |
+| F2 or backtick | Developer controls for the clock, movement and encounters. |
+
+The map and backpack leave the clock running.
+
+## Online co-op
+
+Choose **Host co-op**, copy the invite and share it with friends. They open the link and choose **Join friends**. The host chooses **Begin together**. Friends can join later while the room exists. On a shared network everyone needs an address they can reach. A localhost link works only on the same computer.
+
+The host runs one clock and one Listener. Hikers can split up, distract it, cover each other with light and work on separate repairs. Each guest arrives with a pack. A hiker escaping ends the run for everyone. Gather at the pad for the host to skip the wait. The host’s menu pauses the world. A guest’s menu leaves it running. Keep the host tab in view.
+
+### When someone goes down
+
+The Listener lets go and briefly retreats. You have **90 seconds**. Check the cross on the map or let the downed hiker mark their spot with T.
+
+* **Get them clear.** Face the hiker and press Q to lift them onto your back. Walk to cover and press Q again on clear ground. Carrying takes both hands and the clock keeps running. The passenger can look around with the mouse while you steer.
+* **Revive them.** With the hiker on the ground, stay close and hold E until the kit is applied. They get up on the spot with their gear and four seconds of protection. The crew starts with one shared kit. Two more pouches can turn up in tool cases.
+* **If time runs out or everyone falls**, the crew loses the rest of the day together. Repairs and surviving supplies carry over to dawn.
+
+Rooms are temporary and intended for trusted friends. Anyone with the link can join an available slot. Guests control their own movement. A departing guest's gear returns to the cabin chest. If the host leaves, the room closes. If the relay connection drops, the host can continue alone. A new run needs a fresh invite. There's no microphone access or voice chat.
 
 ## Open source
 
@@ -40,30 +80,36 @@ redistribution permission confirmed by the project owner; see the third-party no
 
 ## Local development
 
-Requires Node.js 22.13 or newer.
+Use Node.js 22.13 or newer. Install dependencies with `npm ci`, then use `npm run dev` and open [localhost:5173](http://localhost:5173). Vite development and preview both include the room relay. The default island uses `?seed=7741`. Change the number for another layout. The legacy `?classic-world` is available for comparison.
 
-```sh
-npm ci
-npm run dev
+- `npm run typecheck`, `npm run lint`, `npm test` and `npm run build` cover the main checks. See [AGENTS.md](AGENTS.md) for the asset workflow and performance tools.
+- `node --experimental-strip-types --no-warnings tools/playtest/escape.mjs --route boat --seed 7741 --trace` exercises real interaction prompts. Substitute `mine` or `helicopter`.
+- `node tools/coop/live.mjs --hunt --aid --close --lights --out work/coop` checks two Chrome players against a running development server. Set `SILENCE_PLAYWRIGHT` to an installed Playwright package if it’s outside the checkout. The test visits staged locations with actual controls and room messages.
+- Development pages expose `window.__SILENCE__`, `window.__WORLD__`, `window.render_game_to_text()` and `window.advanceTime(ms)`. Add `?playtest` to skip the title for scripted checks.
+
+## Serving an online room
+
+For an IONOS setup, start with the [hosting handoff and two-client check](docs/ionos.md).
+
+The production build in `dist/` works on a static host at the domain root for solo. Online rooms also need a reachable WebSocket service. Pick one setup.
+
+1. **One Node process.** Run `npm run build`, optionally `npm run precompress` for smaller transfers, then `npm start` from the checkout. This serves the build, `/health` and the room endpoint `/coop` together. Restart after replacing `dist/`. The default address is [127.0.0.1:8787](http://127.0.0.1:8787). Set `HOST` and `PORT` to match the hosting platform.
+2. **Existing static host.** Serve `dist/` as before. Run `npm run relay` to serve only the room endpoint and health check. Forward the site’s `/coop` path to the process, including the WebSocket upgrade. For a separate relay domain, set `VITE_COOP_URL=wss://rooms.example.org/coop` **before building** and `SILENCE_ORIGIN=https://game.example.org` **when starting the relay**. Use the actual game origin without a trailing slash.
+
+For internet play use a public HTTPS address and WSS. The front proxy should forward the original Host or the process should have `SILENCE_ORIGIN` set. A single process keeps all rooms in memory. Restarting it closes those rooms. For example, an existing HTTPS Nginx server can forward the combined site or only the relay by putting the following directives inside its `location /` or `location = /coop` block.
+
+```nginx
+proxy_pass http://127.0.0.1:8787;
+proxy_http_version 1.1;
+proxy_set_header Host $http_host;
+proxy_set_header Upgrade $http_upgrade;
+proxy_set_header Connection "upgrade";
+proxy_read_timeout 75s;
 ```
 
-Open http://localhost:5173. `npm run build` writes a static site to `dist/` (any static host serves it from a domain root; `npm run preview` serves it locally). Checks: `npm run typecheck`, `npm run lint`, `npm test`. How the code is laid out: [ARCHITECTURE.md](ARCHITECTURE.md); working conventions and commands for people and coding agents: [AGENTS.md](AGENTS.md).
+## Island and sound
 
-## World and rendering
-
-Three.js renders a streamed mountain basin with deterministic tree placement, terrain-conforming walking, collisions, winding paths, an overgrown road, a running stream, a damaged footbridge, and an abandoned shelter. Instanced vegetation and distance-based geometry keep the world responsive. Scanned PBR bark, mossy rock, weathered timber, and forest-floor materials use local assets. Photographed grass, fern, and pine-shoot assets form the understory and crowns. Tree root edges conform to the exact terrain mesh, while fallen trunks have closed, textured end grain and bark shells. The river uses planar reflections, depth-aware refraction, geometric surface ripples, and a scanned gravel bed with wet bank blending. A depth-aware ray-marched postprocess provides drifting, height-dependent volumetric fog, tree-occluded dawn light shafts, with smooth deterministic sampling. The light shafts sample the directional shadow map, rather than sitting on top of the image, and fade away toward night.
-
-Binaural HRTF forest ambience uses four world-anchored wind/canopy emitters, spatial calls and river audio; turning changes their bearing. The supplied reveal sound is localized at the creature and remains audible at encounter range. Sustained actual sprinting builds head-local breathing after about eight seconds, recovering gradually after stopping. Headphones give the clearest directional cues.
-
-Audio is synthesized locally with Web Audio: wind, needles, forest calls, timber creaks, variable footfalls, and spatial river noise. The user-supplied creature reveal MP3 is served locally with the game. The creature uses an original sculpted, skinned mesh inspired by the supplied silhouette, with articulated head, hands and planted feet. No supplied reference image is redistributed.
-
-Sun shadows use a texel-aligned 4096px map (limited by device capability), filtered edges, and cached depth when the sun is paused. While time advances, the sun direction and its shadows update every rendered frame. Walking recenters the map in whole texels; changes to forest instances and creature motion invalidate the cache. Fog light shafts use a stationary sampling pattern. Soil, gravel, asphalt, stone, bark, and timber blend stochastic texture patches with shared colour/normal/roughness coordinates and explicit mip gradients. Broad weathering variation and independent timber crops break up repeated landmarks while retaining directional wood grain.
-
-The main scene uses adaptive 2×/4× MSAA plus final FXAA. Texture anisotropy uses the device limit. A single requestAnimationFrame loop follows browser/display refresh pacing; driver-level VSync is browser-controlled. The flashlight adds a warm shadowed beam and fog scattering.
-
-The experience requires a WebGL2-capable browser and hardware acceleration. Resolution adapts downward on slower devices. There is no network dependency after the application and its textures load.
-
-Rendering is capped at two million internal pixels and a 1.4 device-pixel ratio before adaptive scaling. Sustained slow frames lower resolution gradually, and sustained spare capacity restores it; isolated loading hitches do not trigger a change. Volumetric integration runs at half width/height with depth-aware optical reconstruction at full resolution. Water uses its own depth-tested layer instead of copying the full opaque colour/depth buffers. Its 768px reflection retains trees, banks and large plants while omitting fine grass and tiny litter. Grass keeps its original placement density with three geometry detail levels; distant crowns simplify only beyond the close range. Shared stone and timber scans avoid duplicate GPU texture uploads.
+Three.js streams the seeded terrain, forest, water and landmarks. The flashlight casts shadows and scatters through the fog. The Listener has a skinned model with articulated feet, head and jaw. The Web Audio mix places forest calls, water, machines and creature cues in the world and keeps breath close to the camera. The game uses local assets. The selected render resolution stays fixed through play. Use the performance overlay to inspect the actual resolution, frame times and draw counts.
 
 ## Assets
 
@@ -79,23 +125,4 @@ Source URLs, original hashes, dimensions, and licenses are in `public/textures/t
 
 ## Validation
 
-Validated with TypeScript, a production build, and Chromium browser checks. Browser QA covers initial rendering, movement, pause/resume, river and road views, night progression, rare encounter scheduling, viewport changes, an empty visible interface, close-up material inspection, riverbank continuity, and a numerical tree-root grounding audit. Development-only inspection helpers are removed from the production build.
-
-Run the shadow stability regression checks with `node --experimental-strip-types --test tests/render/world/stable-shadows.test.mjs`. They check world-locked shadow sampling along hilly routes at two map resolutions and static cache reuse.
-
-Run all regression tests with `npm test`. A local Chromium comparison at 1440×900 CSS pixels and a **fixed 1.5 render ratio** reduced submitted triangles from 7.62M to 4.71M in the starting forest view, and 14.15M to 8.03M beside the river. On the same nine-second walking route, mean frame time improved from 20.56ms to 16.67ms, and the 95th percentile from 33.4ms to 16.7ms. These are one-machine measurements, not a universal frame-rate guarantee. Normal game-update CPU time was around 0.1ms median; most pressure came from rendering. Development-only `record`, `inventory`, and GPU timer-query `benchmark` helpers support repeatable checks; per-pass GPU measurements can vary with GPU scheduling, so paced walking traces are the reported smoothness comparison.
-
-Creature locomotion uses world-space foot contacts, alternating tripod swings, terrain-sampled landing positions and fixed-length inverse kinematics. Breathing, head movement and loose arm motion continue independently of planted feet. Skin uses diffuse, normal and roughness maps; higher-resolution anatomy and tapered muscles retain the original silhouette. Gait regressions cover stance drift, terrain clearance, exact touchdown and bone lengths.
-
-Escape opens the pause menu and freezes the game clock, encounters and audio. The fullscreen Graphics Settings screen offers High / Medium / Low presets, a fixed render resolution (720p, 1080p, 1440p or Native; the game never lowers it on its own, and the menu says what it renders and warns when Native is costly), individual controls for shadow resolution, volumetric fog resolution, water reflection resolution, anti-aliasing, anisotropic filtering and field of view, a frame rate limit, and a performance overlay (also P: FPS, 1% and 0.1% lows, CPU and GPU time a frame, resolution, draw calls). Individual changes select Custom; available MSAA and anisotropy are capped by the device. VSync is browser-controlled. Developer Options contains the former F2 tools (F2 remains a shortcut to that tab); queued encounters run after resuming. Keybindings supports reassignment, conflict swapping, reset and look sensitivity. Preferences persist in local storage. Touch devices have a small pause button.
-
-
-## Integrated world v2
-
-The seeded world is now the default (`?seed=7741`); `?classic-world` keeps the original geography. Cabin, relay station, generator, lookout, logging and hunter camps, chapel, mine and road bridge are connected by graded trails. Terrain chunks are generated in a bundled worker. Blender model sources and rebuild scripts live in `tools/assets/world-v2`; deployable assets are in `public/world`.
-
-Find the camp jerrycan, refuel and pull-start the relay generator, collect fuses from the mine, lookout and logging area, insert all three into the hut fuse box, then transmit. One objective item can be carried at a time. Ladders use forward/backward movement. Touch devices show a contextual Drop / Leave ladder button when needed.
-
-The integration deliberately retains SILENCE's original creature mesh, textures, six-leg articulation, original ambient audio, footsteps, breathing and reveal sound. No new sound runtime or fireflies are included. Silent crows and chimney smoke are included. Noise event records remain available to future gameplay, but are not connected to creature hearing; multiplayer is not implemented.
-
-Graphics settings now also expose water detail and shadow update cadence. Every-frame sun shadows are the default; 30 Hz is optional and used by the Low preset. Existing custom bindings/settings migrate, with a new Drop binding. Menus contain controls and labels without explanatory paragraphs.
+See [the island survey](docs/island-survey.md) for route estimates and overhead drawing tools, the [review plan](docs/silence-overhaul.md#review-gates) for test scenarios and [playtest notes](docs/playtest-notes.md) for measurements and limitations.

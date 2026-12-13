@@ -1,10 +1,15 @@
 import * as THREE from 'three';
 import { Reflector } from 'three/addons/objects/Reflector.js';
-import { RIVER_EXTENT, waterHeightAt, waterGradeAt, riverProfileGLSL, riverCourseGLSL, channelOffset } from '../../sim/world/world';
+import { RIVER_EXTENT, waterHeightAt, waterGradeAt, riverProfileGLSL, riverCourseGLSL, channelOffset, surveyHeightAt } from '../../sim/world/world';
+import { SKIFF, MOORINGS } from '../../sim/world/field-sites';
+import { SURF_RATE, CROSS_SWELL } from '../../sim/world/surf';
 import { BRANCHES, BRANCH_NARROW, branchX } from '../../sim/world/world-noise';
 import { SUN_ILLUMINANCE } from './sky-model';
+import { createSeaStacks } from './sea-stacks';
+import { createStrand } from './strand';
+import { dryWaterCell, seaCoordinate } from './water-cells';
 import { LIGHT_TUNING } from '../../core/light-tuning';
-import { perfOn } from '../../core/perf-flags';
+import { devBuild, perfOn } from '../../core/perf-flags';
 import { WORLD_V2 } from '../../sim/world/world-flags';
 import { LAKE_CENTER, LAKE_RADII, LAKE_LEVEL, SEA_LEVEL, lakeDistance, coastDistance, coastalGLSL, lakeOutlineGLSL } from '../../sim/world/coastal-geography';
 
@@ -182,15 +187,51 @@ const waterV2Main=(branchCount:number)=>`
         }
         // The lake drifts slowly in the wind; the sea's surface is carried onshore, up the slope of the coast's distance field.
         vec2 onshore=length(inland)>1e-4?normalize(inland):vec2(0.,1.);
-        vec2 broadVel=mix(vec2(.07,-.1),onshore*.38,seaShare);
-        // A low wave runs in to the beach and on up a river's mouth, dying away inland (it tilts the normal only: see the vertices).
-        float shoreWave=-coastEdge;
-        vec2 shoreSlope=ocean>.001?-.042*cos(shoreWave*.65+uTime*1.15)*exp(-abs(shoreWave)*.08)*onshore*ocean:vec2(0.);
+        vec2 broadVel=mix(vec2(.07,-.1),onshore*.56,seaShare);
+        float shoreWave=3.-coastEdge,breaker=0.,wash=0.,wake=0.,contact=0.;
+        vec2 shoreSlope=vec2(0.);
         // The open sea's swell, also as a slope per pixel: the sea's mesh is 26 m a cell along the coast, too coarse for a 40 m
         // swell, which displaced there stood as facets and stood off the river's surface where the two met.
         if(ocean>.001){
-          float swell=p.x*.13+p.y*.085+uTime*.72,secondary=p.x*.047-p.y*.11+uTime*.48,swellFade=smoothstep(-4.,28.,shoreWave)*ocean;
-          shoreSlope+=vec2(.13*cos(swell)*.22+.047*cos(secondary)*.10,.085*cos(swell)*.22-.11*cos(secondary)*.10)*swellFade;
+          float swell=p.x*.085-p.y*.13+uTime*.82,secondary=p.x*.047+p.y*.11-uTime*.63;
+          float swellFade=smoothstep(0.,18.,shoreWave)*(1.-smoothstep(100.,390.,vViewDepth))*ocean;
+          shoreSlope=vec2(.085,-.13)*(.52*cos(swell))+vec2(.047,.11)*(.27*cos(secondary));
+          shoreSlope*=swellFade;
+          // A crest rolls shoreward, breaking over the shelf. The face is steeper than
+          // the back. Both the reflected sky and the wash travel with the same crest.
+          if(shoreWave<34.&&shoreWave> -12.){
+            float crossSea=sin(dot(p,vec2(${CROSS_SWELL.x},${CROSS_SWELL.z}))+uTime*${CROSS_SWELL.rate});
+            float split=noise(p*.16+vec2(.13,-.09)*uTime);
+            float phase=shoreWave*.71+uTime*${SURF_RATE}+crossSea*${CROSS_SWELL.depth}+split*${CROSS_SWELL.variation};
+            float front=sin(phase),rise=cos(phase);
+            float shelf=smoothstep(-12.,1.,shoreWave)*(1.-smoothstep(14.,34.,shoreWave))*ocean;
+            shoreSlope-=onshore*(.13*rise*(1.+.65*front)*shelf);
+            breaker=smoothstep(.55,.995,front-rise*.18)*shelf;
+            wash=smoothstep(-.16,.85,front-rise*.77)*shelf;
+            float exposure=smoothstep(.13,.74,split*.67+noise(p*.046+uTime*.016)*.48);
+            breaker*=exposure;wash*=exposure;
+          }
+          // The outboard churns where it is mounted. A pair of narrow shoulders
+          // fans away from the bow as the boat gains speed and leaves the beach.
+          vec2 offset=p-uSkiff.xy;
+          if(dot(offset,offset)<16.){
+            // The opaque depth reads sky in front of the hull and sees only
+            // the dry transom behind it. The hull also shelters adjacent water.
+            float beam=.67-.11*smoothstep(.15,1.87,offset.y)-.63*smoothstep(.88,2.44,-offset.y);
+            float edge=max(abs(offset.x)-beam,max(offset.y-1.87,-offset.y-2.42));
+            edge=min(edge,length(offset-vec2(0.,2.05))-.14);
+            contact=1.-smoothstep(0.,.29,edge);
+          }
+          if(uSkiff.z>0.&&dot(offset,offset)<256.){
+            float speed=uSkiff.w,aft=offset.y-2.18;
+            float plume=1.-smoothstep(.15,.55+.13*max(0.,aft),abs(offset.x));
+            plume*=smoothstep(-.42,.14,aft)*(1.-smoothstep(.4,2.4+speed*8.,aft));
+            float wave=offset.y+2.12;
+            float bow=1.-smoothstep(.04,.36,abs(abs(offset.x)-.24-wave*.37));
+            bow*=smoothstep(.06,1.14,wave)*(1.-smoothstep(2.,11.,wave))*speed;
+            wake=clamp(plume+bow,0.,1.)*uSkiff.z;
+            shoreSlope+=vec2(sign(offset.x)*bow*.17,sin(aft*13.-uTime*19.)*plume*.25);
+          }
         }
         float chSpeed=length(vel);
         vel=mix(vel,broadVel,broad);
@@ -228,7 +269,7 @@ const waterV2Main=(branchCount:number)=>`
         float wind=1.;
         // How much wind there is today (uWind, river.ts update): glassy in still air, broken in a breeze; the sea keeps a swell.
         if(broad>.001){float gust=noise(p*.017+uTime*vec2(.021,.009))*.62+noise(p*.047-uTime*vec2(.012,.03))*.38;wind=mix(1.,mix(.28,1.45,smoothstep(.28,.72,gust))*mix(uWind,max(uWind,.9),ocean),broad);}
-        float rough=(.55+.8*riffle+.55*mid*running+.30*ocean)*wind*mix(.4,1.,smoothstep(0.,.08,below));
+        float rough=(.55+.8*riffle+.55*mid*running+.43*ocean)*max(.77*ocean,wind)*mix(.4,1.,smoothstep(0.,.08,below));
         vec2 bulk=layers.xy*rough,fine=layers.zw*rough;
         vec2 detail=bulk+fine,soft=bulk+fine*.3;
         float clumpF=smoothstep(.2,.75,fm.b),pat=max(smoothstep(.2,.9,fm.r)*(.5+.5*clumpF)*.85,fm.g*.9);
@@ -244,7 +285,7 @@ const waterV2Main=(branchCount:number)=>`
           vec2 ringSlope=d/l*cos((l-front)*k)*env*.55;detail+=ringSlope;soft+=ringSlope*.7;
           ringFoam+=(exp(-age*4.)*(1.-smoothstep(0.,.1+.22*age,l/sc))*.9+env*.3)*sc;
         }
-        detail-=shoreSlope;
+        detail-=shoreSlope;soft-=shoreSlope*.8;
         vec3 N=normalize(vec3(-vSlope.x+detail.x,1.,-vSlope.y+detail.y));
         float viewAngle=max(dot(normalize(vEye),N),0.);
         float fresnel=.02+.98*pow(1.-viewAngle,5.);
@@ -263,9 +304,9 @@ const waterV2Main=(branchCount:number)=>`
         // Light from the bed: clear mountain water takes red first and keeps green and blue almost alike, so the bed shows through
         // a cool, clean teal (a metre keeps .76/.92/.91 of it in the stream, .74/.91/.90 in the lake) that deepens to the water's
         // own dark blue-green past several metres. Taking blue faster than green (.26/.48 a metre, tried first) turned it olive
-        // and murky; the old .78/.44/.32 kept blue longest, and over pale sand that is a tropical lagoon. Absorbed along the view
-        // ray and on the light's way down to the bed.
-        vec3 absorb=mix(vec3(.28,.085,.095),mix(vec3(.3,.09,.1),vec3(.34,.08,.08),seaShare),broad);
+        // and murky. Suspended sand in the sea scatters more of all three channels,
+        // obscuring the bottom well before the open shelf.
+        vec3 absorb=mix(vec3(.28,.085,.095),mix(vec3(.3,.09,.1),vec3(.56,.36,.33),seaShare),broad);
         vec3 absorption=exp(-absorb*min(path+below,24.));
         // Is the sun on the water here? The water knows nothing of the trees' shadows, but the bed under it does: taken as ground
         // of albedo 0.3, the light the bed shows, less the sky's, over the sun's, is how much of the sun gets through. Over deep
@@ -296,7 +337,8 @@ const waterV2Main=(branchCount:number)=>`
         }
         // A broken, moving surface scatters the sky; only near grazing does it approach a reflection.
         // A lake at a grazing angle is mostly its reflection (Fresnel), the sky and the far shore in it; chop takes some of it.
-        vec3 result=mix(underwater,reflection,min(fresnel*mix(.75,1.,broad),.96)*(1.-.22*chop));
+        float seaScatter=ocean*(1.-smoothstep(110.,480.,vViewDepth));
+        vec3 result=mix(underwater,reflection,min(fresnel*mix(.75,1.,broad),.96)*(1.-.22*chop)*mix(1.,.61,seaScatter));
         float glint=pow(max(dot(reflect(-uSunDirection,N),normalize(vEye)),0.),180.);
         result+=uSunLight*glint*.04*sunVis;
         // Where the water thins to nothing over the ground it fades into the ground itself, over the last few centimetres of
@@ -311,25 +353,21 @@ const waterV2Main=(branchCount:number)=>`
         // runs up a beach. Thin and bright it read as a dashed line drawn along every shore; soft and faint it is only wet froth.
         float lapAt=.15+.35*(.5+.5*sin(uTime*(.9+.6*ocean)+dot(p,vec2(.23,.17))));
         float lap=(1.-smoothstep(lapAt*.15,lapAt,shoreDist))*smoothstep(.002,.012,below)*smoothstep(.45,.9,noise(p*.6+vec2(uTime*.06,uTime*-.04))*.6+pat*.5)*mix(.35,1.,ocean);
-        // Thin broken swash bands advance and retreat across the sloping beach; breakers run in, and on into a river's mouth.
-        float shoreMetres=-coastEdge,surf=smoothstep(-18.,-3.,shoreMetres);
-        float wavePhase=shoreMetres*.72+uTime*1.15+.5*sin(p.x*.047+p.y*.033);
-        float breaker=pow(.5+.5*sin(wavePhase),9.)*(1.-smoothstep(5.,22.,shoreMetres))*surf;
-        float swash=((1.-smoothstep(0.,3.5,abs(shoreMetres-2.4-1.8*sin(uTime*.55+p.x*.035))))+breaker)*ocean;
-        // The swell's foam lines run along the shore as long, soft, uneven streaks: a slow noise along them breaks them up, and the
-        // foam texture only roughens them, so they never read as rows of dashes.
-        float swashBreak=.15+.85*smoothstep(.3,.7,noise(vec2(shoreMetres*.04,dot(p,vec2(.8,.6))*.045)+uTime*.012));
-        edgeFoam+=swash*swashBreak*(.7+.3*smoothstep(.15,.7,pat))*.8;
+        // Wind pushes thin trails of bubbles up the last metre of wet sand.
+        // Test the depth at each pixel so the rim also winds round the moorings.
+        float runup=(1.-smoothstep(.01,.048+lapAt*.18,below))*ocean;
+        float comb=breaker*(.48+.92*pat+.32*clumpF)+wash*(.1+.62*pat)+runup*(.11+pat*1.08)+wake*(.84+pat);
+        edgeFoam+=comb*smoothstep(0.,.012,below);
         float riffleFoam=riffle*smoothstep(.45,.95,pat*(.3+.9*clumpF))*.6*smoothstep(.02,.1,below);
         // Flecks and threads of froth ride down the fast middle of a running stream, carried at its speed.
         riffleFoam+=mid*smoothstep(.9,2.,vMid)*smoothstep(.62,.95,pat)*.32*smoothstep(.05,.2,below);
         // Aerated water tumbling down a step: a sheet of froth, streaked and torn by the current, thinning only at its edges.
         // A smooth sheet of it read as snow: torn into streaks and clots by the foam's own pattern, with clear water between.
         riffleFoam=max(riffleFoam,cascade*smoothstep(.22,.7,pat*(.6+.6*clumpF))*(.6+.4*prof)*smoothstep(.02,.1,below));
-        float white=clamp((edgeFoam*.55+lap*.22+riffleFoam+ringFoam*(.4+.6*pat))*uFoamGain,0.,1.)*(1.-.5*smoothstep(15.,60.,vViewDepth));
+        float white=clamp((edgeFoam*mix(.55,.92,ocean)+lap*.22+riffleFoam+ringFoam*(.4+.6*pat))*uFoamGain,0.,1.)*(1.-.5*smoothstep(15.,60.,vViewDepth));
         // Foam is a white, rough surface lit like the ground: by the sky, and by the sun where it is open.
-        vec3 foamCol=vec3(.62,.66,.65)*(.55+.45*pat)*light;
-        result=mix(result,foamCol,white*.7);
+        vec3 foamCol=vec3(.62,.66,.65)*(.55+.45*pat)*(light+sunAt*(1.-sunVis)*.56*ocean);
+        result=mix(result,foamCol,white*.7)*(1.-.52*contact*(1.-wake));
         gl_FragColor=vec4(result,1.);
       }`;
 
@@ -346,44 +384,58 @@ const branchDistanceGLSL=`
 // read as a tiled pool by day and, when the eye opened up at golden hour (exposure 4.7 to 8.4), glowed mint under a sky three
 // times dimmer than it.
 const WATER_ALBEDO=`
-      const vec3 RIVER_ALBEDO=vec3(.009,.022,.026),LAKE_ALBEDO=vec3(.007,.022,.03),SEA_ALBEDO=vec3(.007,.021,.034);`;
+      const vec3 RIVER_ALBEDO=vec3(.009,.022,.026),LAKE_ALBEDO=vec3(.007,.022,.03),SEA_ALBEDO=vec3(.009,.018,.022);`;
 
 /** A shallow, moving surface with a true opaque-scene refraction pass. */
 export function createRiver(scene:THREE.Scene, riverX:(z:number)=>number, heightAt:(x:number,z:number)=>number) {
-  const positions:number[]=[], indices:number[]=[], uv:number[]=[], ribbonKind:number[]=[];
   const rowStep=.5,rows=RIVER_EXTENT*2/rowStep,columns=WORLD_V2?32:24;
   // Extend under BOTH banks: the terrain's depth, not a visible strip edge, trims the water.
   // uv is (metres across the channel, metres along it), so the current can follow any bend.
   const ribbons=[{centre:riverX,half:WORLD_V2?12:8,from:0,to:rows,kind:0},...(WORLD_V2?BRANCHES:[]).map(b=>({centre:(z:number)=>branchX(b,z),half:6.5,from:Math.ceil((b.z0+RIVER_EXTENT)/rowStep),to:Math.floor((b.z1+RIVER_EXTENT)/rowStep),kind:1}))];
+  // Both ends of each branch count toward the row total. Sizing the GPU
+  // buffers here avoids growing four JS arrays and copying 1.25M entries.
+  const direct=perfOn('waterBuffers'),segments=ribbons.reduce((n,r)=>n+r.to-r.from,0);
+  const vertices=(segments+ribbons.length)*(columns+1),indicesCount=segments*columns*6;
+  const floats=(count:number)=>direct?new Float32Array(count):[] as number[];
+  const positions=floats(vertices*3),uv=floats(vertices*2),ribbonKind=floats(vertices);
+  const indices=direct?(vertices>=65535?new Uint32Array(indicesCount):new Uint16Array(indicesCount)):[] as number[];
   const base:number[]=[];
+  let vertex=0,offset=0;
   for(const r of ribbons){
-    base.push(positions.length/3);
+    base.push(vertex);
     let along=0,px=r.centre(-RIVER_EXTENT+r.from*rowStep),pz=-RIVER_EXTENT+r.from*rowStep;
     for(let j=r.from;j<=r.to;j++){
       const z=-RIVER_EXTENT+j*rowStep,cx=r.centre(z),s=WORLD_V2?(r.centre(z+.25)-r.centre(z-.25))/.5:0,l=Math.hypot(1,s),nx=1/l,nz=-s/l;
       along+=Math.hypot(cx-px,z-pz);px=cx;pz=z;
       for(let i=0;i<=columns;i++){
         const across=(i/columns-.5)*2*r.half,x=cx+across*nx,wz=z+across*nz;
-        positions.push(x,-wz,0);if(WORLD_V2)uv.push(across,along);else uv.push(x,wz);ribbonKind.push(r.kind);
+        positions[3*vertex]=x;positions[3*vertex+1]=-wz;positions[3*vertex+2]=0;
+        uv[2*vertex]=WORLD_V2?across:x;uv[2*vertex+1]=WORLD_V2?along:wz;ribbonKind[vertex++]=r.kind;
       }
     }
   }
   // Index by row, whichever ribbon a quad belongs to, so one draw range still covers only what is near the player.
   const rowIndexStart=new Int32Array(rows+2);
   for(let j=0;j<=rows;j++){
-    rowIndexStart[j]=indices.length;
+    rowIndexStart[j]=offset;
     if(j===rows)break;
     ribbons.forEach((r,n)=>{
       if(j<r.from||j>=r.to)return;
       for(let i=0;i<columns;i++){
         const a=base[n]+(j-r.from)*(columns+1)+i,b=a+columns+1;
-        indices.push(a,b,a+1,a+1,b,b+1);
+        indices[offset++]=a;indices[offset++]=b;indices[offset++]=a+1;
+        indices[offset++]=a+1;indices[offset++]=b;indices[offset++]=b+1;
       }
     });
   }
   const geometry=new THREE.BufferGeometry();
-  geometry.setAttribute('position',new THREE.Float32BufferAttribute(positions,3));
-  geometry.setAttribute('uv',new THREE.Float32BufferAttribute(uv,2));geometry.setAttribute('aRibbon',new THREE.Float32BufferAttribute(ribbonKind,1));geometry.setIndex(indices);geometry.computeVertexNormals();
+  const attribute=(data:typeof positions,n:number)=>Array.isArray(data)?new THREE.Float32BufferAttribute(data,n):new THREE.BufferAttribute(data,n);
+  geometry.setAttribute('position',attribute(positions,3));
+  geometry.setAttribute('uv',attribute(uv,2));geometry.setAttribute('aRibbon',attribute(ribbonKind,1));
+  geometry.setIndex(Array.isArray(indices)?indices:new THREE.BufferAttribute(indices,1));
+  // The shader derives the stream normal from its grade and ripples. Computing
+  // plane normals for 106,359 vertices cost 19 ms in Node and a 1.2 MiB buffer.
+  if(!direct)geometry.computeVertexNormals();
   // Baked tiles arrive after the first frames. Until then, a small procedural tile stands in for the normals and foam is off.
   const waterNormal=WORLD_V2?fallbackWaterNormal():null,waterFoam=WORLD_V2?fallbackWaterFoam():null;
   const stream=new Reflector(geometry,{textureWidth:768,textureHeight:768,clipBias:.004,multisample:0,
@@ -392,7 +444,7 @@ export function createRiver(scene:THREE.Scene, riverX:(z:number)=>number, height
       tOpaque:{value:null},tOpaqueDepth:{value:null},uResolution:{value:new THREE.Vector2()},uInverseProjection:{value:new THREE.Matrix4()},uWorldToSurface:{value:new THREE.Matrix4()},uReflectionPlane:{value:new THREE.Vector4(0,1,0,-waterHeightAt(0))},
       tReflectionDepth:{value:null},uReflectionInverseProjection:{value:new THREE.Matrix4()},uReflectionCameraWorld:{value:new THREE.Matrix4()},uSunScatterColor:{value:new THREE.Color(1,.81,.52)},
       uTime:{value:0},uDarkness:{value:0},uMist:{value:1},uReflectionDetail:{value:0},uReflectionSteps:{value:6},uSky:{value:new THREE.Color(0x879b98)},uSunDirection:{value:new THREE.Vector3(.3,.55,-.7).normalize()},uRipple:{value:Array.from({length:RIPPLES},()=>new THREE.Vector4(0,0,99,0))},
-      ...(WORLD_V2?{tWaterNormal:{value:waterNormal},tWaterFoam:{value:waterFoam},uDetail:{value:2},uFoamGain:{value:0},uWind:{value:1},uSunLight:{value:new THREE.Color(1.5,1.35,1.15)}}:{}),
+      ...(WORLD_V2?{tWaterNormal:{value:waterNormal},tWaterFoam:{value:waterFoam},uDetail:{value:2},uFoamGain:{value:0},uWind:{value:1},uSunLight:{value:new THREE.Color(1.5,1.35,1.15)},uSkiff:{value:new THREE.Vector4(0,0,0,0)}}:{}),
     },
     vertexShader:`
       uniform mat4 textureMatrix,uWorldToSurface;uniform float uTime;
@@ -432,7 +484,7 @@ export function createRiver(scene:THREE.Scene, riverX:(z:number)=>number, height
       ${riverProfileGLSL}
       ${coastalGLSL}
       ${lakeOutlineGLSL}
-      uniform vec4 uRipple[${RIPPLES}];uniform sampler2D tWaterNormal,tWaterFoam;uniform float uDetail,uFoamGain,uWind;uniform vec3 uSunLight;
+      uniform vec4 uRipple[${RIPPLES}],uSkiff;uniform sampler2D tWaterNormal,tWaterFoam;uniform float uDetail,uFoamGain,uWind;uniform vec3 uSunLight;
       ${WATER_GLSL}`:''}
       float viewDepth(vec2 uv){float d=texture2D(tOpaqueDepth,uv).x;vec4 p=uInverseProjection*vec4(uv*2.-1.,d*2.-1.,1.);return -p.z/p.w;}
       float fogHash(vec3 p){p=fract(p*.3183099+vec3(.1,.2,.3));p*=17.;return fract(p.x*p.y*p.z*(p.x+p.y+p.z));}
@@ -583,14 +635,14 @@ export function createRiver(scene:THREE.Scene, riverX:(z:number)=>number, height
   })();
   let watchRenderer:THREE.WebGLRenderer|undefined;
   // Dev: __SILENCE__.perf.scene().userData.waterSeen() says why the reflection is or is not being drawn.
-  if(import.meta.env.DEV)scene.userData.waterSeen=()=>({atWater,seaMatters,unseenMs:Math.round(watch.unseen()),sinceSeenMs:watch.ages()});
+  if(devBuild)scene.userData.waterSeen=()=>({atWater,seaMatters,unseenMs:Math.round(watch.unseen()),sinceSeenMs:watch.ages()});
   const reflectWater:typeof stream.onBeforeRender=function(this:THREE.Object3D,renderer,world,camera,geo,mat,group){
-    if(import.meta.env.DEV&&world.userData.profileSkipReflection)return;
+    if(devBuild&&world.userData.profileSkipReflection)return;
     const {uniforms}=material;
     if(uniforms.uReflectionDetail.value<.001){reflectionReady=false;return;}
     // No water on screen for a while and none at hand: nothing to reflect into (the shader's sky fallback covers the frame or two
     // before the reflection is back once some is seen again).
-    if(perfOn('reflectionSeen')&&!atWater&&watch.unseen()>REFLECTION_UNSEEN&&!(import.meta.env.DEV&&world.userData.profileForceReflection)){reflectionReady=false;uniforms.uReflectionDetail.value=0;return;}
+    if(perfOn('reflectionSeen')&&!atWater&&watch.unseen()>REFLECTION_UNSEEN&&!(devBuild&&world.userData.profileForceReflection)){reflectionReady=false;uniforms.uReflectionDetail.value=0;return;}
     cameraWorldPosition.setFromMatrixPosition(camera.matrixWorld);
     // Reflector itself skips a surface that faces away from the camera. Keep
     // the cache invalid in that case, and force the water shader to use its
@@ -602,8 +654,8 @@ export function createRiver(scene:THREE.Scene, riverX:(z:number)=>number, height
     const turnDot=Math.abs(cameraQuaternion.dot(reflectionQuaternion)),turnedNow=turnDot<reflectionTurnNow;
     const cameraChanged=cameraWorldPosition.distanceToSquared(reflectionPosition)>reflectionMoveEpsilon**2||turnDot<reflectionTurnLimit;
     const lightingChanged=Math.abs(darkness-reflectionDarkness)>.002||flashlight!==reflectedFlashlight||colorChanged(uniforms.uSky.value,reflectionSky)||colorChanged(uniforms.uSunScatterColor.value,reflectionScatter)||reflectionSun.distanceToSquared(uniforms.uSunDirection.value)>1e-6;
-    if(reflectionReady&&time>=reflectionTime&&time-reflectionTime<reflectionInterval&&!cameraChanged&&!lightingChanged&&!(import.meta.env.DEV&&world.userData.profileForceReflection))return;
-    if(perfOn('reflectionWalk')&&reflectionReady&&time>=reflectionTime&&time-reflectionTime<REFLECTION_WALK&&!turnedNow&&!lightingChanged&&!(import.meta.env.DEV&&world.userData.profileForceReflection))return;
+    if(reflectionReady&&time>=reflectionTime&&time-reflectionTime<reflectionInterval&&!cameraChanged&&!lightingChanged&&!(devBuild&&world.userData.profileForceReflection))return;
+    if(perfOn('reflectionWalk')&&reflectionReady&&time>=reflectionTime&&time-reflectionTime<REFLECTION_WALK&&!turnedNow&&!lightingChanged&&!(devBuild&&world.userData.profileForceReflection))return;
     const background=world.background;world.background=world.userData.skyColor ?? background;
     const sourceCamera=camera as THREE.PerspectiveCamera;
     const sourceFar=sourceCamera.far,virtual=stream.camera,clearColour=renderer.autoClearColor,autoClear=renderer.autoClear;
@@ -648,17 +700,21 @@ export function createRiver(scene:THREE.Scene, riverX:(z:number)=>number, height
   function broadSurface(name:string,kind:number,x0:number,x1:number,z0:number,z1:number,nx:number,nz:number){
     const p:number[]=[],u:number[]=[],k:number[]=[],idx:number[]=[];
     // Out to 16 km: the camera now sees the far mountains (far-range.ts), and an edge of the sea at 4 km showed under them.
-    const nearCoast=(t:number)=>{const signed=t*2-1,q=Math.abs(signed);return Math.sign(signed)*(q<.8?q/.8*850:850+15150*((q-.8)/.2)**2);};
+    const trim=perfOn('coastCull');
     for(let j=0;j<=nz;j++)for(let i=0;i<=nx;i++){
       let x=THREE.MathUtils.lerp(x0,x1,i/nx),z=THREE.MathUtils.lerp(z0,z1,j/nz);
       if(kind===3){
         // Spend the same vertex budget on the walkable coastline; the distant
         // horizon needs very few vertices. Shore masks are still per fragment.
-        x=nearCoast(i/nx);z=nearCoast(j/nz);
+        x=seaCoordinate(i/nx);z=seaCoordinate(j/nz);
       }
       p.push(x,-z,0);u.push(x,z);k.push(kind);
     }
-    for(let j=0;j<nz;j++)for(let i=0;i<nx;i++){const a=j*(nx+1)+i,b=a+nx+1;idx.push(a,b,a+1,a+1,b,b+1);}
+    for(let j=0;j<nz;j++)for(let i=0;i<nx;i++){
+      const a=j*(nx+1)+i,b=a+nx+1;
+      if(trim&&dryWaterCell(kind===3,u[a*2],u[a*2+1],u[(b+1)*2],u[(b+1)*2+1]))continue;
+      idx.push(a,b,a+1,a+1,b,b+1);
+    }
     const g=new THREE.BufferGeometry();g.setAttribute('position',new THREE.Float32BufferAttribute(p,3));g.setAttribute('uv',new THREE.Float32BufferAttribute(u,2));g.setAttribute('aRibbon',new THREE.Float32BufferAttribute(k,1));g.setIndex(idx);
     const mesh=new THREE.Mesh(g,material);mesh.rotation.x=-Math.PI/2;mesh.layers.set(1);mesh.frustumCulled=false;mesh.name=name;
     mesh.onBeforeRender=watched(kind===2?1:-1);mesh.onAfterRender=renderer=>watch.end(renderer);
@@ -666,12 +722,16 @@ export function createRiver(scene:THREE.Scene, riverX:(z:number)=>number, height
   }
   const lake=WORLD_V2?broadSurface('Lake — connected alpine watershed',2,LAKE_CENTER.x-LAKE_RADII.x*1.4,LAKE_CENTER.x+LAKE_RADII.x*1.4,LAKE_CENTER.z-LAKE_RADII.z*1.4,LAKE_CENTER.z+LAKE_RADII.z*1.4,52,72):null;
   const sea=WORLD_V2?broadSurface('Open sea — coastal horizon',3,-16000,16000,-16000,16000,80,100):null;
+  const stacks=WORLD_V2?createSeaStacks(scene):null;
+  const strand=WORLD_V2?createStrand(scene,SKIFF,MOORINGS,perfOn('sparseSurvey')?surveyHeightAt:heightAt):null;
   // The sea's stand-in for the pixel count: the sea's own mesh and shader, cut short after the test against the land (see watch).
   const seaProbe=sea?new THREE.Mesh(sea.geometry,new THREE.ShaderMaterial({name:'Sea pixel count',uniforms:material.uniforms,vertexShader:material.vertexShader,fragmentShader:material.fragmentShader,
     defines:{...material.defines,WATER_PROBE:1},glslVersion:material.glslVersion,side:material.side,colorWrite:false,depthWrite:false,depthTest:false})):null;
+  let lastSeaCheck=-Infinity;
   if(seaProbe){
     seaProbe.rotation.x=-Math.PI/2;seaProbe.layers.set(1);seaProbe.frustumCulled=false;seaProbe.name='Sea pixel count';
-    seaProbe.onBeforeRender=renderer=>{watchRenderer=renderer;watch.poll(renderer);watch.begin(renderer,2);};seaProbe.onAfterRender=renderer=>watch.end(renderer);
+    seaProbe.onBeforeRender=renderer=>{watchRenderer=renderer;watch.poll(renderer);watch.begin(renderer,2);};
+    seaProbe.onAfterRender=renderer=>{watch.end(renderer);lastSeaCheck=performance.now();};
     scene.add(seaProbe);
   }
   const lakeBounds=new THREE.Box3(new THREE.Vector3(LAKE_CENTER.x-LAKE_RADII.x*1.4,LAKE_LEVEL-.2,LAKE_CENTER.z-LAKE_RADII.z*1.4),new THREE.Vector3(LAKE_CENTER.x+LAKE_RADII.x*1.4,LAKE_LEVEL+.2,LAKE_CENTER.z+LAKE_RADII.z*1.4));
@@ -724,6 +784,11 @@ export function createRiver(scene:THREE.Scene, riverX:(z:number)=>number, height
       reflectionPlane.normal.set(0,1,-grade).normalize();reflectionPlane.constant=-intercept/Math.sqrt(1+grade*grade);
       material.uniforms.uReflectionPlane.value.set(reflectionPlane.normal.x,reflectionPlane.normal.y,reflectionPlane.normal.z,reflectionPlane.constant);
       material.uniforms.uTime.value=time;material.uniforms.uDarkness.value=darkness;
+      strand?.update(player);
+      if(WORLD_V2){
+        const boat=scene.userData.skiffPosition as THREE.Vector3|undefined;
+        material.uniforms.uSkiff.value.set(boat?.x??0,boat?.z??0,boat&&scene.userData.skiffRunning?1:0,THREE.MathUtils.smoothstep(scene.userData.skiffSpeed??0,.1,3));
+      }
       if(WORLD_V2&&foamGain>0)material.uniforms.uFoamGain.value=foamGain=Math.min(1,foamGain+Math.min(.1,Math.max(0,time-lastRipple))/1.4);
       for(const r of ripples){r.z+=Math.max(0,time-lastRipple);if(r.z>2.4)r.w=0;}lastRipple=time;
       if(scene.userData.fogColor)material.uniforms.uSky.value.copy(scene.userData.fogColor);
@@ -759,12 +824,19 @@ export function createRiver(scene:THREE.Scene, riverX:(z:number)=>number, height
       stream.visible=nearby&&bounds.some(box=>frustum.intersectsBox(box)&&Math.abs((box.min.z+box.max.z)*.5-camera.position.z)<115);
       if(lake)lake.visible=lakeNearby&&frustum.intersectsBox(lakeBounds);
       if(sea)sea.visible=seaNearby&&frustum.intersectsBox(seaBounds);
-      if(seaProbe)seaProbe.visible=!!sea?.visible&&perfOn('reflectionSeen');
+      if(seaProbe){
+        // Beside the shore the reflection is mandatory. Inland it often belongs to
+        // a lake or stream. Keep a recent answer for crossing those boundaries
+        // without redrawing the entire sea probe each frame to get it.
+        seaProbe.visible=!!sea?.visible&&perfOn('reflectionSeen')&&(!perfOn('coastCull')||(!atWater&&seaMatters)||performance.now()-lastSeaCheck>=200);
+      }
     },
     get visible(){return stream.visible||!!lake?.visible||!!sea?.visible;},
     get reflectionPlane(){return reflectionPlane;},
     dispose(){
       disposed=true;watch.dispose(watchRenderer);scene.remove(stream);stream.dispose();geometry.dispose();
+      stacks?.dispose();
+      strand?.dispose();
       for(const body of [lake,sea])if(body){scene.remove(body);body.geometry.dispose();}
       if(seaProbe){scene.remove(seaProbe);(seaProbe.material as THREE.Material).dispose();}
       if(WORLD_V2){waterNormal?.dispose();waterFoam?.dispose();for(const t of loadedTextures)t.dispose();if(scene.userData.waterRing===ring)delete scene.userData.waterRing;}

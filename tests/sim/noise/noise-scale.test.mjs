@@ -1,6 +1,24 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { NOISE, GRADE, noiseGrade, heardWithin, hears, footstepNoise, WEATHER_COVER } from '../../../game/sim/noise/noise-scale.ts';
+import { NOISE, GRADE, noiseGrade, heardWithin, hears, footstepNoise, WEATHER_COVER, createFootfalls } from '../../../game/sim/noise/noise-scale.ts';
+
+test('one camera dip per landing across frame rates, with longer steps when running', () => {
+  for (const fps of [30, 60, 144]) for (const [speed, count] of [[.95, 15], [1.8, 22], [5.6, 34]]) {
+    const steps = createFootfalls();
+    let contacts = 0;
+    for (let i = 0; i < fps * 10; i++) if (steps.advance(1 / fps, speed, speed < 1)) {
+      contacts++;
+      assert.ok(Math.cos(steps.phase * 2) > .73);
+      assert.equal(Math.floor(steps.phase / Math.PI), contacts % 2);
+    }
+    assert.equal(contacts, count);
+    const phase = steps.phase;
+    assert.equal(steps.advance(.2, 0, false), false);
+    assert.equal(steps.phase, phase);
+    steps.reset();
+    assert.equal(steps.phase, Math.PI / 2);
+  }
+});
 
 test("the scale is the design's table: each row heard within its range", () => {
   const within = (name, lo, hi) => { const m = heardWithin(NOISE[name]); assert.ok(m >= lo && m <= hi, `${name}: ${m} m, wanted ${lo}-${hi}`); };

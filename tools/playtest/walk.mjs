@@ -6,19 +6,19 @@
  * Two planners, as a person uses two kinds of looking:
  *  - coarse: A* over 4 m cells of terrain only (water deeper than a wade, slopes the character slides down), preferring trails.
  *    Long trips are walked along it. It knows nothing of trees or walls.
- *  - fine: A* over a 0.4 m lattice near the goal where every step is *simulated* with moveCharacter from where the last one
+ *  - fine: A* over a 0.25 m lattice near the goal where every step is *simulated* with moveCharacter from where the last one
  *    ended, so a stair, a door, a gap between trunks or a wall is what the real physics says it is, and a goal 15 m up a lookout
  *    tower is found by climbing its treads. That is what "reachable" means here: a path the physics lets a body walk.
  */
 import * as THREE from 'three';
 import { game, heightAt } from './world.mjs';
 const { createStamina, gaitSpeed } = await import('../../game/sim/player/stamina.ts');
-const { waterDepthAt } = await import('../../game/sim/world/water-depth.ts');
+const { waterDepthAt, wadeSpeedFactor, limitWading } = await import('../../game/sim/world/water-depth.ts');
 const { lineOfSight } = await import('../../game/render/props/interaction.ts');
 
 const W = game.world, C = game.collision;
 export const FRAME = 1 / 20, EYE = 1.69;
-const WADING = .55, OFF_TRAIL = .88;
+const OFF_TRAIL = .88;
 
 /** A binary min-heap of [priority, value]. */
 class Heap {
@@ -53,9 +53,21 @@ const cellAt = (ix, iz) => {
   return c;
 };
 const dry = c => c.depth <= MAX_DEPTH;
-/** Whether the straight line a to b is walkable ground by the coarse rules (sampled every 2 m). */
-function lineWalkable(a, b) {
-  const d = Math.hypot(b.x - a.x, b.z - a.z), n = Math.max(1, Math.ceil(d / 2));
+// A replan can begin inside a blocked area. It may move out of the area, but smoothing
+// the route must never put the same blocked shortcut back into the plan.
+function crossesBlocked(a, b, blocked) {
+  const dx = b.x - a.x, dz = b.z - a.z;
+  for (const q of blocked) {
+    const x = q.x - a.x, z = q.z - a.z;
+    const t = Math.min(1, (x * dx + z * dz) / (dx * dx + dz * dz || 1));
+    if (t > 0 && Math.hypot(x - dx * t, z - dz * t) < q.r) return true;
+  }
+  return false;
+}
+/** One metre steps catch narrow gullies that the four metre cell centres can straddle. */
+function lineWalkable(a, b, blocked) {
+  if (crossesBlocked(a, b, blocked)) return false;
+  const d = Math.hypot(b.x - a.x, b.z - a.z), n = Math.max(1, Math.ceil(d));
   let prev = heightAt(a.x, a.z);
   for (let i = 1; i <= n; i++) {
     const x = a.x + (b.x - a.x) * i / n, z = a.z + (b.z - a.z) * i / n, h = heightAt(x, z);
@@ -88,20 +100,22 @@ export function planCoarse(a, b, blocked = []) {
       if (!dx && !dz) continue;
       const n = cellAt(c.ix + dx, c.iz + dz); if (!dry(n) || Math.hypot(n.x, n.z) > LIMIT) continue;
       // Blocked stretches may be left but not entered.
-      if (blocked.some(q => { const dn = Math.hypot(q.x - n.x, q.z - n.z); return dn < q.r && dn < Math.hypot(q.x - c.x, q.z - c.z); })) continue;
+      if (blocked.length && crossesBlocked(c, n, blocked)) continue;
       const d = Math.hypot(dx, dz) * CELL;
       if (Math.abs(n.h - c.h) / d > SLOPE) continue;
       const cost = best.get(k) + d * (1 + n.depth * 2.2) / (n.trail >= .25 ? 1 : .8), nk = key(n);
-      if (cost < (best.get(nk) ?? Infinity)) { best.set(nk, cost); from.set(nk, c); heap.push(cost + Math.hypot(g.x - n.x, g.z - n.z), n); }
+      if (cost < (best.get(nk) ?? Infinity) && lineWalkable(c, n, blocked)) { best.set(nk, cost); from.set(nk, c); heap.push(cost + Math.hypot(g.x - n.x, g.z - n.z), n); }
     }
   }
   if (!reached) return undefined;
   const cellsPath = [g]; for (let c = g; from.has(key(c));) { c = from.get(key(c)); cellsPath.push(c); }
   cellsPath.reverse();
   // String-pulled: from each point to the furthest one that is a walkable straight line.
-  const pts = cellsPath.map(c => ({ x: c.x, z: c.z })), out = [pts[0]];
+  const pts = cellsPath.map(c => ({ x: c.x, z: c.z }));
+  pts[0] = { x: a.x, z: a.z };
+  const out = [pts[0]];
   for (let i = 0; i < pts.length - 1;) {
-    let j = pts.length - 1; while (j > i + 1 && !lineWalkable(pts[i], pts[j])) j--;
+    let j = pts.length - 1; while (j > i + 1 && !lineWalkable(pts[i], pts[j], blocked)) j--;
     out.push(pts[j]); i = j;
   }
   out[out.length - 1] = { x: b.x, z: b.z };
@@ -111,11 +125,18 @@ export function planCoarse(a, b, blocked = []) {
 
 // ---- the fine planner -----------------------------------------------------------------------------------------------
 const R = .25, DIRS = [[1, 0], [-1, 0], [0, 1], [0, -1], [1, 1], [1, -1], [-1, 1], [-1, -1]];
+// On a retry give the motor's .95 gradient limit some margin. A lattice step
+// and the same step split across frames can sample opposite sides of a ridge.
+function steepBank(x, z) {
+  const gx = heightAt(x + .35, z) - heightAt(x - .35, z);
+  const gz = heightAt(x, z + .35) - heightAt(x, z - .35);
+  return Math.hypot(gx, gz) > .9 * .7;
+}
 /**
- * A* over a 0.4 m lattice from `start` ({x, y, z}) to the first node `goal(x, y, z)` accepts, every edge a real moveCharacter step.
+ * A* over a 0.25 m lattice from `start` ({x, y, z}) to the first node `goal(x, y, z)` accepts, every edge a real moveCharacter step.
  * `near` ({x, z}) steers the search; `box` bounds it ({x0, x1, z0, z1}); `avoid` is a list of {x, z, r} nodes not to stop at.
  */
-export function planFine(start, goal, near, box, collisions, { maxNodes = 90000, avoid = [] } = {}) {
+export function planFine(start, goal, near, box, collisions, { maxNodes = 90000, avoid = [], blocked = [] } = {}) {
   const nodes = [{ x: start.x, y: start.y, z: start.z, g: 0, parent: -1 }];
   const heap = new Heap(), best = new Map();
   const key = (x, y, z) => (Math.round(x / R) * 16384 + Math.round(z / R)) * 256 + Math.round(y / .5) + 100;
@@ -133,9 +154,12 @@ export function planFine(start, goal, near, box, collisions, { maxNodes = 90000,
     for (const [dx, dz] of DIRS) {
       const tx = n.x + dx * R, tz = n.z + dz * R;
       if (tx < box.x0 || tx > box.x1 || tz < box.z0 || tz > box.z1) continue;
+      if (blocked.length && crossesBlocked(n, { x: tx, z: tz }, blocked)) continue;
       const depth = waterDepthAt(tx, tz); if (depth > MAX_DEPTH) continue;
       const r = C.moveCharacter(n, dx * R, dz * R, EYE, heightAt, collisions);
       if (Math.abs(r.x - tx) > .04 || Math.abs(r.z - tz) > .04 || r.y - n.y > .3 || n.y - r.y > .45) continue;
+      if (blocked.length && r.y > n.y + .03 && r.y <= heightAt(tx, tz) + .05 &&
+        (steepBank(tx, tz) || steepBank((tx + n.x) / 2, (tz + n.z) / 2))) continue;
       const k = key(tx, r.y, tz), g = n.g + Math.hypot(dx, dz) * R * (1 + depth * 2.2);
       if (g >= (best.get(k) ?? Infinity)) continue;
       best.set(k, g); nodes.push({ x: tx, y: r.y, z: tz, g, parent: i });
@@ -173,14 +197,18 @@ export function createWalker({ world, tick, canSprint = () => true, pace = 'spri
   /** One physics frame heading (hx, hz) (a unit vector, or zero to stand). Returns metres moved. */
   function frame(hx, hz, sprint = true, limit = Infinity) {
     const dt = FRAME, moving = hx !== 0 || hz !== 0;
-    if (moving) yaw = Math.atan2(-hx, -hz);
+    if (moving) { yaw = Math.atan2(-hx, -hz); pitch = 0; }
     const run = stamina.update(dt, moving && sprint && pace === 'sprint' && canSprint(), lastSpeed);
     let speed = gaitSpeed(run.blend);
     const water = W.riverSurfaceAt(pos.x, pos.z);
-    if (water !== undefined && pos.y < water + .10) speed *= WADING;
+    if (water !== undefined && pos.y < water + .10) speed *= wadeSpeedFactor(waterDepthAt(pos.x, pos.z));
     if (W.vegetationExclusion(pos.x, pos.z) < .25) speed *= OFF_TRAIL;
     speed = Math.min(speed, limit / dt);
     const ox = pos.x, oz = pos.z, next = moving ? C.moveCharacter(pos, hx * speed * dt, hz * speed * dt, EYE, heightAt, collisions) : { x: pos.x, y: pos.y, z: pos.z };
+    if (water !== undefined && moving) {
+      const step = limitWading(pos.x, pos.z, next.x, next.z);
+      next.x = step.x; next.z = step.z;
+    }
     pos.set(next.x, next.y, next.z);
     const moved = Math.hypot(pos.x - ox, pos.z - oz);
     lastSpeed = moved / dt; stats.walked += moved; stats.seconds += dt;
@@ -211,8 +239,7 @@ export function createWalker({ world, tick, canSprint = () => true, pace = 'spri
     while (i < path.length) {
       const p = path[i], dx = p.x - pos.x, dz = p.z - pos.z, d = Math.hypot(dx, dz);
       if (d < tolerance) { i++; stalled = 0; best = Infinity; continue; }
-      const moved = frame(dx / d, dz / d, true, d);
-      if (moved < 0) return false;
+      frame(dx / d, dz / d, true, d);
       if (d < best - .01) { best = d; stalled = 0; } else stalled += FRAME;
       if (stalled > 2.5) { stats.lastStuck = { at: [+pos.x.toFixed(2), +pos.y.toFixed(2), +pos.z.toFixed(2)], toward: [+p.x.toFixed(2), +p.y.toFixed(2), +p.z.toFixed(2)], index: i, of: path.length }; return false; }
     }
@@ -293,13 +320,18 @@ export function createWalker({ world, tick, canSprint = () => true, pace = 'spri
       const g = goTo(target.x, target.z, { radius: 22 });
       if (!g.ok) return g;
     }
+    const blocked = [];
     for (let attempt = 0; attempt < 6; attempt++) {
       const pad = attempt ? 40 : 14;
       stats.fine++;
-      const fine = planFine(pos, good, target, boxAround(pos, target, pad), collisions, { maxNodes: attempt ? 160000 : 90000, avoid });
+      const fine = planFine(pos, good, target, boxAround(pos, target, pad), collisions, { maxNodes: attempt ? 160000 : 90000, avoid, blocked });
       if (!fine.path && attempt === 0) continue;
-      if (fine.path) { if (followPath(fine.path)) return { ok: true }; stats.replans++; continue; }
-      if (attempt && !stats.lastStuck?.recent) return { ok: false, reason: `no walkable way within ${range} m of (${target.x.toFixed(1)}, ${target.y.toFixed(1)}, ${target.z.toFixed(1)}) from (${pos.x.toFixed(0)}, ${pos.z.toFixed(0)}): the lattice search of ${fine.expanded} nodes found none` };
+      if (!fine.path) return { ok: false, reason: `no walkable way within ${range} m of (${target.x.toFixed(1)}, ${target.y.toFixed(1)}, ${target.z.toFixed(1)}) from (${pos.x.toFixed(0)}, ${pos.z.toFixed(0)}): the lattice search of ${fine.expanded} nodes found none` };
+      if (followPath(fine.path)) return { ok: true };
+      // The stride can hit the steep side of a bank that a fixed lattice step
+      // straddles. Route around the failed step instead of replaying it six times.
+      const [x, , z] = stats.lastStuck.toward;
+      blocked.push({ x, z, r: .5 }); stats.replans++;
     }
     return { ok: false, reason: `stuck on the way to (${target.x.toFixed(1)}, ${target.y.toFixed(1)}, ${target.z.toFixed(1)}) ${JSON.stringify(stats.lastStuck)}` };
   }
@@ -309,6 +341,6 @@ export function createWalker({ world, tick, canSprint = () => true, pace = 'spri
     pos, stats, stamina, frame, wait, lookAt, goTo, reach, reachGoal, syncCamera, eyeAt, externalFrame,
     get yaw() { return yaw; },
     /** Put the walker down somewhere else (waking by the bed after being taken). */
-    teleport(p) { pos.set(p.x, p.y ?? supportAt(p.x, p.z), p.z); stamina.reset(); lastSpeed = 0; world.streamForest(pos); syncCamera(); },
+    teleport(p) { pos.set(p.x, p.y ?? supportAt(p.x, p.z), p.z); yaw = p.yaw ?? yaw; pitch = -.08; stamina.reset(); lastSpeed = 0; trail.length = 0; world.streamForest(pos); syncCamera(); },
   };
 }

@@ -4,17 +4,16 @@
  * the `speed` and `heading` it returns, and emits the `noise` it returns on the noise stream.
  *
  * In plain words:
- *  - Three times walking speed on roads and paths (5.4 m/s, from the stamina model's 1.8), slow off them (2.2 m/s on forest, dirt
- *    and beach: about a walk, so leaving the track is a cost, not a stop). No riding in water: wheeling into it forces a dismount.
- *  - Speed eases: 2 m/s^2 from a push, 1.2 m/s^2 of coasting drag, 6 m/s^2 more under full brake (5.4 to 0 in under a second);
- *    coming off the road onto rough ground sheds the extra at 5 m/s^2 rather than snapping to the slow speed.
- *  - Steering turns slowly at speed (2.2 rad/s at a crawl, 0.6 rad/s at 5.4 m/s) and not at all standing still.
+ *  - Speeds scale with the sprint pace. Roads are fastest, paths are quieter than rough ground, and entering water forces a dismount.
+ *  - Speed eases under power, coasting and braking. On leaving the road the bicycle sheds excess speed gradually.
+ *  - Steering responds more slowly at speed and never turns the bike while standing still.
  *  - No sprint, crouch or jump while riding.
  *  - Noise: a repeating noise once a second while rolling: NOISE.bicyclePath (7 m) on road and path, NOISE.bicycleRough (45 m) off
  *    them. Loaded, the rack rattles: NOISE.loadedBicyclePath (25 m, "instead of 8") on road and path; off them the wheels' 45 m
  *    already drowns the rattle (NOISE.rattle is 25 m), so the louder of the two is used. The bell is NOISE.bell (70 m), one ring
  *    per press, 1.5 s apart (a ring that is still sounding cannot be rung over).
- *  - A heavy part strapped to the rack slows the bicycle to x0.8.
+ *  - A heavy part strapped to the rack slows the bicycle to x0.8. The part stays in the player's inventory. Dismounting or
+ *    walking out of reach of a parked rack puts it back in the hand.
  *  - The bicycle does not move itself: the engine owns the position (collision, terrain). It tells the bicycle where it is with
  *    `place`, and `home()` puts it back at the cabin when the player wakes by the bed.
  */
@@ -58,6 +57,11 @@ export const BICYCLE: Readonly<BicycleTuning> = {
   reach: 2,
 };
 
+// Facing out from the left of the cabin steps. The row leaves the approach to
+// the door (x = -.7) and the board (x = -5.7) free on every rotated layout.
+const BAYS: [number,number][] = [[-1.74,6.9],[-2.73,7.04],[-3.72,6.94],[-4.71,7.04]];
+export const cabinBikeBay = (slot: number) => BAYS[slot] ?? BAYS[0];
+
 export type BicycleInput = { throttle: number; brake: number; steer: number };
 export type BicycleEvent = 'dismounted-water' | 'started' | 'stopped';
 export type BicycleResult = {
@@ -81,6 +85,7 @@ const onTrack = (s: Surface) => s === 'road' || s === 'path';
 
 export function createBicycle(home: Point, tuning: BicycleTuning = BICYCLE) {
   let mounted = false, speed = 0, heading = 0, rollTimer = 0, bellWait = 0, load: string | null = null;
+  let loadId: string | undefined;
   const pos = { x: home.x, z: home.z };
   const homePos = { x: home.x, z: home.z };
   const topSpeed = (surface: Surface) => (surface === 'road' ? tuning.roadSpeed : surface === 'path' ? tuning.pathSpeed : tuning.roughSpeed) * (load ? tuning.loadedFactor : 1);
@@ -102,7 +107,7 @@ export function createBicycle(home: Point, tuning: BicycleTuning = BICYCLE) {
     },
     /** Dismounting is always allowed, even at speed (the engine decides what a fall costs); the bicycle stays where it stands. */
     canDismount() { return mounted; },
-    dismount() { if (!mounted) return false; mounted = false; speed = 0; return true; },
+    dismount() { if (!mounted) return false; mounted = false; speed = 0; self.unstrap(); return true; },
     /** What the player may do now: no sprint, crouch or jump on a bicycle; everything on foot. */
     allows(action: RideAction) { return !mounted && action.length > 0; },
     get mounted() { return mounted; },
@@ -111,7 +116,7 @@ export function createBicycle(home: Point, tuning: BicycleTuning = BICYCLE) {
     get position(): Readonly<Point> { return pos; },
     /** Waking by the bed: the bicycle is back at the cabin, unmounted, unloaded and standing. */
     home(): Readonly<Point> {
-      pos.x = homePos.x; pos.z = homePos.z; mounted = false; speed = 0; load = null; rollTimer = 0; bellWait = 0;
+      pos.x = homePos.x; pos.z = homePos.z; mounted = false; speed = 0; self.unstrap(); rollTimer = 0; bellWait = 0;
       return homePos;
     },
     /** Move the cabin spot (the caller knows where the cabin is). */
@@ -121,10 +126,24 @@ export function createBicycle(home: Point, tuning: BicycleTuning = BICYCLE) {
     get speed() { return speed; },
     get heading() { return heading; },
     /** Strap a heavy part (any label) to the rack: slower and it rattles. One at a time; false if the rack is taken. */
-    strap(kind: string) { if (load) return false; load = kind; return true; },
+    strap(kind: string, id?: string) { if (load) return false; load = kind; loadId = id; return true; },
     /** Take the part off; returns its label, or null. */
-    unstrap() { const k = load; load = null; return k; },
+    unstrap() { const k = load; load = null; loadId = undefined; return k; },
     get loadKind() { return load; },
+    get loadId() { return loadId; },
+    /** The inventory owns the item. A drop, repair or reconnect may replace it
+     * even mid-ride, including with another can of the same kind. */
+    syncRack(at: Point, held: string | undefined, heavyKind: string | undefined): 'hand' | 'rack' | undefined {
+      if (load && (loadId !== held || load !== heavyKind)) self.unstrap();
+      if (mounted && !load && held && heavyKind) {
+        self.strap(heavyKind, held);
+        return 'rack';
+      }
+      if (!mounted && load && Math.hypot(at.x - pos.x, at.z - pos.z) > tuning.reach) {
+        self.unstrap();
+        return 'hand';
+      }
+    },
     /** One press of the bell: its loudness, or 0 while the last ring is still sounding. It works standing or riding. */
     ring() { if (bellWait > 0) return 0; bellWait = tuning.bellCooldown; return NOISE.bell; },
     /** Advance by `dt` seconds on the ground `surface`. Off the bicycle, only the bell's cooldown runs. */
@@ -135,7 +154,7 @@ export function createBicycle(home: Point, tuning: BicycleTuning = BICYCLE) {
       bellWait = Math.max(0, bellWait - dt);
       if (!mounted) return { mounted, speed: 0, heading, noise: 0, loudness: 0, events };
       if (surface === 'water') {
-        mounted = false; speed = 0; rollTimer = 0;
+        self.dismount(); rollTimer = 0;
         return { mounted, speed, heading, noise: 0, loudness: 0, events: ['dismounted-water'] };
       }
       const before = speed, cap = topSpeed(surface);

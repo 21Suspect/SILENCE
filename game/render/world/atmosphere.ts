@@ -4,6 +4,7 @@ import type { createRiver } from './river';
 import { WORLD_V2 } from '../../sim/world/world-flags';
 import { mistCover, MIST_EXTENT, MIST_CELLS, MIST_WATER } from '../../sim/world/mist-cover';
 import { SKY_LUT_GLSL } from './sky-model';
+import { mistField, type IslandHeights } from './mist-field';
 import { createFinalImage, type Grade, type ToneMapper } from '../post/final-image';
 import { perfOn } from '../../core/perf-flags';
 import { createAmbientOcclusion } from '../post/ambient-occlusion';
@@ -11,7 +12,7 @@ import { aoQuality, AO_STRENGTH, SUNLIT_KEEP, AO_FADE_NEAR, AO_FADE_FAR } from '
 
 // Integrate the participating medium at half resolution, then reconstruct it
 // against full-resolution surface depth. Scene textures and silhouettes stay sharp.
-export function createAtmosphere(renderer:THREE.WebGLRenderer,scene:THREE.Scene,camera:THREE.PerspectiveCamera,water:ReturnType<typeof createRiver>,sun:THREE.DirectionalLight){
+export function createAtmosphere(renderer:THREE.WebGLRenderer,scene:THREE.Scene,camera:THREE.PerspectiveCamera,water:ReturnType<typeof createRiver>,sun:THREE.DirectionalLight,heights?:IslandHeights|Promise<IslandHeights|undefined>){
   const target=new THREE.WebGLRenderTarget(1,1,{type:THREE.HalfFloatType,samples:Math.min(4,renderer.capabilities.maxSamples),minFilter:THREE.LinearFilter,magFilter:THREE.LinearFilter});
   target.depthTexture=new THREE.DepthTexture(1,1,THREE.UnsignedIntType);
   // Only the water is drawn here. Its shader tests the opaque depth itself;
@@ -66,13 +67,17 @@ const uniforms={
     // Where the mist lies (sim/world/mist-cover.ts): thick in the wood, thin over open land, hardly any over water.
     mistCover:{value:null as THREE.Texture|null},
   };
-  {
-    const cover=WORLD_V2?mistCover():new Float32Array(MIST_CELLS*MIST_CELLS).fill(1),bytes=new Uint8Array(cover.length);
-    for(let i=0;i<cover.length;i++)bytes[i]=Math.round(cover[i]*255);
-    const texture=new THREE.DataTexture(bytes,MIST_CELLS,MIST_CELLS,THREE.RedFormat);
+  let disposed=false;
+  const cover=WORLD_V2?mistCover():new Float32Array(MIST_CELLS*MIST_CELLS).fill(1);
+  // The program can link without a sampler value. Only upload the final mist field.
+  const installMist=(grid?:IslandHeights)=>{
+    if(disposed)return;
+    const texture=new THREE.DataTexture(mistField(cover,grid),MIST_CELLS,MIST_CELLS,THREE.RGFormat);
     texture.magFilter=texture.minFilter=THREE.LinearFilter;texture.wrapS=texture.wrapT=THREE.ClampToEdgeWrapping;texture.needsUpdate=true;
     uniforms.mistCover.value=texture;
-  }
+  };
+  if(heights instanceof Promise)void heights.then(installMist,()=>installMist());
+  else installMist(heights);
   // A top-down map of the tree crowns round the player, built from the trees' own colliders: 1 under a crown, 0 in a gap.
   // It is redrawn on the CPU only when the player has walked a few metres; the fog reads it along the sun's direction.
   const canopy=(()=>{
@@ -132,11 +137,12 @@ const uniforms={
     uniform float time,darkness,shadowTexel,sunLevel,fogDensity;
     uniform sampler2D skyLut;uniform float fogAmbient,aerialDensity,hazeNeutral;uniform vec3 mistColor;
     uniform sampler2D mistCover;
-    float mistHere(vec2 p){
+    vec2 mistAt(vec2 p){
       vec2 uv=(p+${MIST_EXTENT.toFixed(1)})/${(MIST_EXTENT*2).toFixed(1)};
-      if(uv.x<0.||uv.y<0.||uv.x>1.||uv.y>1.)return ${MIST_WATER.toFixed(2)};
-      return texture2D(mistCover,uv).r;
+      if(uv.x<0.||uv.y<0.||uv.x>1.||uv.y>1.)return vec2(${MIST_WATER.toFixed(2)},0.);
+      return texture2D(mistCover,uv).rg;
     }
+    float mistHere(vec2 p){return mistAt(p).r;}
     varying vec2 vUv;
     ${SKY_LUT_GLSL}
     // The light the mist itself is lit with from the sky: the sky's colour just above the horizon in this direction (so the haze
@@ -146,12 +152,9 @@ const uniforms={
       return mix(h,vec3(1.04,1.,.9)*dot(h,vec3(.2126,.7152,.0722)),hazeNeutral);}
     float hash(vec3 p){p=fract(p*.3183099+vec3(.1,.2,.3));p*=17.;return fract(p.x*p.y*p.z*(p.x+p.y+p.z));}
     float surfaceDepth(vec2 uv){
-      float opaqueDepth=texture2D(tDepth,uv).r;
-      if(hasWater&&texture2D(tWater,uv).a>.5){
-        float depth=texture2D(tWaterDepth,uv).r;
-        return min(depth,opaqueDepth);
-      }
-      return opaqueDepth;
+      float depth=texture2D(tDepth,uv).r;
+      if(hasWater&&texture2D(tWater,uv).a>.5)depth=min(depth,texture2D(tWaterDepth,uv).r);
+      return depth;
     }
     vec3 viewAt(vec2 uv,float d){vec4 p=inverseProjection*vec4(uv*2.-1.,d*2.-1.,1.);return p.xyz/p.w;}
   `;
@@ -249,7 +252,9 @@ const uniforms={
       // Past the island the open sea's own haze: from 700 m (the island stays as clear as ever) the air thickens, 2.2 km to 1/e,
       // so by 3 km the sea is two thirds haze and by 6 km nine tenths, and it meets the sky's horizon in its own colour instead
       // of ending in a hard line (with the far range gone, the sea runs to the horizon all round).
-      if(depth<.999999){
+      // From the helicopter, the outer sea reaches 19 km into the sky's depth
+      // band. It still needs haze there or the last row becomes a dark seam.
+      if(waterVisible||depth<.999999){
         float reach=length(view),climb=max(ray.y*reach,0.),thin=climb<1.?1.:1200./climb*(1.-exp(-climb/1200.));
         float seaAir=max(reach-700.,0.)/2200.*thin;
         vec3 through=exp(-reach*aerialDensity*thin*vec3(.82,1.,1.32)-seaAir*vec3(.9,1.,1.1));
@@ -309,7 +314,7 @@ const uniforms={
   `;
   const fogMaterial2=new THREE.ShaderMaterial({uniforms,vertexShader,depthTest:false,depthWrite:false,fragmentShader:common+raysCommon+`
     uniform highp sampler3D tNoise;uniform float noiseTable;
-    float noise(vec3 p){vec3 i=floor(p),f=fract(p);f=f*f*(3.-2.*f);if(noiseTable>.5)return texture(tNoise,(i+f+.5)/${NOISE_CELLS}.).r;return mix(mix(mix(hash(i),hash(i+vec3(1,0,0)),f.x),mix(hash(i+vec3(0,1,0)),hash(i+vec3(1,1,0)),f.x),f.y),mix(mix(hash(i+vec3(0,0,1)),hash(i+vec3(1,0,1)),f.x),mix(hash(i+vec3(0,1,1)),hash(i+vec3(1,1,1)),f.x),f.y),f.z);}
+    float noise(vec3 p){vec3 i=floor(p),f=fract(p);f=f*f*(3.-2.*f);float n=0.;if(noiseTable>.5){n=texture(tNoise,(i+f+.5)/${NOISE_CELLS}.).r;}else{n=mix(mix(mix(hash(i),hash(i+vec3(1,0,0)),f.x),mix(hash(i+vec3(0,1,0)),hash(i+vec3(1,1,0)),f.x),f.y),mix(mix(hash(i+vec3(0,0,1)),hash(i+vec3(1,0,1)),f.x),mix(hash(i+vec3(0,1,1)),hash(i+vec3(1,1,1)),f.x),f.y),f.z);}return n;}
     uniform sampler2D terrainSun;uniform mat4 terrainSunMatrix;uniform float terrainSunOn;uniform vec2 terrainSunBias;
     // Is a hill between this point and the sun? The sun shadow map never contains terrain.
     float terrainSunlight(vec3 p){
@@ -371,7 +376,14 @@ const uniforms={
         // Banks of mist 40 to 80 m across drifting on the wind (under a metre a second), so it comes and goes as you walk: thin
         // clear lanes and thick patches, not one even veil. A bit more mist in the wood than before (.017 + .034 billow).
         float bank=noise(vec3(p.x*.016+time*.012,p.y*.03,p.z*.016+time*.006));
-        float density=(.017+billow*.034)*fogDensity*heightDensity*smoothstep(1.5,16.,distanceAlongRay)*mistHere(p.xz)*mix(.3,1.7,smoothstep(.25,.75,bank));
+        // A broken layer of cold, humid air collects in hollows. Its top follows
+        // both the ground and the wind. Clearings and the sea stay open.
+        vec2 field=mistAt(p.xz);
+        float above=p.y-(field.g*127.5-16.);
+        float pool=(1.-smoothstep(.0,3.8,above-(billow-.5)*3.2))*smoothstep(.18,.72,field.r);
+        float pockets=smoothstep(.29,.72,bank*.52+billow*.48);
+        float density=(.016+billow*.031)*fogDensity*heightDensity*smoothstep(1.5,16.,distanceAlongRay)*field.r*mix(.36,1.52,smoothstep(.25,.75,bank));
+        density+=pool*pockets*sqrt(fogDensity)*.040*smoothstep(3.,11.,distanceAlongRay);
         float extinction=density*sliceLength;
         float scatter=exp(-opticalDepth)*(1.-exp(-extinction));
         if(sunLevel>.01){
@@ -465,11 +477,11 @@ const uniforms={
           fog+=vec3(pow(max(taps[i].r,.0001),scale),taps[i].g*scale,taps[i].a*scale)*weight;weights+=weight;
         }
         fog/=max(weights,1e-6);
-        float forwardScatter=.17+1.12*pow(max(dot(ray,sunDirection),0.),5.);
+        float forwardScatter=.19+1.38*pow(max(dot(ray,sunDirection),0.),4.);
         color=color*fog.r+mistColor*(1.-fog.r);
         color+=vec3(1.,.94,.86)*fog.z;
         // As strong as the sun's direct light is: nothing once it is down, still full at a low golden sun.
-        color+=sunScatterColor*fog.g*forwardScatter*.60*pow(sunLevel,.6);
+        color+=sunScatterColor*fog.g*forwardScatter*.79*pow(sunLevel,.6);
 `;
   const resolveExtraV2=`
     // How far into the fog's density ramp (smoothstep 1.5..16 m, then constant) a path of length d reaches.
@@ -621,11 +633,11 @@ const uniforms={
       stage('resolve',()=>{quad.material=WORLD_V2?resolveMaterial2:resolveMaterial;renderer.setRenderTarget(hdrTarget);renderer.render(quadScene,quadCamera);});
       const now=performance.now(),dt=lastFrame<0?0:(now-lastFrame)/1000;lastFrame=now;
       const grade=scene.userData.grade as Grade|undefined;
-      if(grade)stage('final',()=>{finalImage.render(hdrTarget.texture,useFxaa?resolvedTarget:null,grade,dt,toneMapper);});
+      if(grade)stage('final',()=>{finalImage.render(hdrTarget.texture,useFxaa?resolvedTarget:null,grade,dt,toneMapper,scene.userData.fieldLens,scene.userData.shock);});
       stage('antialias',()=>{if(useFxaa){quad.material=aaMaterial;renderer.setRenderTarget(null);renderer.render(quadScene,quadCamera);}});
     },
     /** The eye starts adapting afresh (teleports, loading). */
     /** Dev: the eye's adapted state target (log2 of the metered luminance in .r), for reading back. */
-    dispose(){ao.dispose();canopy.dispose();noiseTable.dispose();resolvedTarget.dispose();hdrTarget.dispose();finalImage.dispose();aaMaterial.dispose();target.dispose();waterTarget.dispose();fogTarget.dispose();fogBlurTarget.dispose();terrainSun?.dispose();fogMaterial.dispose();fogMaterial2.dispose();fogBlurMaterial.dispose();resolveMaterial.dispose();resolveMaterial2.dispose();quad.geometry.dispose();}
+    dispose(){disposed=true;uniforms.mistCover.value?.dispose();ao.dispose();canopy.dispose();noiseTable.dispose();resolvedTarget.dispose();hdrTarget.dispose();finalImage.dispose();aaMaterial.dispose();target.dispose();waterTarget.dispose();fogTarget.dispose();fogBlurTarget.dispose();terrainSun?.dispose();fogMaterial.dispose();fogMaterial2.dispose();fogBlurMaterial.dispose();resolveMaterial.dispose();resolveMaterial2.dispose();quad.geometry.dispose();}
   };
 }

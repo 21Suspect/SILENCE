@@ -1,9 +1,19 @@
-/** Sand, snow and leaf litter share two sampler slots, including their roughness. */
+import { FAR_SHADOW } from './far-shadow';
+
+/** The four-tap shadow filter can compare a flat shore to itself one texel
+ * higher in the sun's image. The depth change is a texel times cot(elevation),
+ * 2.9 m early in the morning. Cap the correction as the sun reaches the horizon. */
+export function beachShadowBias(sunHeight:number) {
+  const y=Math.max(.18,sunHeight);
+  return FAR_SHADOW.span/FAR_SHADOW.size*Math.sqrt(Math.max(0,1-y*y))/y;
+}
+
+/** Sand and snow share two sampler slots. Keep the third panel's space for distant mips. */
 export const coastalMaterialGLSL = `
   uniform sampler2D uCoastalMap,uCoastalNormal;
-  // Dry beach sand before the scan's grain (mean .51): about .36 reflectance (.43/.36/.24), a real beach's tan. .88/.76/.56 was
-  // as bright but near grey, and with the forest-anchored eye the beach read as snow.
-  const vec3 SAND_ALBEDO=vec3(.84,.7,.47);
+  uniform float uBeachBias;
+  // The sheltered lake keeps pale sand. The outer coast is ground shale and shell.
+  const vec3 SAND_ALBEDO=vec3(.84,.7,.47),STRAND_ALBEDO=vec3(.42,.37,.31);
   vec2 coastAtlasUV(vec2 uv,float layer){
     return vec2((fract(uv.x)*1024.+16.)/1056.,(fract(uv.y)*1024.+16.+layer*1056.)/3168.);
   }

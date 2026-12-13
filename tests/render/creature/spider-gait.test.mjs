@@ -5,7 +5,7 @@ import * as THREE from 'three';
 // attribute; this test-only loader hook lets Node import the unchanged game sources.
 import '../../helpers/register-ts-hooks.mjs';
 const { createSpiderGait } = await import('../../../game/render/creature/spider-gait.ts');
-const { LEG_COUNT, SPIDER_SCALE: S } = await import('../../../game/render/creature/spider-rig.ts');
+const { LEG_COUNT, LEG_SEGMENTS, SPIDER_SCALE: S } = await import('../../../game/render/creature/spider-rig.ts');
 
 // ---------------------------------------------------------------- harness
 const DT = 1 / 60;
@@ -176,13 +176,13 @@ function measured(frame, clearance) {
   for (const [hip, knee, ankle, tarsal] of frame.pose) nearest = Math.min(nearest, clearance(hip, knee), clearance(knee, ankle), clearance(ankle, tarsal));
   return nearest;
 }
-// A trunk 2.4 m beside the line of travel; the body walks past with the narrowed stance it uses near trunks.
+// The body walks past a trunk with the narrowed stance it uses in the forest.
 const CLAW_SINK = .075; // planted claws are drawn pressed into the surface
 const TRUNK = { x: 1.9, z: 3, radius: .5 }, NARROW = .57;
 const PHASES = [2.6, 2.8, 3.0, 3.2, 3.4, 3.6]; // where along the route the trunk stands, so it meets every part of the stride
-function passTrunk({ speed, z, avoid, seconds = 8, start = -4 }) {
-  const clearance = trunkClearance({ ...TRUNK, z });
-  const { frames } = simulate({ seconds, move: straight(() => speed, start), width: NARROW, clearance: avoid ? clearance : undefined, obstacles: avoid ? [{ x: TRUNK.x, z, r: TRUNK.radius }] : undefined });
+function passTrunk({ speed, z, x = TRUNK.x, avoid, seconds = 8, start = -4 }) {
+  const clearance = trunkClearance({ ...TRUNK, x, z });
+  const { frames } = simulate({ seconds, move: straight(() => speed, start), width: NARROW, clearance: avoid ? clearance : undefined, obstacles: avoid ? [{ x, z, r: TRUNK.radius }] : undefined });
   const walk = frames.filter(f => f.t > 1); // the first second is settling into stance
   const actual = walk.map(f => measured(f, clearance));
   let longest = 0, current = 0;
@@ -190,7 +190,7 @@ function passTrunk({ speed, z, avoid, seconds = 8, start = -4 }) {
   return { walk, actual, worst: Math.min(...actual), inside: actual.filter(v => v < 0).length, longest };
 }
 
-test('creeping past a vertical trunk, minimumClearance stays above a small margin; the same walk without avoidance cuts into it', { todo: 'limbs still reach a trunk close beside the path since the knee search was removed to stop twitching; foothold planning needs another pass' }, () => {
+test('creeping past a vertical trunk, minimumClearance stays above a small margin; the same walk without avoidance cuts into it', () => {
   const gains = [];
   let blindIntrusions = 0;
   for (const z of PHASES) {
@@ -208,14 +208,18 @@ test('creeping past a vertical trunk, minimumClearance stays above a small margi
   assert.ok(gains.reduce((a, b) => a + b) / gains.length > .2, `mean gain from avoidance ${(gains.reduce((a, b) => a + b) / gains.length).toFixed(3)} m`);
 });
 
-test('at walking and running speed avoidance still removes sustained intrusions, leaving at most isolated frames', { todo: 'limbs still reach a trunk close beside the path since the knee search was removed to stop twitching; foothold planning needs another pass' }, () => {
+test('at walking and running speed avoidance still removes sustained intrusions, leaving at most isolated frames', () => {
   let insideAvoiding = 0, insideBlind = 0;
   for (const speed of [1.4, 2.5]) for (const z of PHASES) {
-    const avoiding = passTrunk({ speed, z, avoid: true }), blind = passTrunk({ speed, z, avoid: false });
-    insideAvoiding += avoiding.inside; insideBlind += blind.inside;
-    assert.ok(blind.worst < -.1, `speed ${speed}, trunk z ${z}: without avoidance the limbs should cut into the trunk, worst ${blind.worst.toFixed(3)} m`);
-    assert.ok(avoiding.longest <= 2, `speed ${speed}, trunk z ${z}: limbs stay inside the trunk for ${avoiding.longest} consecutive frames`);
-    assert.ok(avoiding.inside * 10 < blind.inside, `speed ${speed}, trunk z ${z}: ${avoiding.inside} frames inside the trunk with avoidance against ${blind.inside} without`);
+    // The centre phase at 1.4 m/s grazes by only 6.7 cm in the blind walk.
+    // Pair each placement with a tighter pass that tests deep intrusion too.
+    for (const x of [TRUNK.x, 1.84]) {
+      const avoiding = passTrunk({ speed, x, z, avoid: true }), blind = passTrunk({ speed, x, z, avoid: false });
+      insideAvoiding += avoiding.inside; insideBlind += blind.inside;
+      assert.ok(blind.worst < (x < TRUNK.x ? -.1 : 0), `speed ${speed}, trunk ${x},${z}: without avoidance the limbs should cut into the trunk, worst ${blind.worst.toFixed(3)} m`);
+      assert.ok(avoiding.longest <= 2, `speed ${speed}, trunk ${x},${z}: limbs stay inside the trunk for ${avoiding.longest} consecutive frames`);
+      assert.ok(avoiding.inside * 10 < blind.inside, `speed ${speed}, trunk ${x},${z}: ${avoiding.inside} frames inside the trunk with avoidance against ${blind.inside} without`);
+    }
   }
   assert.ok(insideBlind > 500, `the scenario is meaningful: ${insideBlind} blind frames inside the trunk`);
   assert.ok(insideAvoiding * 20 < insideBlind, `avoidance leaves ${insideAvoiding} of ${insideBlind} intrusion frames`);
@@ -232,17 +236,57 @@ test('the trunk is genuinely beside the route: only the stretch of walk alongsid
   assert.ok(farAway.every(([, v]) => v > .3), 'and are nowhere near it otherwise');
 });
 
-// Known defect: above a creep, single frames (typically the first frame of a swing) still pull a limb through the
-// trunk by up to ~0.3 m. The knee direction is damped through its intermediate angles (and a swing foot travels in
-// a straight line) without testing the clearance of the poses in between; when the preferred knee direction flips
-// between two individually clear options, the damped angle sweeps the limb across the blocked option in between.
-test('minimumClearance stays above a small margin at walking and running speed too', { todo: 'single-frame knee sweeps at swing start still cut through the trunk' }, () => {
+// A knee can sweep through a trunk even when both ends of a step clear it.
+test('minimumClearance stays above a small margin at walking and running speed too', () => {
   const failures = [];
   for (const speed of [1.4, 2.5]) for (const z of PHASES) {
     const { worst } = passTrunk({ speed, z, avoid: true });
     if (worst < .03) failures.push(`speed ${speed}, trunk z ${z}: ${worst.toFixed(3)} m`);
   }
   assert.deepEqual(failures, []);
+});
+
+test('the outside ankle also stays clear when the body takes a bend beside a trunk', () => {
+  for (const [radius, speed] of [[7.6, 5.5], [10, 3.8], [14, 2.4]]) {
+    for (const side of [-1, 1]) for (const angle of [.72, .88, 1.08, 1.28]) {
+      const ring = radius + side * 2.15, x = radius - Math.cos(angle) * ring, z = Math.sin(angle) * ring;
+      const clearance = trunkClearance({ x, z, radius: .45 });
+      const { frames } = simulate({ seconds: (angle * radius + 5) / speed, move: circle(radius, speed),
+        clearance, obstacles: [{ x, z, r: .45 }] });
+      const worst = Math.min(...frames.map(f => measured(f, clearance)));
+      assert.ok(worst > .03, `radius ${radius}, side ${side}, angle ${angle}: ${worst.toFixed(3)} m`);
+    }
+  }
+});
+
+test('a sprint around a tight bend clears the outside trunk in either direction without stretching a planted limb', () => {
+  const radius = 6.2, ring = radius + 1.95;
+  for (const speed of [6, 7.5, 9]) for (const side of [-1, 1]) for (const angle of [1.18, 1.33, 1.48, 1.68]) {
+    const x = side * (radius - Math.cos(angle) * ring), z = Math.sin(angle) * ring, r = .44;
+    const clearance = trunkClearance({ x, z, radius: r }), run = circle(radius, speed);
+    const stage = createStage({ clearance, obstacles: [{ x, z, r }] });
+    let worst = Infinity, error = 0, slip = 0;
+    const planted = [];
+    for (let t = DT; t < (angle * radius + 5) / speed; t += DT) {
+      run(t, stage.anchor, stage.forward);
+      stage.anchor.x *= side; stage.forward.x *= side;
+      stage.update(t);
+      const gap = measured(stage, clearance);
+      worst = Math.min(worst, gap);
+      assert.ok(Math.abs(gap - stage.gait.minimumClearance()) < 1e-6);
+      stage.pose.forEach((limb, i) => {
+        LEG_SEGMENTS.forEach((length, j) => {
+          error = Math.max(error, Math.abs(limb[j].distanceTo(limb[j + 1]) - S * length));
+        });
+        const tip = stage.gait.legs[i].swinging ? undefined : limb[4];
+        if (tip && planted[i]) slip = Math.max(slip, tip.distanceTo(planted[i]));
+        planted[i] = tip;
+      });
+    }
+    const route = `speed ${speed}, side ${side}, angle ${angle}`;
+    assert.ok(worst > .03, `${route} left ${worst.toFixed(3)} m clearance`);
+    assert.ok(error < 1e-6 && slip < 1e-6, `${route} changed a bone by ${error} m or slid a claw by ${slip} m`);
+  }
 });
 
 // ---------------------------------------------------------------- stepping over an obstacle

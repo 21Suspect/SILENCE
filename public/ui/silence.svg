@@ -1,0 +1,21 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="730" height="154" viewBox="0 0 730 154" fill="#e2e4d8" role="img" aria-labelledby="name">
+  <title id="name">Silence</title>
+  <defs>
+    <filter id="ink" x="-4%" y="-8%" width="108%" height="116%" color-interpolation-filters="sRGB">
+      <feTurbulence type="fractalNoise" baseFrequency=".48 .16" numOctaves="3" seed="38" result="dye"/>
+      <feDisplacementMap in="SourceGraphic" in2="dye" scale="2.8" xChannelSelector="R" yChannelSelector="B" result="print"/>
+      <feColorMatrix in="dye" values="0 0 0 0 1  0 0 0 0 1  0 0 0 0 1  6 0 0 0 -1.15"/>
+      <feComposite in="print" operator="in"/>
+    </filter>
+    <path id="e" d="M0 8H77L79 39H76C72 21 68 13 53 13H29V71H45Q60 71 60 51H63V97H60Q59 76 45 76H29V141H56Q75 141 80 111H83L80 146H0V143Q10 143 10 135V19Q10 11 0 11Z"/>
+  </defs>
+  <g filter="url(#ink)">
+    <path d="M72 4V48H69C66 22 53 9 37 9C24 9 17 20 17 31C17 61 78 71 78 109C78 132 62 149 40 149C26 149 19 143 14 143L7 149H5V102H8C11 125 23 144 41 144C56 144 63 134 63 121C63 90 4 80 4 41C4 18 18 4 38 4C51 4 58 10 63 10L69 4Z"/>
+    <path d="M114 8H157V11Q145 11 145 19V135Q145 143 157 143V146H114V143Q126 143 126 135V19Q126 11 114 11Z"/>
+    <path d="M192 8H236V11Q222 11 222 19V141H246Q266 141 271 107H274L271 146H192V143Q203 143 203 135V19Q203 11 192 11Z"/>
+    <use href="#e" x="304"/>
+    <path d="M415 8H445L494 109V27Q494 11 481 11V8H512V11Q500 11 500 27V148H492L431 24V127Q431 143 444 143V146H413V143Q425 143 425 127V20Q425 11 415 11Z"/>
+    <path d="M625 4V51H622C618 23 607 9 593 9C571 9 562 37 562 77C562 116 572 144 593 144C610 144 621 128 624 100H627V143H624L617 136Q608 149 591 149C557 149 540 115 540 77C540 38 558 4 591 4Q607 4 616 16L623 4Z"/>
+    <use href="#e" x="646"/>
+  </g>
+</svg>

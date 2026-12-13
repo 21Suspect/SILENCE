@@ -1,9 +1,8 @@
-import { FUSE_SLOTS, GENERATOR_REFUEL_MAX, generatorHours, insertedFuses, padNeeds, padReady, type BankId, type Item, type ItemKind, type ObjectiveState } from './objectives';
-import { placeAt, placeOf } from '../world/places';
+import { FUSE_SLOTS, GENERATOR_REFUEL_MAX, canCallRescue, generatorHours, insertedFuses, padNeeds, padReady, type BankId, type Item, type ItemKind, type ObjectiveState } from './objectives';
 
 /**
  * What the objective corner says: the next thing to do as a short title, and under it a checklist of what that step needs, each
- * with where it is ("Fuse 2: around the ruin"). `lines` has at most {@link MAX_LINES}; a done one starts with {@link TICK}.
+ * with its status ("Fuse 2: missing"). `lines` has at most {@link MAX_LINES}; a done one starts with {@link TICK}.
  * `detail` is a one-off remark (the helicopter's state) and is empty in the ordinary steps.
  */
 export type ObjectiveText = { title: string; detail?: string; lines?: string[] };
@@ -20,21 +19,18 @@ const WORDS = ['no', 'one', 'two', 'three', 'four', 'five', 'six', 'seven', 'eig
 const word = (n: number) => WORDS[n] ?? String(n);
 const list = (xs: string[]) => xs.length < 2 ? xs.join('') : `${xs.slice(0, -1).join(', ')} and ${xs[xs.length - 1]}`;
 
-/** A place by the asset name an item carries, as the board says it ("the chapel"); an unknown asset is still named. */
-const nameOf = (asset: string) => placeOf(asset)?.name ?? `the ${asset}`;
 /** Where a bank is, in a phrase after "banked". */
 const BANK_AT: Record<BankId, string> = { chest: 'at the cabin', relay: 'at the relay hut', pad: 'at the landing pad' };
 const bankAt = (bank: BankId | undefined) => BANK_AT[bank ?? 'chest'] ?? BANK_AT.chest;
 
-/** Where one part is for the HUD: in hand, in the pack, banked, fitted, or around the place it lies at (a dropped one, where it was dropped). */
+/** Describe the state of the part without disclosing where the island generator put it. */
 function whereNow(item: Item | undefined): string {
   if (!item) return 'not found';
   if (item.status === 'used') return 'fitted';
   if (item.status === 'banked') return `banked ${bankAt(item.bank)}`;
   if (item.status === 'held') return 'in hand';
   if (item.status === 'packed') return 'in your pack';
-  const dropped = item.at ? placeAt(item.at.x, item.at.z) : undefined;
-  return `around ${dropped?.name ?? nameOf(item.poi)}`;
+  return item.at?.y !== undefined ? 'dropped' : 'missing';
 }
 const part = (state: ObjectiveState, id: string): Item | undefined => Object.values(state.items).find(i => i.part === id);
 const hoursText = (h: number) => `${h.toFixed(1)} h`;
@@ -80,6 +76,9 @@ export function objectiveText(state: ObjectiveState, held?: ItemKind, options: O
   const left = FUSE_SLOTS - insertedFuses(state);
   const pad = state.pad, heli = state.helicopter?.status ?? 'none';
   const withLines = (title: string, lines: string[], detail?: string): ObjectiveText => ({ title, ...(detail ? { detail } : {}), lines: lines.slice(0, MAX_LINES) });
+  if (!canCallRescue(state.clock) && state.phase !== 'escaped' && state.phase !== 'signalSent') {
+    return { title: 'No more rescue flights', detail: 'Try the boat or the mine' };
+  }
   // Until the board by the cabin door has been read once (a state from before the flag counts as read), that is the only first step.
   if (state.boardRead === false && state.phase !== 'escaped' && state.phase !== 'signalSent') return withLines('Read the notice board outside the cabin', callLines(state));
   switch (state.phase) {
@@ -134,11 +133,12 @@ export function generatorPrompt(state: ObjectiveState, refuels: boolean): string
  * to GENERATOR_REFUEL_MAX.)
  */
 export const generatorTakesCan = (state: ObjectiveState, carriesCan: boolean): boolean =>
-  carriesCan && generatorHours(state) < 1 && generatorHours(state) <= GENERATOR_REFUEL_MAX;
+  state.signalBy === null && carriesCan && generatorHours(state) < 1 && generatorHours(state) <= GENERATOR_REFUEL_MAX;
 /** The fuse box's prompt: the fuse that goes in, "(2/3)" being the second of the three. */
 export const fuseBoxPrompt = (state: ObjectiveState): string => `Left click to fit the fuse (${Math.min(FUSE_SLOTS, insertedFuses(state) + 1)}/${FUSE_SLOTS})`;
 /** The relay hut's radio: the call when it can be made, else why it cannot (it is shown from the start, so the player learns what it wants). */
 export function radioPrompt(state: ObjectiveState): string {
+  if (!canCallRescue(state.clock)) return 'No more rescue flights · try the boat or the mine';
   if (state.phase === 'powered') return 'Left click to call the helicopter on the radio';
   const left = FUSE_SLOTS - insertedFuses(state);
   if (left > 0) return `The radio is dead: it needs ${word(left)} more fuse${left === 1 ? '' : 's'} and the generator running`;
@@ -146,19 +146,19 @@ export function radioPrompt(state: ObjectiveState): string {
 }
 
 /**
- * The board's how-to: a heading, up to five short numbered steps and a note on where the parts are. The panel draws these above the
+ * The board's how-to: a heading, up to five short numbered steps and a handwritten note. The panel draws these above the
  * list of parts, and reading it is what the HUD's first title asks for.
  */
 export const BOARD_HOW = {
   heading: 'How to get off the island',
   steps: [
     "Find the three fuses and fit them in the fuse box at the relay hut.",
-    "Fuel the relay hut's generator and start it: pull the cord (it is loud).",
+    "Fuel the generator outside the relay hut and pull the cord. It’s loud.",
     "Use the radio in the relay hut to call the helicopter for dawn, then switch the generator off.",
-    "At the landing pad fit the bulbs, lay the cable, fuel its generator and switch the lights on before dawn.",
-    "Board the helicopter.",
+    "At the landing pad fit the bulbs, lay the cable and fuel its generator. Hold the switch to wait until 05:20.",
+    "Turn the lights on before dawn. Board the helicopter after touchdown.",
   ],
-  note: 'Bulbs, cable and fuel lie around the island like the fuses; the list below says where.',
+  note: 'Check workbenches, shelters and abandoned gear. We never finished taking inventory.',
 } as const;
 
 /** What each part is called on the board, and the order it is listed in. */
@@ -175,19 +175,17 @@ const BOARD_GROUPS: readonly { heading: string; parts: readonly string[] }[] = [
 ];
 const BANK_WORDS: Record<BankId, string> = { chest: 'in the chest at the cabin', relay: 'in the crate at the relay hut', pad: 'in the crate at the landing pad' };
 
-/** Where one part is, as the board says it: the area while it lies where the seed put it, never the exact spot. */
+/** The maintenance list knows what the crew has done. It can't see hidden items. */
 function boardWhere(item: Item): string {
   if (item.status === 'used') return 'fitted';
   if (item.status === 'banked') return `banked ${BANK_WORDS[item.bank ?? 'chest']}`;
   if (item.status === 'held' || item.status === 'packed') return 'carried';
-  // A part a player moved still reads as the area the seed laid it in: the board is a hint written once, not a tracker.
-  return `around ${nameOf(item.poi)}`;
+  return item.at?.y !== undefined ? 'dropped' : 'missing';
 }
 
 /**
  * The board at the cabin: two groups, "For the call (relay hut)" and "For the landing pad", one line per helicopter part,
- * "Bulbs: around the chapel". The area only, never the exact spot; a part that is banked, carried or fitted says so instead of where
- * it lay. A heading is a line starting with {@link BOARD_HEADING}, and a group with no parts has none.
+ * including the current status. A heading is a line starting with {@link BOARD_HEADING}, and a group with no parts has none.
  */
 export function boardLines(state: ObjectiveState): string[] {
   const out: string[] = [];

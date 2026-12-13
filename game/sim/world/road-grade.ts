@@ -126,16 +126,21 @@ function designLeg(side: number, points: LegPoint[]): GradeLeg {
   }
   // The grade never exceeds the limit: whatever the land asked for, it is spread out. Each clamp leaves a small corner, so clamping
   // and rounding alternate, and the last word is a rounding that cannot raise a grade.
+  const seam = first + 3;
   const clamp = () => {
     for (let pass = 0; pass < 60; pass++) {
       let moved = false;
-      for (let k = first + 3; k < top; k++) { const d = profile[k + 1] - profile[k]; if (Math.abs(d) > GRADE_LIMIT * DS) { const fix = (Math.abs(d) - GRADE_LIMIT * DS) / 2 * Math.sign(d); if (k + 1 < top) profile[k + 1] -= fix; profile[k] += fix; moved = true; } }
+      for (let k = seam; k < top; k++) { const d = profile[k + 1] - profile[k]; if (Math.abs(d) > GRADE_LIMIT * DS) { const fix = (Math.abs(d) - GRADE_LIMIT * DS) / 2 * Math.sign(d); if (k + 1 < top) profile[k + 1] -= fix; profile[k] += fix; moved = true; } }
       if (!moved) break;
     }
   };
   const round = () => { const out = profile.slice(); for (let k = first + 4; k < top - 1; k++) out[k] = (profile[k - 1] + profile[k] * 2 + profile[k + 1]) / 4; profile = out; };
   for (let cycle = 0; cycle < 24; cycle++) { clamp(); round(); }
   clamp();
+  // Clamping can move the first point of the ramp well away from its valley neighbour (1.76 m on seed 2).
+  // Carry the ramp tangent back through the join, blending over the last 24 m of the valley without changing the ramp or portal.
+  const step = profile[seam + 1] - profile[seam], from = first - 24 / DS;
+  for (let k = from; k < seam; k++) profile[k] = mix(profile[k], profile[seam] + step * (k - seam), ss(k, from, first));
   const level = profile[i];
   const p = samples[i];
   return { side, points: samples.slice(0, i + lead + 1), natural: natu.slice(0, i + lead + 1), y: profile,

@@ -22,6 +22,30 @@ const run = (life, player, darkness, from, seconds, dt = 1 / 60, each) => {
 const drawn = crows => { const m = new THREE.Matrix4(), out = []; for (let i = 0; i < crows.count; i++) { crows.getMatrixAt(i, m); const p = new THREE.Vector3(), q = new THREE.Quaternion(), s = new THREE.Vector3(); m.decompose(p, q, s); out.push({ p, s: s.x, fold: crows.geometry.getAttribute('aBird').getZ(i), m: m.clone() }); } return out; };
 const flat = (a, b) => Math.hypot(a.x - b.x, a.z - b.z);
 
+test('the chimney plume overlaps at its narrowest point and leaves no draw after dark', () => {
+  const { life, player, scene } = make(), { smoke } = life.objects;
+  const seed = smoke.geometry.getAttribute('aSeed'), { uHeight, uScale } = smoke.material.uniforms;
+  for (let i = 0; i < seed.count; i++) {
+    const gap = (seed.getX((i + 1) % seed.count) - seed.getX(i) + 1) % 1;
+    // At the outlet the slope is 1.16 times the column height, the smallest diameter .58 * .84.
+    assert.ok(gap > 0 && gap * uHeight.value * 1.16 < .58 * .84 / 2);
+  }
+  assert.ok(smoke.frustumCulled);
+  const bounds = smoke.geometry.boundingSphere;
+  assert.ok(bounds.containsPoint(new THREE.Vector3()));
+  assert.ok(bounds.containsPoint(new THREE.Vector3(1.2, uHeight.value, -3.35)));
+  run(life, player, 0, 0, 1);
+  assert.ok(smoke.visible); assert.equal(uScale.value, 700);
+  run(life, player, 1, 1, 1);
+  assert.equal(smoke.visible, false);
+  let released = 0;
+  smoke.geometry.addEventListener('dispose', () => released++);
+  smoke.material.addEventListener('dispose', () => released++);
+  life.dispose();
+  assert.equal(released, 2);
+  assert.equal(scene.children.length, 0);
+});
+
 test('by day the flock sits on the ridge with gaps along it, feet on the perch and wings folded; the smoke rises', () => {
   const { life, crows, player } = make();
   run(life, player, 0, 0, 2);

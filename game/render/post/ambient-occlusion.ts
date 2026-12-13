@@ -148,19 +148,21 @@ export function createAmbientOcclusion(renderer: THREE.WebGLRenderer, camera: TH
     precision highp float;
     uniform sampler2D tCurrent,tHistory;uniform vec2 texel,projScale;uniform mat4 cameraWorld,prevView,prevViewProj;uniform float fresh;varying vec2 vUv;
     void main(){
-      vec4 c=texture2D(tCurrent,vUv);
+      // Reprojection can reject adjacent pixels before the neighbourhood loop, leaving implicit
+      // derivatives undefined. Both targets have a single level and clamp taps at the screen edge.
+      vec4 c=textureLod(tCurrent,vUv,0.);
       float z=c.b;
       if(fresh>.5||z>=${AO_FADE_FAR.toFixed(1)}){gl_FragColor=c;return;}
       // Where this surface was on the screen last frame, and how far it was from the eye.
       vec3 world=(cameraWorld*vec4((vUv*2.-1.)*z/projScale,-z,1.)).xyz;
       vec4 clip=prevViewProj*vec4(world,1.);vec2 prevUv=clip.xy/clip.w*.5+.5;float prevZ=-(prevView*vec4(world,1.)).z;
       if(clip.w<=0.||prevUv.x<0.||prevUv.x>1.||prevUv.y<0.||prevUv.y>1.){gl_FragColor=c;return;}
-      vec4 h=texture2D(tHistory,prevUv);
+      vec4 h=textureLod(tHistory,prevUv,0.);
       // A different surface was there (it has just come into view, or the history is of the trunk in front): start afresh.
       if(abs(h.b-prevZ)>.04*prevZ+.03){gl_FragColor=c;return;}
       // Clamped to what this neighbourhood shows now, so history can only smooth noise, never hold shade that has moved away.
       float lo=c.r,hi=c.r;
-      for(int j=-1;j<=1;j++)for(int i=-1;i<=1;i++){float v=texture2D(tCurrent,vUv+vec2(float(i),float(j))*texel).r;lo=min(lo,v);hi=max(hi,v);}
+      for(int j=-1;j<=1;j++)for(int i=-1;i<=1;i++){float v=textureLod(tCurrent,vUv+vec2(float(i),float(j))*texel,0.).r;lo=min(lo,v);hi=max(hi,v);}
       float past=clamp(h.r,lo-.02,hi+.02);
       gl_FragColor=vec4(mix(past,c.r,.15),c.g,z,1.);
     }` });

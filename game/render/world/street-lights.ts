@@ -76,6 +76,8 @@ const STRIKE = new THREE.Color(1, .1, .06), SODIUM = new THREE.Color(1, .3, .04)
 
 type Lamp = { id: string; at: THREE.Vector3; traits: LampTraits; charge: number; shown: number; waited: number };
 export type StreetLightOptions = {
+  /** A fixed light count lets the same shaders handle the entire night and day. */
+  steady?: boolean;
   scene: THREE.Scene;
   /** Only `hook(placementId, name)` is used: a lamp's world position. */
   pois: Pick<Pois, 'hook'>;
@@ -150,7 +152,8 @@ export function createStreetLights(o: StreetLightOptions) {
     // The pool of real lights. They always exist, so a lamp coming on never changes the number of lights the scene's materials are built for.
     for (let i = 0; i < LAMP.maxLights; i++) {
       const light = new THREE.SpotLight(0xff9638, 0, LAMP.reach, LAMP.angle, 1, 2), target = new THREE.Object3D();
-      light.castShadow = false; light.visible = false; light.name = `Street lamp light ${i}`; light.target = target;
+      light.castShadow = false; light.visible = !!o.steady; light.name = `Street lamp light ${i}`; light.target = target;
+      target.position.y = -1;
       // Also on the water's far reflection layer, so the reflected land is built for the same lights as the main view (no new
       // shader to compile the first time a lake comes into view).
       light.layers.enable(3);
@@ -220,7 +223,7 @@ export function createStreetLights(o: StreetLightOptions) {
         const level = l ? l.shown * ease(s.level) : 0;
         s.light.intensity = level * LAMP.candela * LIGHT_TUNING.lamps;
         if (l) tint(l, 1, s.light.color);
-        s.light.visible = anyLit;
+        s.light.visible = !!o.steady || anyLit;
       }
     },
     /**

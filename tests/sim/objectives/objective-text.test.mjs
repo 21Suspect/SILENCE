@@ -65,7 +65,7 @@ test('the order of play: fuses, fuel, start, transmit, then the pad', () => {
 test('the checklist names each fuse, ticks what is fitted and says where the rest is', () => {
   assert.equal(FUSE_SLOTS, 3);
   let s = seeded();
-  assert.deepEqual(text(s).lines, ['Fuse 1: around the mine', 'Fuse 2: around the ruin', 'Fuse 3: around the logging camp', 'Fuel: around the camp']);
+  assert.deepEqual(text(s).lines, ['Fuse 1: missing', 'Fuse 2: missing', 'Fuse 3: missing', 'Fuel: missing']);
   s = run(s, pickup('fuse-mine'));
   assert.equal(text(s).lines[0], 'Fuse 1: in hand');
   s = run(s, { type: 'insert-fuse', player: me, slot: 0 });
@@ -78,26 +78,29 @@ test('the checklist names each fuse, ticks what is fitted and says where the res
   s = run(s, { type: 'deposit', player: me, bank: 'chest', slot: 0 });
   assert.equal(text(s).lines[2], 'Fuse 3: banked at the cabin');
   assert.equal(text(run(s, { type: 'deposit', player: me, bank: 'pad' })).lines.length, 4);
-  // A dropped fuse reads as the place it lies in now.
+  // Dropping a fuse does not disclose its original location.
   const dropped = run(seeded(), pickup('fuse-mine'), { type: 'drop', player: me, at: { x: 0, z: 0 } });
-  assert.match(text(dropped).lines[0], /^Fuse 1: around /);
+  assert.equal(text(dropped).lines[0], 'Fuse 1: missing');
 });
 
 test('the generator line shows the fuel left, and the can\'s place while there is none', () => {
   let s = run(seeded(), ...allFuses);
-  assert.equal(text(s).lines[3], 'Fuel: around the camp');
+  assert.equal(text(s).lines[3], 'Fuel: missing');
   s = run(s, ...fuel);
   assert.equal(text(s).lines[3], 'Generator: 4.0 h of fuel');
   s = run(s, start, { type: 'time', hours: 1.25 });
   assert.equal(text(s).lines[3], 'Generator: 2.8 h of fuel, running');
   s = run(s, { type: 'time', hours: 10 });
-  assert.equal(text(s).lines[3], 'Generator: out of fuel', 'dry, and the call\'s can is spent');
+  assert.equal(text(s).lines[3], 'Fuel: missing', 'the replacement can is back in its cache');
+  const spent = structuredClone(s);
+  spent.items['jerry-camp'].status = 'used';
+  assert.equal(text(spent).lines[3], 'Generator: out of fuel', 'old snapshots without a spare');
   assert.equal(text(s).title, "Find fuel for the generator: the relay hut's radio needs power");
 });
 
 test('the pad stage lists bulbs, cable, fuel and lights, with where each is and a tick when done', () => {
   const called = run(seeded(), ...allFuses, ...fuel, start, { type: 'transmit', player: me, hours: 12 }, stop);
-  assert.deepEqual(text(called).lines, ['Bulbs: around the chapel', 'Cable: around the well', 'Pad fuel: around the shrine', 'Lights: off']);
+  assert.deepEqual(text(called).lines, ['Bulbs: missing', 'Cable: missing', 'Pad fuel: missing', 'Lights: off']);
   const bulbs = run(called, pickup('pad-bulbs'));
   assert.equal(text(bulbs).title, 'Take the bulbs to the landing pad'); assert.equal(text(bulbs).lines[0], 'Bulbs: in hand');
   const fitted = run(bulbs, { type: 'pad-fit-bulbs', player: me });
@@ -134,15 +137,15 @@ test('it is a pure function of its arguments, and an unknown phase falls back to
   assert.equal(heldKind(s, me), undefined);
 });
 
-test('the board has two groups with headings, numbered fuses and an area for each part', () => {
+test('the board lists required gear without disclosing any hiding places', () => {
   const lines = boardLines(seeded());
   assert.deepEqual(lines, [
-    '# For the call (relay hut)', 'Fuse 1: around the mine', 'Fuse 2: around the ruin', 'Fuse 3: around the logging camp', 'Fuel for the generator: around the camp',
-    '# For the landing pad', 'Bulbs: around the chapel', 'Cable: around the well', 'Fuel for the pad lights: around the shrine',
+    '# For the call (relay hut)', 'Fuse 1: missing', 'Fuse 2: missing', 'Fuse 3: missing', 'Fuel for the generator: missing',
+    '# For the landing pad', 'Bulbs: missing', 'Cable: missing', 'Fuel for the pad lights: missing',
   ]);
-  // The board is a hint written once: a part that was moved still reads as its area; only carried, banked and fitted change it.
+  // Changing an item's location never adds its whereabouts to the list.
   const moved = run(seeded(), pickup('fuse-mine'), { type: 'drop', player: me, at: { x: 5, z: 5 } });
-  assert.equal(boardLines(moved)[1], 'Fuse 1: around the mine');
+  assert.equal(boardLines(moved)[1], 'Fuse 1: missing');
   const held = run(seeded(), pickup('fuse-mine'));
   assert.equal(boardLines(held)[1], 'Fuse 1: carried');
   assert.equal(boardLines(run(held, { type: 'deposit', player: me, bank: 'relay' }))[1], 'Fuse 1: banked in the crate at the relay hut');
@@ -177,13 +180,13 @@ test('the generator, fuse box and radio prompts name the thing and say the fuel'
   assert.equal(radioPrompt(run(seeded(), ...allFuses, ...fuel, start)), 'Left click to call the helicopter on the radio');
 });
 
-test('the board has a short numbered way off the island, and says the parts lie around like the fuses', () => {
+test('the board gives repair instructions and broad search advice', () => {
   assert.equal(BOARD_HOW.heading, 'How to get off the island');
   assert.ok(BOARD_HOW.steps.length >= 4 && BOARD_HOW.steps.length <= 5, 'at most five lines');
   for (const step of BOARD_HOW.steps) assert.ok(step.length <= 110, `short: "${step}"`);
   const all = BOARD_HOW.steps.join(' ');
   for (const word of [/fuses/, /fuse box/, /relay hut/, /pull the cord/, /loud/, /radio/, /helicopter/, /switch the generator off/, /bulbs/, /cable/, /lights on before dawn/, /Board the helicopter/]) assert.match(all, word);
-  assert.match(BOARD_HOW.note, /bulbs, cable and fuel lie around the island like the fuses/i); assert.match(BOARD_HOW.note, /list below says where/);
+  assert.match(BOARD_HOW.note, /workbenches/); assert.doesNotMatch(BOARD_HOW.note, /list below says where/);
   const order = [/fuses/, /pull the cord/, /radio/, /landing pad/, /Board/].map(r => BOARD_HOW.steps.findIndex(x => r.test(x)));
   assert.deepEqual(order, [...order].sort((a, b) => a - b), 'in the order of play');
 });

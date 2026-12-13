@@ -1,4 +1,4 @@
-import bakeWorkerUrl from './mountain-bake-worker.ts?worker&url';
+import { startWorldWorker } from './start-world-worker';
 import * as THREE from 'three';
 import { islandBake, type IslandBake } from './mountain-bake';
 import { farForestBake, type FarForestData } from './far-forest-bake';
@@ -15,10 +15,7 @@ function run<T>(name: string, request: object, transfer: Transferable[], fallbac
     const done = (value: T) => { resolve(value); manager.itemEnd(name); };
     const local = () => done(fallback());
     try {
-      const url = new URL(bakeWorkerUrl, import.meta.url);
-      // The worker reads the world's choice (?classic-world, ?seed) from its own address, as the terrain's does.
-      url.search = typeof location !== 'undefined' ? location.search : '?classic-world';
-      const worker = new Worker(url, { type: 'module' });
+      const worker = startWorldWorker('bake');
       worker.onmessage = (event: MessageEvent<T>) => { worker.terminate(); done(event.data); };
       worker.onerror = () => { worker.terminate(); local(); };
       worker.postMessage(request, transfer);

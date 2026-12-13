@@ -1,5 +1,6 @@
 import { LIGHT_TUNING, lightTuningVersion } from '../../core/light-tuning';
 import * as THREE from 'three';
+import { createAtlasStream, type AtlasApp, type AtlasBinding, type AtlasStream } from './prop-textures';
 
 /**
  * The shared material library for buildings (tools/assets/world-v2/library.py and tiled.py). A tiled prop's GLB carries
@@ -12,27 +13,40 @@ import * as THREE from 'three';
  * library scans tile at 900 to 2000.
  */
 const ROOT = '/world/materials/';
+// Only the helipad uses this tile. The ten cabin sets are needed at full
+// resolution from the first frame and stay on the normal library path.
+const slabMips = {
+  color: new URL('../../../assets/world-v2/previews/slab_color.webp', import.meta.url).href,
+  normal: new URL('../../../assets/world-v2/previews/slab_normal.webp', import.meta.url).href,
+  orm: new URL('../../../assets/world-v2/previews/slab_orm.webp', import.meta.url).href,
+};
 type Entry = { map: THREE.Texture; normalMap: THREE.Texture; orm: THREE.Texture; ready: Promise<void> };
 const entries = new Map<string, Entry>();
 const loader = new THREE.TextureLoader();
 
 /** A lazily loaded library entry. Textures follow glTF's conventions (no flip), since they go on glTF UVs. */
-function entry(id: string): Entry {
-  let e = entries.get(id);
+function entry(id: string, distantSlab: boolean): Entry {
+  const key = distantSlab ? 'slab-256' : id;
+  let e = entries.get(key);
   if (e) return e;
-  const load = (name: string, srgb: boolean) => {
+  const load = (name: keyof typeof slabMips, srgb: boolean) => {
     const t = new THREE.Texture();
     t.flipY = false; t.wrapS = t.wrapT = THREE.RepeatWrapping; t.colorSpace = srgb ? THREE.SRGBColorSpace : THREE.NoColorSpace;
     t.name = `${id} ${name}`;
     // A map that cannot load (offline, or the world built under node for tests and the playtest bot, where there is no document to
     // decode an image into) leaves the material on its plain colour: never an unhandled rejection from inside a prop's load.
-    const ready = loader.loadAsync(`${ROOT}${id}/${name}.jpg`).then(image => { t.image = image.image; t.needsUpdate = true; image.dispose(); },
+    const url = `${ROOT}${id}/${name}.jpg`;
+    const request = distantSlab ? loader.loadAsync(slabMips[name]).catch(() => loader.loadAsync(url)) : loader.loadAsync(url);
+    const ready = request.then(image => {
+      t.image = image.image; t.needsUpdate = true; image.dispose();
+      if (distantSlab && t.image.width === 256) t.userData.detailUrl = url;
+    },
       error => { if (typeof document !== 'undefined') console.warn(`SILENCE: library map ${id}/${name} could not load.`, error); });
     return { t, ready };
   };
   const c = load('color', true), n = load('normal', false), o = load('orm', false);
   e = { map: c.t, normalMap: n.t, orm: o.t, ready: Promise.all([c.ready, n.ready, o.ready]).then(() => undefined) };
-  entries.set(id, e);
+  entries.set(key, e);
   return e;
 }
 
@@ -145,8 +159,14 @@ const ROOM_FRAGMENT = `
     vec3 lampDirection = normalize( ( viewMatrix * vec4( toLamp, 0. ) ).xyz );
     reflectedLight.directDiffuse += lampLit * saturate( dot( normal, lampDirection ) ) * uLampCandela / lampDistance * uLampColour * BRDF_Lambert( material.diffuseColor );
   }`;
+// A GLB may reuse a material across multiple primitives. Library materials also receive
+// the room code when dressed. Installing that code twice redeclares varyings in GLSL.
+// A clone needs its own patch, so the marker cannot live in the copied userData.
+const roomMaterials = new WeakSet<THREE.Material>();
 /** Give a standard material the room's light (see PROP_ROOM); chains any patch it already has. */
 export function patchInterior(material: THREE.MeshStandardMaterial) {
+  if (roomMaterials.has(material)) return;
+  roomMaterials.add(material);
   const before = material.onBeforeCompile, key = material.customProgramCacheKey;
   material.onBeforeCompile = (shader, renderer) => {
     before?.call(material, shader, renderer);
@@ -180,6 +200,7 @@ ${shader.fragmentShader.includes('uLampCandela;') ? '' : 'uniform float uLampCan
 }
 
 function patch(material: THREE.MeshStandardMaterial, vary: number, lampMax: number, grey = 0, shift = 0) {
+  roomMaterials.add(material);
   material.onBeforeCompile = shader => {
     shader.uniforms.uPropVary = { value: vary };
     shader.uniforms.uPropGrey = { value: grey };
@@ -263,7 +284,7 @@ export function doorLeafMaterial(material: THREE.Material, side: number, lamp: b
  * Give every library material under `root` its shared maps and the macro patch. Resolves once the maps are loaded, so a
  * model is never shown with half its textures. Materials without a `lib` are left alone.
  */
-export async function dressProp(root: THREE.Object3D): Promise<void> {
+export async function dressProp(root: THREE.Object3D, slab?: AtlasApp): Promise<AtlasStream | undefined> {
   const found = new Set<THREE.MeshStandardMaterial>();
   root.traverse(o => {
     if (!(o instanceof THREE.Mesh)) return;
@@ -281,12 +302,18 @@ export async function dressProp(root: THREE.Object3D): Promise<void> {
     }
   });
   const waits: Promise<void>[] = [];
+  const bindings: AtlasBinding[] = [];
   for (const m of found) {
-    const e = entry(m.userData.lib as string), strength = Number(m.userData.normal ?? 1);
+    const distantSlab = !!slab && m.userData.lib === 'slab';
+    const e = entry(m.userData.lib as string, distantSlab), strength = Number(m.userData.normal ?? 1);
     // The tint may brighten the scan, which glTF's base colour (clamped to 1) cannot carry: it comes in the extras.
     const tint = m.userData.tint;
     if (Array.isArray(tint) && tint.length === 3) m.color.setRGB(Number(tint[0]), Number(tint[1]), Number(tint[2]), THREE.LinearSRGBColorSpace);
     m.map = e.map; m.normalMap = e.normalMap; m.roughnessMap = e.orm; m.metalnessMap = e.orm;
+    if (distantSlab) for (const slot of ['map','normalMap','roughnessMap','metalnessMap'] as const) {
+      const preview = m[slot];
+      if (preview) bindings.push({ material:m, slot, preview });
+    }
     // glTF normal maps on derivative tangents: GLTFLoader flips y the same way.
     m.normalScale.set(strength, -strength);
     patch(m, Number(m.userData.vary ?? .15), Number(m.userData.lampMax ?? 0), Number(m.userData.grey ?? 0), Number(m.userData.shift ?? 0));
@@ -294,6 +321,20 @@ export async function dressProp(root: THREE.Object3D): Promise<void> {
     waits.push(e.ready);
   }
   await Promise.all(waits);
+  if (!slab) return;
+  const small = bindings.filter(b => b.preview.userData.detailUrl);
+  if (!small.length) return;
+  const urls = new Map(small.map(b => [b.preview.name, b.preview.userData.detailUrl as string]));
+  const sources = new Map<string, Blob>();
+  return createAtlasStream('helipad slab', slab, small, async (name, signal) => {
+    let bytes = sources.get(name);
+    if (!bytes) {
+      const response = await fetch(urls.get(name)!, { signal });
+      if (!response.ok) throw Error('Could not load ' + name + ' (' + response.status + ')');
+      sources.set(name, bytes = await response.blob());
+    }
+    return createImageBitmap(bytes, { colorSpaceConversion:'none', premultiplyAlpha:'none' });
+  });
 }
 
 /** Library entries loaded so far (for the texture-memory audit). */

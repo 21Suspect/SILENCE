@@ -1,4 +1,4 @@
-import plantsWorkerUrl from './far-plants-worker.ts?worker&url';
+import { startWorldWorker } from './start-world-worker';
 import * as THREE from 'three';
 import type { FarShadow } from './far-shadow';
 import { createImpostorAtlas, impostorMaterial, buildImpostors, orderImpostor, mapsLoaded, type ImpostorInstance } from './impostors';
@@ -66,9 +66,7 @@ export function createFarPlants(scene: THREE.Scene, renderer: THREE.WebGLRendere
     start(grid: { heights: Float32Array; n: number; step: number; x0: number }, at: THREE.Vector3) {
       if (worker || disposed) return;
       try {
-        const url = new URL(plantsWorkerUrl, import.meta.url);
-        url.search = typeof location !== 'undefined' ? location.search : '';
-        worker = new Worker(url, { type: 'module' });
+        worker = startWorldWorker('plants');
         worker.onmessage = (event: MessageEvent<{ data: Float32Array; done: boolean }>) => { pending.push(event.data.data); if (event.data.done) { worker?.terminate(); worker = undefined; } };
         const heights = grid.heights.slice();
         worker.postMessage({ heights, n: grid.n, step: grid.step, x0: grid.x0, cx: at.x, cz: at.z }, [heights.buffer]);

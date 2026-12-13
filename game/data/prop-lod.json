@@ -295,40 +295,40 @@
   "url": "/world/lod/minerock.bin",
   "prims": [
    {
-    "vertices": 19136,
-    "indices": 106980
+    "vertices": 22635,
+    "indices": 117444
    }
   ],
   "levels": [
    {
     "error": 0.01,
-    "triangles": 9288,
+    "triangles": 14166,
     "prims": [
      {
       "offset": 0,
-      "count": 27864,
+      "count": 42498,
       "wide": false
      }
     ]
    },
    {
     "error": 0.03,
-    "triangles": 3892,
+    "triangles": 6994,
     "prims": [
      {
-      "offset": 55728,
-      "count": 11676,
+      "offset": 84996,
+      "count": 20982,
       "wide": false
      }
     ]
    },
    {
     "error": 0.1,
-    "triangles": 1960,
+    "triangles": 3366,
     "prims": [
      {
-      "offset": 79080,
-      "count": 5880,
+      "offset": 126960,
+      "count": 10098,
       "wide": false
      }
     ]

@@ -73,6 +73,76 @@ test('a restarted night returns the scanned torch to its bench and clears its li
   assert.equal(torch.pickUp(), true);
 });
 
+test('a shoulder carry moves the owned light just above the eyes and leaves the switch and capture intact', () => {
+  const { torch, camera, group, scene, clicks, look } = make();
+  const glove = scene.getObjectByName('Right glove');
+  torch.update(0,0,false,true);
+  assert.ok(group.visible && !glove.visible && !torch.light.intensity, 'still on the bench before pickup');
+  torch.devEquip();
+  look(new THREE.Vector3(-3,1.8,8),new THREE.Vector3(5,3,-2));
+  torch.update(.01,0,false,true);
+  const forehead = new THREE.Vector3(0,.06,-.035).applyQuaternion(camera.quaternion).add(camera.position);
+  assert.ok(forehead.distanceTo(torch.light.position)<1e-8);
+  assert.ok(!glove.visible && !group.visible && torch.light.intensity>0 && scene.userData.flashlight===torch.light);
+  torch.update(.02,0,true,true);
+  assert.ok(!glove.visible && !group.visible && !torch.light.intensity && !scene.userData.flashlight);
+  torch.update(.03,0);
+  assert.ok(glove.visible && group.visible && torch.light.intensity>0);
+  assert.ok(forehead.distanceTo(torch.light.position)>.25);
+  assert.deepEqual(clicks,['click'], 'changing how the torch is carried never toggles it');
+  torch.toggle();
+  torch.update(.04,0,false,true);
+  assert.ok(!glove.visible && !group.visible && !torch.light.intensity && !scene.userData.flashlight);
+  assert.deepEqual(clicks,['click','click']);
+  torch.dispose();
+});
+
+test('only the right thumb presses on the click and it releases on reset or reduced motion', () => {
+  const { torch, camera, scene, clicks } = make();
+  const glove = scene.getObjectByName('Right glove'), shader = {...THREE.ShaderLib.standard, uniforms:{}};
+  glove.material.onBeforeCompile(shader,{});
+  assert.match(shader.vertexShader,/thumbPad \* uHandPress/);
+  assert.equal(shader.uniforms.uHandPress.value,0);
+  torch.devEquip(); torch.update(0,0);
+  assert.equal(shader.uniforms.uHandPress.value,1);
+  torch.reset();
+  assert.equal(shader.uniforms.uHandPress.value,0);
+  camera.userData.handPose = {reduced:true};
+  torch.devEquip(); torch.update(.01,0);
+  assert.equal(shader.uniforms.uHandPress.value,0);
+  assert.deepEqual(clicks,['click','click']);
+  torch.dispose();
+});
+
+test('capture hides the lamp and unlit ownership lowers it beside the thigh even in reduced motion', () => {
+  const { torch, camera, group, scene, clicks } = make();
+  const glove = scene.getObjectByName('Right glove');
+  camera.userData.handPose = { reduced:true };
+  assert.ok(!glove.visible);
+  torch.devEquip(); torch.update(0,0);
+  assert.ok(glove.visible && group.visible && torch.active);
+  assert.deepEqual(clicks,['click']);
+  const lens = new THREE.Vector3(0,0,-.125).applyQuaternion(group.quaternion).add(group.position);
+  assert.ok(lens.distanceTo(torch.light.position)<1e-8);
+  torch.update(.01,0,true);
+  assert.ok(!group.visible && !glove.visible && !torch.light.intensity);
+  torch.update(.02,0);
+  assert.ok(group.visible && glove.visible);
+  torch.toggle(); torch.update(.03,0);
+  assert.ok(glove.visible && group.visible && !torch.light.intensity);
+  assert.ok(glove.position.x>.27&&glove.position.y<-.65&&camera.userData.handPose.rightBusy);
+  camera.userData.handPose.mounted=true;
+  torch.update(.035,0);
+  assert.ok(!glove.visible&&!group.visible&&!camera.userData.handPose.rightBusy);
+  camera.userData.handPose.mounted=false;
+  assert.deepEqual(clicks,['click','click']);
+  torch.devEquip(); torch.update(.04,0);
+  torch.reset();
+  assert.ok(!glove.visible && group.visible && !camera.userData.handPose.rightBusy);
+  torch.dispose();
+  assert.ok(!scene.getObjectByName('Right glove'));
+});
+
 test('the torch falls off softly up close: its decay names d0, and three.js\'s own falloff takes it as 1/(d2 + d0 2)', () => {
   const before = THREE.ShaderChunk.lights_pars_begin;
   try {

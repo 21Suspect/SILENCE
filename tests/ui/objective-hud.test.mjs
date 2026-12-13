@@ -247,7 +247,7 @@ test('the checklist shows under the title, ticked lines are quieter, and a chang
   assert.equal(root.style.opacity, '1'); assert.equal(hud.title, LISTED.title); assert.deepEqual(hud.lines, LISTED.lines);
   const rows = root.children[0].children.slice(2);
   assert.equal(rows.length, 4, 'four rows, built once');
-  assert.match(rows[1].style.cssText, /color:#77786d/, 'a ticked line is dimmer'); assert.doesNotMatch(rows[0].style.cssText, /#77786d/);
+  assert.match(rows[1].style.cssText, /color:#a7afa6/, 'a ticked line is dimmer'); assert.doesNotMatch(rows[0].style.cssText, /#a7afa6/);
   assert.match(rows[0].style.cssText, /display:block/);
   clear(); advance(1, { text: { ...LISTED, lines: [...LISTED.lines] } });
   assert.equal(writes.length, 0, 'the same words again write nothing');

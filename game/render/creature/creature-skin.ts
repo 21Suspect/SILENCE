@@ -57,7 +57,7 @@ const blankMask = () => { const t = new THREE.DataTexture(new Uint8Array(4), 1, 
 
 const VERTEX = `
   // The bind pose's position and normal (the scans' projection), and its axes in view space through this vertex's skinning.
-  vCreaturePos=position;vCreatureNormal=normal;
+  vCreaturePos=position;vCreatureNormal=normal;vMouthTone=mouthTone;
   #ifdef USE_SKINNING
     mat3 creatureBasis=normalMatrix*mat3(skinMatrix);
   #else
@@ -69,6 +69,7 @@ const FRAGMENT_HEAD = `
   uniform sampler2D creatureMask;uniform sampler2DArray creatureLayerA,creatureLayerB;uniform float creatureLayersOn;
   uniform vec4 creatureTile,creatureRelief,creatureTone,creatureRough,creatureOcclusion;
   varying vec3 vCreaturePos,vCreatureNormal,vCreatureBasisX,vCreatureBasisY,vCreatureBasisZ;
+  varying vec4 vMouthTone;
   ${textureVariationGLSL}
   // One patch read of a layer, its coordinates scaled by k (patches are laid out in BASE units, each layer tiles at its own size).
   vec4 creatureRead(sampler2DArray s,TexturePatch p,float k,float layer){
@@ -111,6 +112,14 @@ const FRAGMENT_MAP = `
   TexturePatch cPX=texturePatch(vec2(cP.z*cS.x,cP.y),1.),cPY=texturePatch(vec2(cP.x*cS.y,cP.z)+vec2(17.3,5.1),1.),
     cPZ=texturePatch(vec2(-cP.x*cS.z,cP.y)+vec2(41.7,23.9),1.);
   vec3 cMask=texture2D(creatureMask,vMapUv).rgb;
+  // The replacement surfaces share the scans with the rest of the sculpt.
+  // The fourth byte distinguishes enamel from tissue and untouched atlas.
+  bool insideMouth=vMouthTone.a>.01;
+  bool enamel=vMouthTone.a>.75;
+  if(insideMouth){
+    cMask=enamel?vec3(0.,0.,1.):vec3(1.,0.,0.);
+    diffuseColor.rgb=vMouthTone.rgb*vMouthTone.rgb;
+  }
   float cNear=creatureLayersOn*(1.-smoothstep(12.,32.,length(vViewPosition)));
   vec3 cDetail=cG;float cLayerRough=0.,cRoughAmount=0.;
   if(cNear>.001){
@@ -141,10 +150,14 @@ const FRAGMENT_MAP = `
 
 const FRAGMENT_ROUGH = `
   #include <roughnessmap_fragment>
+  // The sheltered throat scatters light, the strands and inner lips glisten.
+  if(insideMouth)roughnessFactor=enamel ? .34 : (vMouthTone.a<.36 ? .15 : mix(.27,.58,smoothstep(.5,.71,vMouthTone.a)));
   roughnessFactor=mix(roughnessFactor,cLayerRough,cRoughAmount);`;
 
 const FRAGMENT_NORMAL = `
+  vec3 unbakedNormal=normal;
   #include <normal_fragment_maps>
+  if(insideMouth)normal=unbakedNormal;
   if(cNear>.001){
     // The scans' tilt of the bind-pose normal, carried into view space by this point's skinning, onto the atlas's normal.
     mat3 cB=mat3(vCreatureBasisX,vCreatureBasisY,vCreatureBasisZ);
@@ -166,7 +179,7 @@ export function creatureSkinShader(vertexShader: string, fragmentShader: string)
   fragment = hook(fragment, '#include <normal_fragment_maps>', FRAGMENT_NORMAL);
   const vertex = hook(vertexShader, '#include <skinnormal_vertex>', `#include <skinnormal_vertex>${VERTEX}`);
   return {
-    vertexShader: `varying vec3 vCreaturePos,vCreatureNormal,vCreatureBasisX,vCreatureBasisY,vCreatureBasisZ;\n${vertex}`,
+    vertexShader: `attribute vec4 mouthTone;varying vec4 vMouthTone;varying vec3 vCreaturePos,vCreatureNormal,vCreatureBasisX,vCreatureBasisY,vCreatureBasisZ;\n${vertex}`,
     fragmentShader: fragment,
   };
 }
@@ -177,7 +190,9 @@ export function creatureSkinShader(vertexShader: string, fragmentShader: string)
  */
 export function addCreatureSkin(material: THREE.MeshStandardMaterial) {
   const maskUrl = MASKS[material.name];
-  if (!maskUrl) return () => {};
+  // Headless gait and collision probes still need the real GLB and all of
+  // its joints. TextureLoader builds an <img> and requires a browser.
+  if (!maskUrl || typeof document === 'undefined') return () => {};
   const uniforms = {
     creatureMask: { value: blankMask() as THREE.Texture },
     creatureLayerA: { value: blankArray() as THREE.Texture }, creatureLayerB: { value: blankArray() as THREE.Texture },
@@ -212,7 +227,7 @@ export function addCreatureSkin(material: THREE.MeshStandardMaterial) {
     Object.assign(shader, creatureSkinShader(shader.vertexShader, shader.fragmentShader));
   };
   const key = material.customProgramCacheKey.bind(material);
-  material.customProgramCacheKey = () => `${key()}-silence-creature-skin-v1`;
+  material.customProgramCacheKey = () => `${key()}-silence-creature-skin-v2`;
   material.needsUpdate = true;
   return () => { disposed = true; mask?.dispose(); };
 }

@@ -77,16 +77,23 @@ const cloudShader=`
   uniform sampler2D uCloudNoise;uniform float uCloudTime;uniform vec3 uCloudEye;
   float cloudNoise(vec2 p){vec2 i=floor(p),f=fract(p);f=f*f*(3.-2.*f);return texture2D(uCloudNoise,(i+f+.5)/256.).r;}
   vec2 cloudField(vec3 ray){
-    if(ray.y<=.06)return vec2(0.);
-    vec2 p=(uCloudEye.xz+ray.xz*(max(120.,900.-uCloudEye.y)/max(ray.y,.008))+vec2(uCloudTime*4.2,uCloudTime*1.1))/180.;
+    if(ray.y<=.008)return vec2(0.);
+    // Low coastal stratus. A shallow, curved base prevents high-frequency
+    // noise on the horizon. Two winds pull the ragged edge along the shelf.
+    float incidence=sqrt(ray.y*ray.y+.004);
+    vec2 p=(uCloudEye.xz+ray.xz*(max(120.,740.-uCloudEye.y)/incidence)+vec2(uCloudTime*3.2,uCloudTime*1.1))/260.;
     mat2 spin=mat2(.8,-.6,.6,.8);
+    p.y+=p.x*.22;
+    p.x*=.76;
     // Slowly evolving domain warp breaks up round value-noise islands; fine
     // octaves give the cloud edges torn, translucent wisps instead of blobs.
     p+=vec2(cloudNoise(p*.39+8.7),cloudNoise(p*.43+31.2))*.75;
     float broad=cloudNoise(p),detail=cloudNoise(spin*p*2.03+17.3);
     float field=broad*.51+detail*.25+cloudNoise(spin*p*4.17+vec2(31.7,uCloudTime*.003))*.13+cloudNoise(p*8.61+42.9)*.065+cloudNoise(spin*p*17.3+72.1)*.03+cloudNoise(p*35.1+98.4)*.015;
-    float density=pow(smoothstep(.53,.86,field),1.7)*smoothstep(.06,.22,ray.y);
-    return vec2(density,detail);
+    float shelf=cloudNoise(p*.36+vec2(19.,5.)-uCloudTime*.002);
+    field=mix(field,shelf,.23);
+    float density=smoothstep(.345,.79,field)*smoothstep(.008,.20,ray.y);
+    return vec2(density,detail*.4+field*.6);
   }
   float cloudTransmission(float density){return exp(-density*4.7);}
 `;
@@ -161,11 +168,15 @@ export function createSky(renderer:THREE.WebGLRenderer,scene:THREE.Scene,sun:THR
         // Clouds: lit by the sun as the model colours it (bright fringes towards it) and by the sky's own light from above.
         vec2 cloud=cloudField(ray);float transmission=cloudTransmission(cloud.x);
         float toward=max(dot(ray,sunDirection),0.);
-        float silver=pow(toward,8.)*pow(1.-cloud.x,2.)*2.5+pow(toward,2.)*.35;
-        float body=.35+.55*pow(1.-cloud.x,1.4)+.1*cloud.y;
-        vec3 cloudColor=cloudSun*(body*.6+silver)+cloudSky*(.65+.35*cloud.y);
+        float lining=pow(1.-cloud.x,2.);
+        float silver=pow(toward,11.)*lining*1.55+pow(toward,3.)*.085;
+        float body=.018+.27*lining+.085*(1.-cloud.y);
+        vec3 cloudColor=cloudSun*(body+silver)+cloudSky*mix(vec3(.79,.87,.94),vec3(.31,.41,.49),cloud.x);
         float moonRim=pow(max(dot(ray,moonDirection),0.),12.)*moonRadiance*.05*nightAmount;
         cloudColor+=vec3(.65,.75,1.)*moonRim;
+        // Keep the solar disk behind the clouds and let the sky meet the same
+        // horizon as the ocean. The clear holes have a deep, cool cast.
+        color*=mix(vec3(1.),vec3(.64,.74,.84),smoothstep(.015,.31,ray.y)*(1.-nightAmount));
         color=mix(cloudColor,color,transmission);
         gl_FragColor=vec4(color,1.);
       }`});
@@ -223,7 +234,7 @@ export function createSky(renderer:THREE.WebGLRenderer,scene:THREE.Scene,sun:THR
   // By day both are 0: the user chose the cooler day of before (2026-11-13, the w0 stills) over the warmed one (.5 and .65).
   const SKY_NEUTRAL_DAY=0,SKY_NEUTRAL_NIGHT=.85,ENV_NEUTRAL=0;
   // The day's sky light over the Sky light slider's value (see where the hemisphere light is set).
-  const SKY_DAY_LIFT=1.4;
+  const SKY_DAY_LIFT=1.63;
   const mist=new THREE.Color(),groundBounce=new THREE.Color(),sunColor=new THREE.Color(),skyE=new THREE.Color(),moonSkyE=new THREE.Color(),fog=new THREE.Color();
   const groundTint=new THREE.Color(.82,.9,.62),grade:Grade=gradeFor(1),moonDir=new THREE.Vector3(),keyDirection=new THREE.Vector3(),sampled=new Float64Array(6),sunAzimuth=new THREE.Vector2(1,0);
   const noonSky=skyIrradiance(new THREE.Vector3(0,.8,.6).normalize(),SUN_ILLUMINANCE),noonLuminance=noonSky.r*.2126+noonSky.g*.7152+noonSky.b*.0722;
@@ -283,6 +294,9 @@ export function createSky(renderer:THREE.WebGLRenderer,scene:THREE.Scene,sun:THR
       mist.copy(skyE).multiplyScalar(1/Math.PI).add(groundBounce.copy(skyE).multiplyScalar(.04));
       // The same warm white day and night: the mist used to fade back to the sky's blue below the horizon, and the night read blue.
       mist.lerp(warmMist.copy(WARM_WHITE).multiplyScalar(mist.r*.2126+mist.g*.7152+mist.b*.0722),MIST_NEUTRAL);
+      // Cold air sits in the hollows. At night its lifted blue-green silhouette
+      // separates the legs of a moving Listener from the trunks behind it.
+      mist.r*=.94-darkness*.13;mist.g*=1.02+darkness*.18;mist.b*=1.+darkness*.21;
       // The long-range air takes the sky's true horizon colour (atmosphere.ts), not the mist's whitened one.
       scene.userData.hazeNeutral=0;
       fog.copy(mist);
@@ -294,10 +308,10 @@ export function createSky(renderer:THREE.WebGLRenderer,scene:THREE.Scene,sun:THR
       uniform.moonRadiance.value=.03*THREE.MathUtils.smoothstep(-elevation,-.02,.1);
       // The hour's mist times the weather's: a clear night, a thick one, mist lifting through the morning.
       const weather=mistWeather(gameClock(hours));scene.userData.mistWeather=weather;
-      scene.userData.fogDensity=fogDensityFor(elevation)*LIGHT_TUNING.haze*weather;
+      scene.userData.fogDensity=fogDensityFor(elevation)*LIGHT_TUNING.haze*weather*(.94+.34*THREE.MathUtils.smoothstep(elevation,.1,.58));
       const moonUp=elevation<-.006,moonLight=moonUp?MOON_KEY*THREE.MathUtils.smoothstep(-elevation,0,.15):0;
       if(moonUp){key.copy(direction).negate();sun.color.copy(MOON_COLOUR);sun.intensity=moonLight*LIGHT_TUNING.sun;}
-      else{key.copy(direction);sun.color.copy(sunColor);sun.intensity=SUN_ILLUMINANCE*LIGHT_TUNING.sun;}
+      else{key.copy(direction);sun.color.copy(sunColor);sun.intensity=SUN_ILLUMINANCE*LIGHT_TUNING.sun*(1-.18*THREE.MathUtils.smoothstep(elevation,.1,.52));}
       // The key light's colour with its strength against the sun's in it, as the water and the mist's shafts read it (they scale it
       // by the sun's illuminance): the moon's colour alone, at the sun's strength, lit the night sea a glowing daylight cyan.
       scatter.copy(sun.color).multiplyScalar(moonUp?moonLight/SUN_ILLUMINANCE:1);

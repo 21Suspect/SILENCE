@@ -9,6 +9,7 @@
  * What it does, by what it heard (the grade is the sound's own class from game/sim/noise/noise-scale.ts, not how near it was):
  *   faint     stops, turns its head, drifts that way slowly; ten seconds of silence and it loses interest
  *   loud      calls once, trots to the spot and searches it for 20 s, listening (clicks)
+ *             repeated loud strides close by build to a short charge
  *   veryLoud  (or kept up) runs at twice the player's sprint and stays while it goes on; then searches there
  * A running source (a generator, a pump: brain.source(id, {x, z, loudness}) while it runs, null when it stops) is heard whenever
  * the creature is inside its reach, as a kept-up noise: it runs there and, while it runs, prowls round it in widening rings
@@ -34,12 +35,13 @@ export type Point = { x: number; y?: number; z: number };
  * Something that made a sound, from the objectives' noise stream (footsteps, ladder rungs, the generator...). `sustained`
  * marks a sound that is kept up (the generator's hum, hammering): it counts as very loud whatever its loudness.
  */
-export type NoiseEvent = { loudness: number; source: string; x: number; z: number; sustained?: boolean };
+export type NoiseEvent = { loudness: number; source: string; x: number; z: number; sustained?: boolean; hiker?: string };
 /** A sound that goes on for as long as the thing runs (a generator, a pump, the helicopter): see brain.source. */
 export type RunningSource = { x: number; z: number; loudness: number };
 
 /** What is true about the player this instant. The brain only uses where they are (for breathing and the catch) and the torch. */
 export type PlayerPercept = {
+  hiker?: string;
   x: number; y: number; z: number;
   /** Ground velocity, m/s. */
   vx: number; vz: number;
@@ -67,8 +69,13 @@ export type BrainInput = {
   player: PlayerPercept;
   /** The torch is on, aimed at its head and close enough to dazzle. */
   beamOnIt: boolean;
+  /** Source of the light. The hiker holding the torch may be covering a friend. */
+  beamOrigin?: Point;
   /** Metres from its head and hands to the player's chest; Infinity when there is no body to reach with. */
   reach: number;
+  /** The scene can veto a catch through a solid wall and give a hiker a short reaction window. */
+  clearReach?: boolean;
+  warningSeconds?: number;
   /** The doorways of the buildings (and how open they are), if the host knows them. Without them a siege never forces or reaches in. */
   openings?: readonly Opening[];
 };
@@ -92,6 +99,7 @@ export type BrainEvent =
   | { type: 'clicks' }
   | { type: 'wake'; cause: string }
   | { type: 'sleep' }
+  | { type: 'warning' }
   /** It has the player: the host plays out the grab. */
   | { type: 'strike' }
   /** The torch has pinned it: it begins to slow to a halt and will be held for `seconds` if the beam stays on it. */
@@ -148,6 +156,10 @@ export const CREATURE_TUNING = {
   faintTurn: 1.2, faintSpeed: 1.2, faintArrive: 2,
   /** Seconds with no further sound before it loses interest (design: ten). */
   faintForget: 10,
+  /** After two failed detours the body searches where it could get to. */
+  blockedSeconds: 8,
+  /** After very close breathing falls silent, listen, then try the edge of the clearing. */
+  lostBreathPause: .82, lostBreathSpeed: 2.45,
 
   // --- Loud: call once, trot, search. 4 m/s is more than a walk (1.8) and under a sprint (5.6): a sprinter can still outrun it.
   trotSpeed: 4, trotArrive: 3,
@@ -158,6 +170,8 @@ export const CREATURE_TUNING = {
 
   // --- Very loud or kept up: it runs at runMultiplier x the player's sprint (STAMINA.sprintSpeed, 5.6 -> 11.2).
   runMultiplier: 2, runArrive: 1.5,
+  /** After about 1.2 s of loud steps inside this range it recognises a running stride. */
+  sprintSteps: 5, sprintRange: 24, strideGap: .57, strideCarry: 1.1,
   /** At the source it stays while the sound goes on. The generator hums every 7 s, so quiet this long means it has stopped. */
   stayQuiet: 10,
   /** A running source (brain.source) is steady, so quiet this long at it means it was switched off; and it pulls a creature that is following something else back this often. */
@@ -229,7 +243,7 @@ export const CREATURE_TUNING = {
   /** A short recovery window lets it advance before the beam can pin it again. */
   stunGrace: 1.2,
   /** The step back: seconds and top speed, early in the held phase. */
-  stunBack: .7, stunBackSpeed: .8,
+  stunBack: 1.05, stunBackSpeed: 3.1,
 };
 export type CreatureTuning = typeof CREATURE_TUNING;
 
@@ -307,8 +321,12 @@ export function createCreatureBrain(options: CreatureBrainOptions) {
   // Woken by day: it stays up (responding, then waiting out the quiet) until the lair takes it back.
   let awakeByDay = false;
   let target: Vec2 | undefined, respRank = 0, lastSoundAt = -Infinity, lead: Lead | undefined;
+  let probeAfterBreath: Vec2 | undefined, searchBearing = 0, searchSide = 1;
+  let approach: { goal: Vec2; best: number; since: number } | undefined;
   let turnUntil = 0, searchUntil = 0, nextClicks = 0, pauseUntil = Infinity, roundGoal: Vec2 | undefined, plan: Vec2[] = [], pendingStart: Vec2 | undefined;
-  let perceivedUntil = -Infinity, provokedUntil = -Infinity, breathing = false;
+  let perceivedUntil = -Infinity, provokedUntil = -Infinity, breathing = false, contact = 0;
+  const heardAt = new Map<string, { at: number; x: number; z: number; source: string; steps: number; chaseUntil: number }>();
+  let cause: string | undefined;
   const carry: BrainEvent[] = [];
   const buildings = options.buildings ?? [];
   // A running source is on or off (brain.source); it is heard whenever the creature is inside its reach.
@@ -323,16 +341,18 @@ export function createCreatureBrain(options: CreatureBrainOptions) {
   };
   let siege: Siege | undefined, ticks = 0;
   let siegeIntent: Intent = { speed: 0 };
-  const alerts: { at: Vec2; uncertainty: number }[] = [];
+  const alerts: { at: Vec2; uncertainty: number; call: boolean }[] = [];
   // The stun: its phase and how long it has been in it, how long the held phase lasts this time, when a beam that has
   // left its face lets it go, how many uses have worn it down, and the pace it was slowing from.
   let stunPhase: StunPhase = 'none', stunT = 0, stunHeldFor = 0, stunRelease = Infinity, stunSpent = 0, stunFrom = 0, outOfBeam = 0, beamTime = 0, flinchEnded = -Infinity;
+  let lamp: Point | undefined;
   let last: BrainOutput | undefined, creature = { x: 0, z: 0, yaw: 0 };
   const between = (range: readonly number[]) => range[0] + random() * (range[1] - range[0]);
   const runSpeed = () => tuning.runMultiplier * STAMINA.sprintSpeed;
 
   function setMode(to: BehaviourId, events: BrainEvent[]) {
     if (to === mode) return;
+    approach = undefined;
     if (mode === 'siege') siege = undefined;
     events.push({ type: 'behaviour', from: mode, to }); mode = to; modeAt = now;
   }
@@ -356,17 +376,18 @@ export function createCreatureBrain(options: CreatureBrainOptions) {
    * at least redirectNear away, so a creature standing at its spot still turns to a faint sound close beside it). Idle, it takes
    * up anything. Taking up a loud or louder noise from something less than a response to a loud noise is the one place it calls.
    */
-  function take(pos: Vec2, grade: NoiseGrade, source: string, input: BrainInput, events: BrainEvent[], error: number, call = true) {
+  function take(pos: Vec2, grade: NoiseGrade, source: string, input: BrainInput, events: BrainEvent[], error: number, call = true, charge = false) {
     const rank = RANK[grade], self = input.creature;
     if (engaged() && target && rank < respRank && !(dist(self, pos) < Math.max(dist(self, target), tuning.redirectNear))) return false;
     const a = random() * Math.PI * 2, r = Math.sqrt(random()) * error;
     const loudBefore = mode === 'trot' || mode === 'run' || mode === 'search';
     target = { x: pos.x + Math.sin(a) * r, z: pos.z + Math.cos(a) * r };
+    probeAfterBreath = undefined;
     leadIsSource = sources.has(source);
     respRank = rank; lastSoundAt = now; lead = { x: target.x, z: target.z, source, grade, uncertainty: error, at: now };
     if (!night(input)) awakeByDay = true;
     if (rank === 0) { if (mode !== 'drift') turnUntil = now + tuning.faintTurn; setMode('drift', events); }
-    else setMode(rank === 1 ? 'trot' : 'run', events);
+    else setMode(rank === 1 && !charge ? 'trot' : 'run', events);
     if (rank >= 1 && !loudBefore && call) events.push({ type: 'call' });
     return true;
   }
@@ -378,7 +399,7 @@ export function createCreatureBrain(options: CreatureBrainOptions) {
     breathing = false;
     for (const al of alerts.splice(0)) {
       if (mode === 'asleep') wake('alert', events);
-      if (mode !== 'strike') take(al.at, 'loud', 'alert', input, events, al.uncertainty, false);
+      if (mode !== 'strike') take(al.at, 'loud', 'alert', input, events, al.uncertainty, al.call);
     }
     if (now < provokedUntil && !p.untouchable) {
       if (mode === 'asleep') wake('provoked', events);
@@ -389,9 +410,33 @@ export function createCreatureBrain(options: CreatureBrainOptions) {
     const incoming = queue.splice(0);
     for (const [id, src] of sources) {
       if (!hears(src.loudness, dist(self, src), weather)) { src.inReach = false; continue; }
-      if (engaged() && lead?.source === id && mode !== 'search') { lastSoundAt = now; src.takenAt = now; src.inReach = true; continue; }
+      if (engaged() && lead?.source === id && mode !== 'search') {
+        lastSoundAt = now; src.takenAt = now; src.inReach = true;
+        // The outboard's pulls have the same id as the engine. When it
+        // catches, the one-off lead becomes a machine to prowl around.
+        if (mode !== 'siege' && !leadIsSource) {
+          leadIsSource = true; respRank = RANK.veryLoud;
+          lead = { ...lead, grade: 'veryLoud', at: now };
+          setMode('run', events);
+        }
+        // A running machine can move. Follow only the sound still in earshot.
+        // The pad approach used to leave it circling where the rotor first sounded.
+        if (mode === 'siege' && siege && buildingAt([siege.b], src.x, src.z, -.3)) siege.lastInside = now;
+        else if (dist(src, lead) > 1) {
+          if (mode === 'siege') { incoming.push({ ...src, source: id, sustained: true }); continue; }
+          target = { x: src.x, z: src.z };
+          lead = { ...lead, ...target, at: now };
+          if (mode === 'prowl' && dist(self, target) > tuning.prowlRing[1] + tuning.prowlStart) setMode('run', events);
+        }
+        continue;
+      }
       if (!src.inReach || now - src.takenAt >= tuning.sourceRetake) { src.inReach = true; src.takenAt = now; incoming.push({ loudness: src.loudness, source: id, x: src.x, z: src.z, sustained: true }); }
     }
+    // Resolve simultaneous signals in the same order for every host. The last, strongest audible
+    // lead wins. A new noise on the next tick can still divert a search.
+    if (incoming.length > 1) incoming.sort((a, b) => RANK[noiseGrade(a.loudness, a.sustained)] - RANK[noiseGrade(b.loudness, b.sustained)]
+      || a.loudness - b.loudness || dist(self, b) - dist(self, a) || a.x - b.x || a.z - b.z
+      || (a.source < b.source ? -1 : a.source > b.source ? 1 : 0));
     for (const n of incoming) {
       if (!Number.isFinite(n.x) || !Number.isFinite(n.z)) continue;
       const d = dist(self, n);
@@ -400,9 +445,31 @@ export function createCreatureBrain(options: CreatureBrainOptions) {
       events.push({ type: 'heard', source: n.source, grade, distance: d });
       if (mode === 'asleep') { if (!wakes(n, grade)) continue; wake(grade === 'veryLoud' ? 'very loud noise' : 'loud noise', events); }
       if (mode === 'strike') continue;
-      if (!p.untouchable && dist(n, p) <= tuning.playerNoiseRadius) perceivedUntil = now + tuning.catchWindow;
+      // The sound of a machine, a distraction or the friend next to you is not proof of
+      // your presence. Remember each hiker separately so changing targets cannot transfer a catch.
+      let charge = false;
+      if (!n.sustained && n.source !== 'stone') {
+        if (n.hiker) {
+          // Several loud strides from one runner count as a kept-up sound. Do
+          // not extend hearing range or use the player's actual speed. Leaving
+          // an audible trail costs more than a short dash to break contact.
+          let steps = 0, chaseUntil = -Infinity;
+          if (n.source === 'footstep' && n.loudness > NOISE.crouchStep * 2 && d < tuning.sprintRange) {
+            const last = heardAt.get(n.hiker);
+            const trail = last && now - last.at < tuning.strideGap && dist(last, n) < 4;
+            if (grade === 'loud') steps = trail ? last.steps + Number(now - last.at > .1) : 1;
+            // Stamina running out still leaves two audible steps. Going
+            // quiet or crouching breaks the pattern immediately.
+            chaseUntil = steps >= tuning.sprintSteps ? now + tuning.strideCarry : trail ? last.chaseUntil : -Infinity;
+            charge = now < chaseUntil;
+          }
+          heardAt.set(n.hiker, { at: now, x: n.x, z: n.z, source: n.source, steps, chaseUntil });
+        }
+        else if (!p.untouchable && dist(n, p) <= tuning.playerNoiseRadius) perceivedUntil = now + tuning.catchWindow;
+      }
       const within = buildings.length ? buildingAt(buildings, n.x, n.z, -.3) : undefined;
       if (within) takeInside(within, n, grade, input, events);
+      else if (charge) take(n, 'loud', n.source, input, events, tuning.errorVeryLoud, true, true);
       else take(n, grade, n.source, input, events, grade === 'faint' ? tuning.errorFaint : grade === 'loud' ? tuning.errorLoud : tuning.errorVeryLoud);
     }
     // Close up it hears breathing, a faint noise at the player's exact place, unless the breath is held. Asleep, it does not.
@@ -446,10 +513,10 @@ export function createCreatureBrain(options: CreatureBrainOptions) {
     beginSearch(events);
   }
   /** Whether an open doorway of the besieged building is within reach of the player, with the creature close enough to it to reach in. */
-  function throughOpening(input: BrainInput) {
+  function inReach(p: Vec2, self: Vec2, reach: number, openings?: readonly Opening[]) {
+    if (reach < tuning.grabReach && !(mode === 'siege' && siege && buildingAt([siege.b], p.x, p.z, -.3))) return true;
     if (mode !== 'siege' || !siege) return false;
-    const p = input.player, self = input.creature;
-    for (const o of input.openings ?? []) {
+    for (const o of openings ?? []) {
       if (o.building !== siege.b.id || o.open < tuning.openingOpen) continue;
       if (dist(p, o) <= tuning.openingReach && dist(self, o) <= tuning.openingStrikeFrom) return true;
     }
@@ -575,7 +642,8 @@ export function createCreatureBrain(options: CreatureBrainOptions) {
       case 'run':
         if (target && leadIsSource && dist(self, target) <= tuning.prowlStart && now - lastSoundAt < tuning.sourceStayQuiet) {
           prowlSide = random() < .5 ? -1 : 1; prowlTurnAt = now + between(tuning.prowlTurn); setMode('prowl', events);
-        } else if (target && dist(self, target) <= tuning.runArrive && now - lastSoundAt >= (leadIsSource ? tuning.sourceStayQuiet : tuning.stayQuiet)) beginSearch(events);
+        } else if (target && dist(self, target) <= tuning.runArrive && now - lastSoundAt >=
+          (respRank === 1 ? tuning.strideGap : leadIsSource ? tuning.sourceStayQuiet : tuning.stayQuiet)) beginSearch(events);
         break;
       case 'prowl':
         if (!leadIsSource || now - lastSoundAt >= tuning.sourceStayQuiet) beginSearch(events);
@@ -598,7 +666,35 @@ export function createCreatureBrain(options: CreatureBrainOptions) {
     }
   }
   function beginSearch(events: BrainEvent[]) {
+    if (target) {
+      searchBearing = Math.atan2(creature.x - target.x, creature.z - target.z);
+      searchSide = Math.sin(target.x * .27 + target.z * .13) < 0 ? -1 : 1;
+    }
     searchUntil = now + searchSeconds(day, tuning); nextClicks = now + tuning.clicksFirst; setMode('search', events);
+  }
+
+  /** A body can be moving briskly and still be stuck, for example on a ring of
+   * trunks around a sound. Give navigation time to go around before checking
+   * the accessible side. A new sound, a stun or a change of destination resets it. */
+  function checkProgress(input: BrainInput, events: BrainEvent[]) {
+    const self = input.creature, goal = last?.intent.target;
+    if (self.speed === undefined || !goal || !last?.intent.speed || stunPhase !== 'none' ||
+      (mode !== 'trot' && mode !== 'run' && mode !== 'round' && mode !== 'siege')) {
+      approach = undefined;
+      return;
+    }
+    const d = dist(self, goal);
+    if (d <= (last.intent.arrive ?? 1.2) + .1 || now - lastSoundAt < tuning.keptUp) { approach = undefined; return; }
+    if (!approach || dist(goal, approach.goal) > 3 || d < approach.best - 1) {
+      approach = { goal: { ...goal }, best: d, since: now };
+      return;
+    }
+    if (now - approach.since < tuning.blockedSeconds) return;
+    approach = undefined;
+    if (mode === 'round') { roundGoal = undefined; return; }
+    // As at an abandoned siege, ordinary loud distractions can draw it away again.
+    target = { x: self.x, z: self.z }; respRank = 1; leadIsSource = false;
+    beginSearch(events);
   }
 
   /** What each behaviour asks of the body. */
@@ -606,15 +702,29 @@ export function createCreatureBrain(options: CreatureBrainOptions) {
     const self = input.creature;
     // Looking about: a sweep either side of where it is facing, or, searching, either side of the way to the last thing it heard.
     const sweep = (t: number, base = self.yaw) => { const a = base + Math.sin(t * 1.4) * 1.3; return { x: self.x + Math.sin(a) * 9, z: self.z + Math.cos(a) * 9 }; };
+    const listenAtLead = () => sweep(now - modeAt, lead && dist(self, lead) > 1 ? Math.atan2(lead.x - self.x, lead.z - self.z) : self.yaw);
     switch (mode) {
       case 'asleep': return { intent: { speed: 0 } };
       case 'return': return { intent: { target: lair, speed: tuning.returnSpeed, arrive: tuning.lairArrive * ARRIVE }, gaze: lair };
       case 'wait': return { intent: { speed: 0 }, gaze: sweep(now) };
       case 'round': {
-        if (!roundGoal || pauseUntil !== Infinity) return { intent: { speed: 0 }, gaze: sweep(now) };
+        if (!roundGoal || pauseUntil !== Infinity) return { intent: { speed: 0 }, gaze: roundGoal ? sweep(now) : listenAtLead() };
         return { intent: { target: roundGoal, speed: dist(self, roundGoal) > tuning.roundFar ? tuning.roundFarSpeed : tuning.roundSpeed, arrive: tuning.roundArrive * ARRIVE }, gaze: roundGoal };
       }
-      case 'drift': return { intent: { target, speed: now < turnUntil ? 0 : tuning.faintSpeed, arrive: tuning.faintArrive }, gaze: target };
+      case 'drift': {
+        // Waiting at arm's length for the entire ten-second investigation outlasts
+        // even a full eight-second hold. Once the breathing stops, sweep to one side
+        // of its last position. A new audible footstep or gasp breaks this off.
+        if (target && lead?.source === 'breath' && !breathing && now - lastSoundAt >= tuning.lostBreathPause) {
+          if (!probeAfterBreath) {
+            const bearing = Math.atan2(self.x - target.x, self.z - target.z) + (random() < .5 ? -.86 : .86);
+            probeAfterBreath = { x: target.x + Math.sin(bearing) * 7.5, z: target.z + Math.cos(bearing) * 7.5 };
+            events.push({ type: 'clicks' });
+          }
+          return { intent: { target: probeAfterBreath, speed: tuning.lostBreathSpeed, arrive: 1 }, gaze: probeAfterBreath };
+        }
+        return { intent: { target, speed: now < turnUntil ? 0 : tuning.faintSpeed, arrive: tuning.faintArrive }, gaze: target };
+      }
       case 'trot': return { intent: { target, speed: tuning.trotSpeed, arrive: tuning.trotArrive * ARRIVE }, gaze: target };
       case 'run': return { intent: { target, speed: runSpeed(), arrive: tuning.runArrive * ARRIVE }, gaze: target };
       case 'prowl': {
@@ -625,9 +735,25 @@ export function createCreatureBrain(options: CreatureBrainOptions) {
         const goal = { x: target.x + Math.sin(bearing) * ring, z: target.z + Math.cos(bearing) * ring };
         return { intent: { target: goal, speed: tuning.prowlSpeed, arrive: .5 }, gaze: goal };
       }
-      case 'search':
+      case 'search': {
         if (now >= nextClicks) { events.push({ type: 'clicks' }); nextClicks = now + between(tuning.clicksEvery); }
-        return { intent: { target, speed: 0 }, gaze: sweep(now - modeAt, lead && dist(self, lead) > 1 ? Math.atan2(lead.x - self.x, lead.z - self.z) : self.yaw) };
+        // Keep listening to either side of the sound as the feet change direction.
+        const gaze = listenAtLead();
+        // Pause to listen, then cut across the last sound in widening sweeps. Never read the
+        // player's position to choose a search point. The same sound yields the same search.
+        if (target) {
+          const age = now - modeAt, beat = Math.floor(age / 4.6), within = age % 4.6;
+          if (within > 1.65) {
+            // The first pass opens a gap for a quiet hiker. The next cuts back
+            // across the clearing, making the same hiding spot risky to keep.
+            const angle = searchBearing + searchSide * (1.16 + (beat ? .98 + (beat - 1) * 2.4 : 0));
+            const radius = Math.min(8, 5.2 + beat * .7);
+            const probe = { x: target.x + Math.sin(angle) * radius, z: target.z + Math.cos(angle) * radius };
+            return { intent: { target: probe, speed: 1.95 + .11 * day, arrive: .62 }, gaze };
+          }
+        }
+        return { intent: { target, speed: 0 }, gaze };
+      }
       case 'siege': return { intent: siegeIntent, gaze: lead && { x: lead.x, z: lead.z } };
       default: return { intent: { speed: 0 }, gaze: input.player };
     }
@@ -648,6 +774,7 @@ export function createCreatureBrain(options: CreatureBrainOptions) {
         beamTime += dt;
         if (beamTime >= tuning.stunPin) {
           stunHeldFor = held[Math.min(stunSpent, held.length - 1)];
+          lamp = input.beamOrigin && { ...input.beamOrigin };
           stunSpent = Math.min(stunSpent + 1, held.length - 1);
           stunPhase = 'slowing'; stunT = 0; beamTime = 0; stunRelease = Infinity; stunFrom = input.creature.speed ?? last?.intent.speed ?? 0;
           events.push({ type: 'flinch', seconds: stunHeldFor });
@@ -663,9 +790,9 @@ export function createCreatureBrain(options: CreatureBrainOptions) {
       if (input.beamOnIt) stunRelease = Infinity; else if (stunRelease === Infinity) stunRelease = stunT + tuning.stunRelease;
       if (stunT >= Math.min(stunHeldFor, stunRelease)) {
         events.push({ type: 'stun', phase: 'starting', seconds: stunT });
-        stunPhase = 'starting'; stunT = 0; flinchEnded = now;
+        stunPhase = 'starting'; stunT = 0; lamp = undefined;
       }
-    } else if (stunT >= tuning.stunStart) { stunPhase = 'none'; stunT = 0; beamTime = 0; outOfBeam = 0; events.push({ type: 'stun', phase: 'over' }); }
+    } else if (stunT >= tuning.stunStart) { stunPhase = 'none'; stunT = 0; beamTime = 0; outOfBeam = 0; flinchEnded = now; events.push({ type: 'stun', phase: 'over' }); }
   }
   const easeInOut = (u: number) => { const t = clamp(u, 0, 1); return t * t * (3 - 2 * t); };
   /** What the stun does to the behaviour's intent: an eased stop, a held stand, an eased restart from a walk. */
@@ -673,7 +800,7 @@ export function createCreatureBrain(options: CreatureBrainOptions) {
     const t = tuning;
     if (stunPhase === 'slowing') {
       const u = stunT / t.stunSlow;
-      return { intent: { ...intent, speed: stunFrom * (1 - easeInOut(u)) }, stun: { phase: 'slowing', recoil: easeInOut(u), backstep: 0 } };
+      return { intent: { ...intent, speed: Math.min(intent.speed, stunFrom * (1 - easeInOut(u))) }, stun: { phase: 'slowing', recoil: easeInOut(u), backstep: 0 } };
     }
     if (stunPhase === 'held') {
       const backstep = stunT < t.stunBack ? t.stunBackSpeed * Math.sin(Math.PI * stunT / t.stunBack) : 0;
@@ -686,9 +813,14 @@ export function createCreatureBrain(options: CreatureBrainOptions) {
     return { intent, stun: { phase: 'none', recoil: 0, backstep: 0 } };
   }
 
-  const resetStun = () => { stunPhase = 'none'; stunT = stunHeldFor = stunSpent = stunFrom = outOfBeam = beamTime = 0; stunRelease = Infinity; flinchEnded = -Infinity; };
+  const resetStun = () => { stunPhase = 'none'; stunT = stunHeldFor = stunSpent = stunFrom = outOfBeam = beamTime = 0; stunRelease = Infinity; flinchEnded = -Infinity; lamp = undefined; };
+  function heardHiker(id: string, p: Vec2) {
+    const sound = heardAt.get(id);
+    return !!sound && now < sound.at + tuning.catchWindow && dist(sound, p) <= tuning.playerNoiseRadius;
+  }
   const forget = () => {
     queue.length = 0; alerts.length = 0; lead = undefined; target = undefined; roundGoal = undefined; respRank = 0; perceivedUntil = -Infinity; siege = undefined;
+    contact = 0; heardAt.clear(); approach = undefined; cause = undefined;
     for (const src of sources.values()) src.inReach = false;
     if (engaged()) { mode = 'round'; modeAt = now; }
   };
@@ -696,6 +828,15 @@ export function createCreatureBrain(options: CreatureBrainOptions) {
   return {
     get tuning() { return tuning; },
     get behaviour() { return mode; },
+    inReach,
+    get lastSound() { return lead?.source; },
+    get cause() { return cause; },
+    switchHiker() { perceivedUntil = -Infinity; breathing = false; contact = 0; cause = undefined; },
+    heardHiker,
+    get contact() { return contact > 0; },
+    get pin() { return beamTime / tuning.stunPin; },
+    get lamp() { return lamp; },
+    get stunLeft() { return stunPhase === 'held' ? Math.max(0, Math.min(stunHeldFor, stunRelease) - stunT) : 0; },
     get lair() { return lair && { ...lair }; },
     /**
      * A running source: something that makes a sound for as long as it runs (a generator, a pump, the pad's generator, the helicopter).
@@ -711,31 +852,43 @@ export function createCreatureBrain(options: CreatureBrainOptions) {
     /** The running sources now (id, place, loudness), for logs and tests. */
     sources() { return [...sources].map(([id, v]) => ({ id, x: v.x, z: v.z, loudness: v.loudness })); },
     /** Queue a noise; it is heard (or not) from wherever the creature is on the next tick. */
-    hear(noise: NoiseEvent) { queue.push({ loudness: noise.loudness, source: noise.source, x: noise.x, z: noise.z, sustained: noise.sustained }); if (queue.length > 64) queue.shift(); },
+    hear(noise: NoiseEvent) { queue.push({ ...noise }); if (queue.length > 64) queue.shift(); },
     tick(input: BrainInput): BrainOutput {
       const dt = Math.max(0, Math.min(input.dt, .25)), events: BrainEvent[] = carry.splice(0);
       input = dt === input.dt ? input : { ...input, dt };
       day = clamp(Math.round(input.day ?? 1), 1, 99);
       now += dt; ticks++; creature = { ...input.creature };
+      checkProgress(input, events);
       advance(input, events);
       listen(input, events);
       // A noise may have taken it up or woken it; settle what that means before it moves.
       advance(input, events);
       if (mode !== 'asleep') stun(input, events); else beamTime = 0;
       const p = input.player;
-      const perceives = mode !== 'asleep' && !p.untouchable && (now < provokedUntil || breathing || now < perceivedUntil);
+      for (const [id, point] of heardAt) if (now >= point.at + tuning.catchWindow) heardAt.delete(id);
+      const perceives = mode !== 'asleep' && !p.untouchable && (now < provokedUntil || breathing || now < perceivedUntil || (!!p.hiker && heardHiker(p.hiker, p)));
       // The catch: only a player it perceives right now, in reach, and it is not held by the light.
       // Besieging a building it cannot get its head into: a wall is between it and anyone inside, so only an open doorway lets it reach.
-      const walled = mode === 'siege' && !!siege && !!buildingAt([siege.b], p.x, p.z, -.3);
-      if (perceives && mode !== 'strike' && ((input.reach < tuning.grabReach && !walled) || throughOpening(input)) && !stunning()) { setMode('strike', events); events.push({ type: 'strike' }); }
+      if (perceives && mode !== 'strike' && input.clearReach !== false && !stunning() && inReach(p, input.creature, input.reach, input.openings)) {
+        const delay = input.warningSeconds ?? 0;
+        if (!contact) {
+          // Keep the evidence that actually started this attempt. Its next
+          // lead might be a machine or another hiker trying to distract it.
+          cause = p.hiker && heardHiker(p.hiker, p) ? heardAt.get(p.hiker)?.source : breathing ? 'breath' : undefined;
+          if (delay > 0 && dt > 0) events.push({ type: 'warning' });
+        }
+        contact += dt;
+        if (contact >= delay) { setMode('strike', events); events.push({ type: 'strike' }); }
+      } else { contact = 0; if (mode !== 'strike') cause = undefined; }
       const action = act(input, events), flinching = stunning(), shaped = stunned(action.intent);
       let gaze = action.gaze;
       // Close enough to hear the breath, its face finds it: the breath is at the player's place, which it has heard. Never otherwise.
       if (breathing && mode !== 'strike') gaze = { x: p.x, y: p.y + 1.3, z: p.z };
       if (flinching) {
         // Pinned by the beam: its face turns aside from the light.
-        const ax = input.creature.x - p.x, az = input.creature.z - p.z, l = Math.hypot(ax, az) || 1;
-        gaze = { x: input.creature.x + (-az / l) * 6 + ax / l * 3, y: p.y + 4, z: input.creature.z + (ax / l) * 6 + az / l * 3 };
+        const from = lamp ?? p;
+        const ax = input.creature.x - from.x, az = input.creature.z - from.z, l = Math.hypot(ax, az) || 1;
+        gaze = { x: input.creature.x + (-az / l) * 6 + ax / l * 3, y: lamp?.y !== undefined ? lamp.y + 2.4 : p.y + 4, z: input.creature.z + (ax / l) * 6 + az / l * 3 };
       }
       last = { behaviour: mode, intent: shaped.intent, gaze, events, flinching, stun: shaped.stun, asleep: mode === 'asleep', perceives };
       return last;
@@ -747,15 +900,15 @@ export function createCreatureBrain(options: CreatureBrainOptions) {
     /** The player was taken and woke elsewhere: it forgets what it was following and starts again from nothing. */
     struck() { forget(); resetStun(); provokedUntil = -Infinity; if (mode === 'strike') { mode = 'round'; modeAt = now; } plan = []; started = false; },
     /** The host moved the body (a spawn or relocation): drop the half-finished walk, keep what it knows. */
-    relocated() { roundGoal = undefined; if (mode === 'strike') { mode = 'round'; modeAt = now; started = false; } },
+    relocated() { roundGoal = undefined; approach = undefined; if (mode === 'strike') { mode = 'round'; modeAt = now; started = false; } },
     /** Developer dismiss: break off and forget. */
     dismiss() { provokedUntil = -Infinity; forget(); if (mode === 'strike') { mode = 'round'; modeAt = now; } started = false; },
     /** Everything it was following and the noises it heard, gone. */
     forget,
     /** Developer hunt: it knows exactly where the player is, and runs at them. */
     provoke() { provokedUntil = now + tuning.provokeSeconds; awakeByDay = true; },
-    /** Give it something to investigate (a developer "natural" spawn hands it the player's rough position): a loud noise, no call. */
-    alert(at: Vec2, uncertainty = 8) { alerts.push({ at: { x: at.x, z: at.z }, uncertainty }); },
+    /** The morning search calls out. A developer "natural" spawn starts silently. */
+    alert(at: Vec2, uncertainty = 8, call = false) { alerts.push({ at: { x: at.x, z: at.z }, uncertainty, call }); },
     /** Run a behaviour now, whatever it was doing (hosts and tests). */
     force(id: BehaviourId) {
       if (!BEHAVIOURS.includes(id)) throw new Error(`Unknown creature behaviour "${id}"`);
@@ -765,6 +918,7 @@ export function createCreatureBrain(options: CreatureBrainOptions) {
     },
     /** A new night: everything forgotten (the lair stays). */
     reset() {
+      contact = 0; heardAt.clear(); approach = undefined; cause = undefined;
       queue.length = 0; alerts.length = 0; carry.length = 0; now = 0; mode = 'round'; modeAt = 0; started = false; wasNight = undefined; awakeByDay = false;
       siege = undefined; for (const src of sources.values()) src.inReach = false; leadIsSource = false;
       target = undefined; respRank = 0; lastSoundAt = -Infinity; lead = undefined; turnUntil = searchUntil = nextClicks = 0; pauseUntil = Infinity; roundGoal = undefined; plan = [];

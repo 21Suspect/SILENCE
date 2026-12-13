@@ -24,9 +24,9 @@ const hook = (asset: string, name: string) => new THREE.Vector3(...defs[asset].h
 /** The share of the bike's lean the camera rolls by. */
 export const CAMERA_ROLL = .6;
 /** The eye, from the saddle hook (frame coordinates, m): about 0.72 m above it, a little behind the bars. */
-export const EYE_ABOVE_SADDLE = .72, EYE_FORWARD = .1;
+export const EYE_ABOVE_SADDLE = .72, EYE_FORWARD = .298;
 /** Parked on its stand: leaning right 4 degrees, the bars turned 14 degrees to the left. */
-const PARKED_LEAN = -4 * Math.PI / 180, PARKED_STEER = 14 * Math.PI / 180;
+export const PARKED_LEAN = -4 * Math.PI / 180, PARKED_STEER = 14 * Math.PI / 180;
 
 export type BicycleViewState = {
   mounted: boolean;

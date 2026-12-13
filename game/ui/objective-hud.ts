@@ -45,17 +45,24 @@ export function createObjectiveHud(container: HTMLElement, options: ObjectiveHud
   const verb = touch ? 'Tap' : options.keyName ?? 'O';
   const doc = container.ownerDocument, make = () => doc.createElement('div');
   const el = make(), dayEl = make(), body = make(), title = make(), detail = make(), hint = make();
+  el.className = 'sl-goal'; dayEl.className = 'sl-tape';
   // The checklist under the title: a fixed few rows, shown or hidden as the step needs them, so a frame never builds elements.
-  const rows = Array.from({ length: MAX_LINES }, make), ROW = 'font-size:11px;line-height:1.35;color:#a9a89b;letter-spacing:.04em', DONE = 'color:#77786d';
+  const rows = Array.from({ length: MAX_LINES }, make), ROW = 'font-size:13px;line-height:1.5;color:#e2e4d7;letter-spacing:.02em', DONE = 'color:#a7afa6';
   const rowText = rows.map(() => '');
   const fade = `opacity ${OBJECTIVE_FADE * 1000}ms ease`;
   el.setAttribute('role', 'status'); el.setAttribute('aria-live', 'polite');
   // The prompt's face, a notch smaller. Beneath the pause button's corner (z 4) and every overlay, so a menu or the death card covers it.
   el.style.cssText = `position:absolute;left:max(16px,env(safe-area-inset-left));top:calc(max(14px,env(safe-area-inset-top)) + 22px);max-width:calc(100% - 96px);pointer-events:none;z-index:3;opacity:0;transition:${fade};font:400 13px/1.4 system-ui,sans-serif;letter-spacing:.05em;color:#dcd8c9;text-shadow:0 1px 3px #000,0 0 14px rgba(0,0,0,.75);touch-action:manipulation`;
   // The day sits above the objective in the same corner, a smaller, wider-spaced line that stays when the objective is hidden: the player always knows the day.
-  dayEl.style.cssText = `position:absolute;left:max(16px,env(safe-area-inset-left));top:max(14px,env(safe-area-inset-top));pointer-events:none;z-index:3;opacity:0;transition:${fade};font:400 11px/1.4 system-ui,sans-serif;letter-spacing:.22em;text-transform:uppercase;color:#a9a89b;text-shadow:0 1px 3px #000,0 0 14px rgba(0,0,0,.75)`;
-  detail.style.cssText = 'font-size:12px;color:#a9a89b';
-  hint.style.cssText = `margin-top:5px;font-size:10px;letter-spacing:.14em;color:#8b8c80;opacity:0;transition:${fade}`;
+  dayEl.style.cssText = `position:absolute;left:max(16px,env(safe-area-inset-left));top:max(14px,env(safe-area-inset-top));pointer-events:none;z-index:3;opacity:0;transition:${fade};font:500 clamp(11px,.8vw,15px)/1.4 Consolas,monospace;padding-left:1.3em;letter-spacing:.13em;text-transform:uppercase;color:#e1dfcf;text-shadow:0 1px 3px #000,0 0 14px rgba(0,0,0,.75)`;
+  title.style.cssText = 'font-size:clamp(15px,1vw,20px);line-height:1.55;font-weight:550;letter-spacing:.025em;color:#f4f3e8';
+  detail.style.cssText = 'font-size:clamp(13px,.9vw,18px);color:#e1e3d7;letter-spacing:.015em;text-wrap:pretty';
+  if (touch) {
+    el.style.maxWidth = dayEl.style.maxWidth = 'calc(100% - 155px)';
+    dayEl.style.letterSpacing = '.055em'; dayEl.style.fontSize = '10px';
+    el.style.fontSize = '12px'; el.style.top = 'calc(max(14px,env(safe-area-inset-top)) + 30px)';
+  }
+  hint.style.cssText = `margin-top:6px;font:11px Consolas,monospace;text-transform:uppercase;letter-spacing:.08em;color:#c5c6b8;opacity:0;transition:${fade}`;
   for (const r of rows) { r.style.cssText = `${ROW};display:none`; }
   body.appendChild(title); body.appendChild(detail); for (const r of rows) body.appendChild(r); el.appendChild(body); el.appendChild(hint);
   container.appendChild(el); container.appendChild(dayEl);
@@ -70,12 +77,13 @@ export function createObjectiveHud(container: HTMLElement, options: ObjectiveHud
     // The text that changed under a visible element dipped out last frame; bring it back up.
     if (swap) { swap = false; body.style.transition = `opacity ${SWAP * 1000}ms ease`; body.style.opacity = '1'; }
     if (text) {
-      const next = `${text.title}\n${text.detail ?? ''}\n${(text.lines ?? []).join('\n')}`;
+      const next = `${text.title}\n${(text.lines ?? []).join('\n')}`;
+      const description = text.detail ?? '';
+      if (description !== detail.textContent) detail.textContent = description;
       if (next !== key) {
         const showing = opacity === '1' && key !== '';
         key = next;
         if (text.title !== title.textContent) title.textContent = text.title;
-        if ((text.detail ?? '') !== detail.textContent) detail.textContent = text.detail ?? '';
         const lines = text.lines ?? [];
         rows.forEach((r, i) => {
           const line = lines[i] ?? '';

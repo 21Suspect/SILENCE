@@ -13,6 +13,10 @@ Third-party content retains its own license; the MIT license does not replace it
 - Original creature and sky provenance: `public/creature/attribution.json` and
   `public/sky/attribution.json`.
 - npm dependencies retain the licenses distributed in their respective packages.
+- The compact models use meshoptimizer by Arseny Kapoulkine. The build uses
+  the meshoptimizer encoder and the browser loads the WebAssembly decoder
+  distributed with Three.js. Its [MIT notice](public/meshoptimizer-LICENSE.txt)
+  also ships at `/meshoptimizer-LICENSE.txt` in the built game.
 
 The recording `public/audio/scary sound.mp3` was supplied by Fabian Vinke, who
 confirmed permission to redistribute it with this project on November 10, 2026.

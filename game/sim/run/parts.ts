@@ -28,17 +28,16 @@ export const PARTS: readonly { id: PartId; kind: ItemKind; group: PartGroup }[] 
 
 /** The prop hook each kind of part sits on, where the prop has one (game/data/world-assets.json). Bulbs and a cable have none. */
 export const HOOK_OF: Partial<Record<ItemKind, string>> = { fuse: 'fuse', jerry: 'jerrycan' };
-/** The places a part may lie at: where things are found. Not the cabin, the relay, the bus stop, the tunnels or the notice board. */
-export const PART_SITES: readonly string[] = ['camp', 'chapel', 'mine', 'lookout', 'logstack', 'deerstand', 'well', 'ruin', 'pumphouse', 'shrine', 'graves', 'effigy', 'watertower'];
+/** The relay's own emergency can is in its yard. The roadside shelter can hold the airlift crew's supplies. */
+export const PART_SITES: readonly string[] = ['camp', 'chapel', 'mine', 'lookout', 'logstack', 'deerstand', 'well', 'ruin', 'pumphouse', 'shrine', 'graves', 'effigy', 'watertower', 'hut', 'busstop'];
 
 export type Quarter = 'NE' | 'NW' | 'SW' | 'SE';
 /**
- * The island's middle, for the quarters: the map's z runs from the south coast near -340 to the mountains near 410 and x from
- * about -440 to 440, so the middle is a little north of the origin.
+ * The paper map looks north along -z. The strand is near -340 and the high ground near 410.
  */
 export const ISLAND_CENTER = { x: 0, z: 35 };
 export const quarterOf = (p: { x: number; z: number }, center: { x: number; z: number } = ISLAND_CENTER): Quarter =>
-  p.z >= center.z ? (p.x >= center.x ? 'NE' : 'NW') : (p.x >= center.x ? 'SE' : 'SW');
+  p.z <= center.z ? (p.x >= center.x ? 'NE' : 'NW') : (p.x >= center.x ? 'SE' : 'SW');
 
 /** What the layout needs to know of a place; world-layout's PoiPlacement fits. */
 export type PartsPoi = {
@@ -93,6 +92,37 @@ function groundBeside(poi: PartsPoi, nth: number, random: () => number) {
   return local(poi, f.cx + Math.sin(angle) * reach, f.cz + Math.cos(angle) * reach);
 }
 
+type Draw = { at: PartsPoi; part: (typeof PARTS)[number] }[];
+
+// A radio call and lighting the pad should be two expeditions. Prefer draws that make sense
+// in that order. The fuel can occupies both hands, so give the last walk with it extra weight.
+// Score only a handful of valid draws by distance. The paper map can trace the actual trails
+// later, without building a navigation graph on the loading screen.
+function expeditionCost(draw: Draw, cabin: PartsPoi, hut: PartsPoi, pad: PartsPoi) {
+  const distance = (a: PartsPoi, b: PartsPoi) => Math.hypot(a.x - b.x, a.z - b.z);
+  const sites = (kind: ItemKind) => draw.filter(d => d.part.kind === kind).map(d => d.at);
+  const cans = sites('jerry').sort((a, b) => distance(a, hut) - distance(b, hut));
+  const via = (at: PartsPoi, stops: PartsPoi[], end: PartsPoi) => {
+    let m = 0;
+    while (stops.length) {
+      stops.sort((a, b) => distance(a, at) - distance(b, at));
+      const next = stops.shift()!;
+      m += distance(at, next); at = next;
+    }
+    return m + distance(at, end);
+  };
+  const fuses = sites('fuse');
+  const call = via(cabin, fuses.slice(), hut) + 2.45 * distance(hut, cans[0]);
+  const lights = via(hut, [...sites('bulbs'), ...sites('cable')], cans[1]) + 1.45 * distance(cans[1], pad);
+  // Keep the lair and at least three quarters in play. Reward hooks and distinct fuse
+  // locations so a lucky draw can't reduce a whole search to loose items in one pile.
+  const repeated = 3 - new Set(fuses.map(p => p.id)).size;
+  const repeatedStop = draw.filter(d => d.part.group === 'pad' && fuses.includes(d.at)).length;
+  const fuelAtHut = draw.find(d => d.part.id === 'call-fuel')!.at;
+  return call + lights + Math.abs(call - lights) * .14 + repeated * 400 + repeatedStop * 200 +
+    (cans[0].id === cans[1].id ? 900 : 0) + (fuelAtHut !== cans[0] ? 300 : 0);
+}
+
 export function placeParts(pois: readonly PartsPoi[], opts: PlacePartsOptions): PartsLayout {
   const hooks = opts.hooks ?? ASSET_HOOKS, sites = opts.sites ?? PART_SITES, center = opts.center ?? ISLAND_CENTER;
   const lair = pois.find(p => p.id === opts.lairId);
@@ -100,21 +130,46 @@ export function placeParts(pois: readonly PartsPoi[], opts: PlacePartsOptions): 
   if (!candidates.length) throw new Error('placeParts: no places to put parts at');
   const hookedFor = (poi: PartsPoi, kind: ItemKind) => { const name = HOOK_OF[kind]; return name !== undefined && (hooks[poi.asset] ?? []).includes(name); };
 
-  type Draw = { at: PartsPoi; part: (typeof PARTS)[number] }[];
-  let best: Draw = [], bestQuarters = -1;
+  const cabin = pois.find(p => p.id === 'cabin'), hut = pois.find(p => p.id === 'relay-hut'), pad = pois.find(p => p.id === 'landing-pad');
+  const staged = cabin && hut && pad;
+  // Prefer stores on the same side of the water as the receiving station. A few
+  // hundred metres across the lake can mean a kilometre via the bridge or ford.
+  const bridge = pois.find(p => p.id === 'road-bridge');
+  const supply = (p: PartsPoi, end: PartsPoi) => {
+    const crossing = bridge && (p.x - bridge.x) * (end.x - bridge.x) < 0;
+    const d = Math.hypot(p.x - end.x, p.z - end.z);
+    return (crossing ? .065 : 1) / (1 + d / 120) ** 3;
+  };
+  const mast = pois.find(p => p.id === 'relay-mast');
+  const reserve = mast && hut && staged && candidates.includes(hut) ? hut : undefined;
+  const padStores = new Map(candidates.map(p => [p, pad ? supply(p, pad) : 1]));
+  let best: Draw = [], bestQuarters = -1, cost = Infinity, tried = 0;
   for (let attempt = 0; attempt < TRIES; attempt++) {
     const random = rng(opts.seed * 1000 + attempt);
     const order = PARTS.map(p => ({ p, k: random() })).sort((x, y) => x.k - y.k).map(x => x.p);
+    // Visit the lair while looking for a fuse, when it is still possible to travel quietly.
+    if (staged) {
+      const i = order.findIndex(p => p.kind === 'fuse');
+      [order[0], order[i]] = [order[i], order[0]];
+    }
     const draw: Draw = [], held = new Map<string, number>(), hookTaken = new Set<string>();
     for (const [i, part] of order.entries()) {
       // The first part drawn goes to the lair; the rest are weighted towards places with a hook for them.
       let pick: PartsPoi | undefined = i === 0 ? lair : undefined;
+      if (!pick && part.id === 'call-fuel') pick = reserve;
       if (!pick) {
-        const open = candidates.filter(c => (held.get(c.id) ?? 0) < MAX_PER_PLACE);
-        const weight = (c: PartsPoi) => hookedFor(c, part.kind) && !hookTaken.has(`${c.id}:${HOOK_OF[part.kind]}`) ? 4 : 1;
-        const total = open.reduce((s, c) => s + weight(c), 0);
+        const open = candidates.filter(c => c !== reserve && (part.group === 'pad' || c.asset !== 'busstop') && (held.get(c.id) ?? 0) < MAX_PER_PLACE);
+        const weight = (c: PartsPoi) => {
+          const hook = hookedFor(c, part.kind) && !hookTaken.has(`${c.id}:${HOOK_OF[part.kind]}`);
+          if (!staged) return hook ? 4 : 1;
+          if (part.kind === 'fuse') return hook ? 12 : 1;
+          const free = held.has(c.id) ? .18 : 1;
+          return free * padStores.get(c)!;
+        };
+        const weights = open.map(weight);
+        const total = weights.reduce((s, n) => s + n, 0);
         let roll = random() * total;
-        pick = open.find(c => (roll -= weight(c)) < 0) ?? open[open.length - 1];
+        pick = open.find((_, j) => (roll -= weights[j]) < 0) ?? open[open.length - 1];
       }
       if (!pick) break;
       held.set(pick.id, (held.get(pick.id) ?? 0) + 1);
@@ -122,9 +177,12 @@ export function placeParts(pois: readonly PartsPoi[], opts: PlacePartsOptions): 
       draw.push({ at: pick, part });
     }
     if (draw.length < PARTS.length) continue;
-    const quarters = new Set(draw.map(d => quarterOf(d.at, center))).size;
-    if (quarters > bestQuarters) { best = draw; bestQuarters = quarters; }
-    if (quarters >= QUARTERS_WANTED) break;
+    const quarters = Math.min(QUARTERS_WANTED, new Set(draw.map(d => quarterOf(d.at, center))).size);
+    if (quarters < bestQuarters) continue;
+    const value = cabin && hut && pad ? expeditionCost(draw, cabin, hut, pad) -
+      120 * draw.filter(d => d.part.kind === 'fuse' && hookedFor(d.at, d.part.kind)).length : 0;
+    if (quarters > bestQuarters || value < cost) { best = draw; bestQuarters = quarters; cost = value; }
+    if (quarters >= QUARTERS_WANTED && (++tried >= 12 || !cabin || !hut || !pad)) break;
   }
 
   // Parts keep their own order in the output, not the draw's; the hook goes to the first of its kind to claim it.
@@ -135,7 +193,7 @@ export function placeParts(pois: readonly PartsPoi[], opts: PlacePartsOptions): 
     const hook = hookedFor(at, part.kind) && !used.has(slot) ? name : undefined;
     if (hook) used.add(slot);
     const nth = onGround.get(at.id) ?? 0;
-    const ground = hook ? undefined : groundBeside(at, nth, random);
+    const ground = hook ? undefined : at === reserve && mast ? local(mast, 0, 3.8) : groundBeside(at, nth, random);
     if (!hook) onGround.set(at.id, nth + 1);
     return { part: part.id, kind: part.kind, group: part.group, poiId: at.id, asset: at.asset, ...(hook ? { hook } : {}), ...(ground ? { ground } : {}), quarter: quarterOf(at, center), inLair: at.id === opts.lairId };
   });

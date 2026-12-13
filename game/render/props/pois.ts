@@ -2,6 +2,7 @@ import * as THREE from 'three';
 import { farShadowGLSL, type FarShadow } from '../world/far-shadow';
 import { createMeshSurface } from '../world/surface-support';
 import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js';
+import { readModel } from '../gpu/model-loader';
 import type { SolidCollider } from '../../sim/world/collision';
 import * as layout from '../../sim/world/world-layout';
 import type { PoiFootprint, PoiPlacement } from '../../sim/world/world-layout';
@@ -12,6 +13,7 @@ import type { DoorSpec } from './doors';
 import type { GpuWarmup } from '../gpu/gpu-warmup';
 import { perfOn } from '../../core/perf-flags';
 import { dressProp } from './prop-materials';
+import { canStreamAtlas, loadDistantProp, type AtlasStream } from './prop-textures';
 import propLods from '../../data/prop-lod.json';
 
 /** Model-local footprint (Y up, metres, Y=0 is the ground), as written by the Blender export. */
@@ -262,6 +264,7 @@ type Model = {
   prims: { mesh: THREE.InstancedMesh; levels: THREE.InstancedMesh[]; rel: THREE.Matrix4 }[];
   /** True while the GPU warm-up (game/render/gpu/gpu-warmup.ts) is still bringing this model's textures in; nothing of it is drawn until then. */
   warming?: boolean;
+  atlas?: AtlasStream;
   /** Settles once `warming` has ended (undefined without the warm-up). */
   ready?: Promise<void>;
   /** Its whole meshes' geometries in load order, and per level the same with fewer triangles (the same vertex buffers). */
@@ -378,12 +381,15 @@ export function createPois(scene: THREE.Scene, heightAt: (x: number, z: number) 
     levels(model, meshes, lodData);
     // Its materials dissolve over the last quarter of its farthest placement's distance (fadeMaterial).
     {
-      const end = Math.max(...model.entries.map(e => e.draw + radiusOf(e))), fade = { value: new THREE.Vector2(end * .75, end) }, done = new Set<THREE.Material>();
+      const end = model.entries.length ? Math.max(...model.entries.map(e => e.draw + radiusOf(e))) : ISLAND_RANGE;
+      const fade = { value: new THREE.Vector2(end * .75, end) }, done = new Set<THREE.Material>();
       for (const mesh of meshes) for (const m of Array.isArray(mesh.material) ? mesh.material : [mesh.material]) if (!done.has(m)) { done.add(m); fadeMaterial(m, fade, options.farShadow); }
     }
     // Shared geometry, lazy triangle grids: precise supports without per-frame raycasts.
+    let supportsChanged = false;
     for (const e of model.entries) {
       if (!e.colliders.some(c => c.tag === 'rock') && !['cabin','chapel','hut'].includes(model.name)) continue;
+      supportsChanged = true;
       const surfaces = meshes.map(mesh => createMeshSurface(mesh.geometry, new THREE.Matrix4().multiplyMatrices(e.matrix, new THREE.Matrix4().multiplyMatrices(inverse, mesh.matrixWorld))));
       const surface = (x:number,z:number) => { let y=-Infinity; for(const sample of surfaces)y=Math.max(y,sample(x,z)??-Infinity); return Number.isFinite(y)?y:undefined; };
       for(const c of e.colliders)if(c.tag==='rock')c.surfaceHeight=surface;
@@ -419,7 +425,9 @@ export function createPois(scene: THREE.Scene, heightAt: (x: number, z: number) 
       object.updateMatrixWorld(true);
       if (model.lods) { const list: THREE.Mesh[] = []; object.traverse(o => { if (o instanceof THREE.Mesh && !(o as THREE.SkinnedMesh).isSkinnedMesh) list.push(o); }); e.lodMeshes = list; e.lod = -1; }
     }
-    commit();
+    // Hooks and collision already came from the manifest. Only the few models that added
+    // a walkable surface need to rebuild the island's collision list after their GLB arrives.
+    if (supportsChanged || !perfOn('staticColliders')) commit();
     model.repack = true; dirty = true;
     // Ask for the textures and shader programs to be built a little at a time, now, instead of all in the frame the model is first drawn.
     const warm = perfOn('streamWarmup') ? scene.userData.gpuWarmup as GpuWarmup | undefined : undefined;
@@ -436,19 +444,38 @@ export function createPois(scene: THREE.Scene, heightAt: (x: number, z: number) 
     }
   }
 
+  const distanceToModel = (m: Model, x: number, z: number) => {
+    let d = Infinity;
+    for (const e of m.entries) d = Math.min(d, Math.hypot(e.p.x - x, e.p.z - z) - radiusOf(e) * (e.p.scale ?? 1));
+    return d;
+  };
   function begin(model: Model) {
     model.status = 'loading';
     const fail = (error: unknown) => { model.status = 'failed'; warnOnce(`load:${model.name}`, `"${model.name}" could not load (${model.def.url}); its colliders stay.${error instanceof Error ? ` ${error.message}` : ''}`); };
     let request: Promise<{ scene: THREE.Object3D }>;
-    try { request = options.load ? options.load(model.def.url) : (loader ??= new GLTFLoader()).loadAsync(model.def.url); } catch (error) { request = Promise.reject(error); }
+    const { gpuWarmup, limitLod } = scene.userData;
+    const distant = !options.load && perfOn('atlasStreaming') && perfOn('streamWarmup') && gpuWarmup && limitLod &&
+      typeof createImageBitmap === 'function' && (canStreamAtlas(model.name) || (model.name === 'helipad' && perfOn('slabDelivery'))) &&
+      distanceToModel(model, lastX, lastZ) > 120 ? { gpuWarmup, limitLod } : undefined;
+    const register = (atlas: AtlasStream) => { if (disposed) atlas.dispose(); else model.atlas = atlas; };
+    try {
+      if (options.load) request = options.load(model.def.url);
+      else if (distant && canStreamAtlas(model.name)) request = loadDistantProp(model.def.url, model.name, distant, register);
+      else request = new Promise((resolve,reject)=>readModel(loader ??= new GLTFLoader(),model.def.url,resolve,reject));
+    } catch (error) { request = Promise.reject(error); }
     // `done` settles when the model can be shown: loaded, and (when the GPU warm-up is on) its textures built.
     // Library-textured props (tiled.py) get their shared maps before anything is shown or warmed.
     // Its mesh levels come with it (a small file of index lists); a level file that cannot load leaves the prop whole.
     const lod = lodTable[model.name], levels = lod ? fetch(lod.url).then(r => r.ok ? r.arrayBuffer() : undefined).catch(() => undefined) : Promise.resolve(undefined);
-    model.done = request.then(async gltf => { await dressProp(gltf.scene); finish(model, gltf, await levels); await model.ready; return model.scene; }).catch(error => { fail(error); return undefined; });
+    model.done = request.then(async gltf => {
+      const slab = await dressProp(gltf.scene, model.name === 'helipad' ? distant : undefined);
+      if (slab) register(slab);
+      finish(model, gltf, await levels); await model.ready; return model.scene;
+    }).catch(error => { fail(error); return undefined; });
   }
 
   const tmp = new THREE.Matrix4();
+  let previousAngle = -1, previousLod = false, streaming = false;
   function repack(model: Model, x: number, z: number) {
     let changed = false;
     const lods = model.lods ?? [], counts = new Array(lods.length + 1).fill(0), angle = options.pixelAngle && perfOn('propLod') ? options.pixelAngle() : 0;
@@ -482,10 +509,18 @@ export function createPois(scene: THREE.Scene, heightAt: (x: number, z: number) 
     update(player: THREE.Vector3) {
       updated = true;
       let changed = dirty; dirty = false;
-      const x = player.x, z = player.z, angle = options.pixelAngle?.() ?? 0; lastX = x; lastZ = z;
+      const x = player.x, z = player.z, angle = options.pixelAngle?.() ?? 0, lod = perfOn('propLod');
+      if (!changed && !streaming && x === lastX && z === lastZ && angle === previousAngle && lod === previousLod && perfOn('stillProps')) return false;
+      streaming = false;
+      const now = performance.now();
+      lastX = x; lastZ = z; previousAngle = angle; previousLod = lod;
       for (const model of models.values()) {
         if (model.status === 'idle' && model.entries.some(e => within(e, x, z, LOAD_MARGIN))) begin(model);
         if (model.status !== 'ready') continue;
+        if (model.atlas && !model.warming) {
+          model.atlas.update(distanceToModel(model, x, z), now);
+          if (model.atlas.busy) streaming = true;
+        }
         for (const e of model.entries) {
           if (e.scatter || !e.object) continue;
           // Hysteresis, as with distantProps in terrain.ts: no flicker (and no shadow churn) on the boundary.
@@ -494,7 +529,7 @@ export function createPois(scene: THREE.Scene, heightAt: (x: number, z: number) 
         }
         if (model.prims.length && (model.repack || Math.hypot(x - model.scatterX, z - model.scatterZ) > SCATTER_STEP) && repack(model, x, z)) changed = true;
         // (perf A/B: with 'propLod' off every prop goes back to whole.)
-        if (model.lods && angle > 0) chooseLevels(model, x, z, perfOn('propLod') ? angle : 1e-12);
+        if (model.lods && angle > 0) chooseLevels(model, x, z, lod ? angle : 1e-12);
       }
       return changed;
     },
@@ -534,7 +569,7 @@ export function createPois(scene: THREE.Scene, heightAt: (x: number, z: number) 
       e.enabled = enabled; commit();
     },
     /** True once the first update has started every load that is in range and none is still in flight. */
-    ready() { if (!updated) return false; for (const m of models.values()) if (m.status === 'loading') return false; return true; },
+    ready() { if (!updated || streaming) return false; for (const m of models.values()) if (m.status === 'loading') return false; return true; },
     stats() {
       const count = (status: Model['status']) => [...models.values()].filter(m => m.status === status).length;
       return { placements: entries.size, models: models.size, loading: count('loading'), loaded: count('ready'), failed: count('failed'),
@@ -542,6 +577,7 @@ export function createPois(scene: THREE.Scene, heightAt: (x: number, z: number) 
     },
     dispose() {
       disposed = true; scene.remove(root); collisions?.replace('pois', []);
+      for (const model of models.values()) model.atlas?.dispose();
       for (const m of models.values()) { for (const prim of m.prims) { prim.mesh.dispose(); for (const l of prim.levels) l.dispose(); } if (m.scene) disposeTree(m.scene); for (const l of m.lods ?? []) for (const g of l.geometries) g.dispose(); }
       propDepth.dispose(); models.clear(); entries.clear();
     },

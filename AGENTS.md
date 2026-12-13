@@ -29,6 +29,17 @@ public/world/cabin.glb and game/data/world-assets.json; commit both together), t
 `node tools/assets/prop-lod.mjs cabin` (writes public/world/lod/cabin.bin and game/data/prop-lod.json; a stale level file is
 ignored with a warning and the prop drawn whole).
 
+For a non-tiled prop with a 4096 px baked albedo, run `node tools/assets/prop-previews.mjs chapel` after rebuilding its GLB
+(replace `chapel` with the prop name). This optional asset step uses ImageMagick 7 with WebP support. Commit the three
+`assets/world-v2/previews/atlas_<prop>_*.webp` files and `game/data/prop-previews.json` with the source GLB. Normal builds and
+development servers use those files directly with no image tools installed. Vite checks the source fingerprint and assembles
+the distant GLB from the original mesh buffers. A stale preview falls back to the original GLB. The game retrieves the original
+textures on approach. Compare against browser-side resizing with `?perf-off=atlasDelivery`.
+
+The helipad's tiled slab uses a separate 256 px preview. After repacking `public/world/materials/slab`, run
+`node tools/assets/slab-previews.mjs` with ImageMagick 7. Commit `assets/world-v2/previews/slab.json` and the three
+`slab_*.webp` files alongside the changed JPGs. Use `?perf-off=slabDelivery` to compare with the full textures at startup.
+
 Buildings rebuilt for detail use the tiled pipeline (`Model(..., tiled=True)`, tools/assets/world-v2/tiled.py): shared CC0
 scans in public/world/materials (`python3 tools/assets/world-v2/library.py fetch` then `pack`) at 900 to 2000 texels per
 metre, plus a small baked macro map per prop (occlusion with sky openness, moss, grime, tone); the game hangs the shared maps

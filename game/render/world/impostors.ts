@@ -213,8 +213,9 @@ export type ImpostorLook = {
 
 /** The impostors' material for one look; instances carry iPos, iShape (yaw, height, width, model), iTint, horizonA/B. */
 export function impostorMaterial(atlas: ImpostorAtlas, scene: THREE.Scene, eye: { value: THREE.Vector3 }, look: ImpostorLook, farShadow?: FarShadow, key = '') {
-  const { count, width, height } = atlas, [near, far] = look.fadeIn, out = look.fadeOut ?? [1e5, 1.1e5];
+  const { count } = atlas, [near, far] = look.fadeIn, out = look.fadeOut ?? [1e5, 1.1e5];
   const tint = look.tint ?? [1, 1, 1], cut = look.cut ?? .5, stand = look.standShade ?? 0, sky = look.sky ?? 1;
+  const treeDither = key === 'tree' && perfOn('treeDither'), earlyFade = perfOn('foliageAlphaFirst');
   const material = new THREE.MeshStandardMaterial({ color: 0xffffff, roughness: .9, metalness: 0, alphaToCoverage: true });
   material.onBeforeCompile = shader => {
     shader.uniforms.uAlbedo = { value: atlas.albedo.texture }; shader.uniforms.uNormals = { value: atlas.normals.texture };
@@ -246,8 +247,16 @@ export function impostorMaterial(atlas: ImpostorAtlas, scene: THREE.Scene, eye: 
       .replace('#include <begin_vertex>', 'vec3 transformed=ffWorld;');
     shader.fragmentShader = `uniform sampler2D uAlbedo,uNormals;uniform vec3 uSunDirection;varying vec2 vAtlasA,vAtlasB,vFade,vToEye,vCell,vViews;varying float vBlend,vYaw,vUp,vDepthScale,vRow,vReachW;varying vec3 vFFWorld,vTintI;\n${horizonGLSL}\n${farShadow ? farShadowGLSL : 'float farShadow(vec3 p,float b){return 1.;}'}\n${lodDitherGLSL}
       vec3 ffNormal,ffPoint;float ffLen=1.;
-      // The same gradient noise as the hand-over dither, moved by a few pixels so the two decisions are not the same one.
-      float ffRound(){return fract(52.9829189*fract(dot(floor(gl_FragCoord.xy)+vec2(17.,43.),vec2(.06711056,.00583715))));}
+      // Round partial samples independently through the stand. With the same pattern on every layer a bright sky shows
+      // through all the trees at once in diagonal rows. The model and yaw are stable even when the atlas view changes.
+      float ffRound(){
+        vec2 p=floor(gl_FragCoord.xy);
+        ${treeDither ? `float seed=fract(vYaw*.159154943+vRow*.618033989);
+        if(seed>.5)p=p.yx;
+        p.x*=(seed<.25||seed>.75)?-1.:1.;
+        return fract(52.9829189*fract(dot(p,vec2(.06711056,.00583715)))+seed*4.);` :
+          'return fract(52.9829189*fract(dot(p+vec2(17.,43.),vec2(.06711056,.00583715))));'}
+      }
       vec2 ffAt(float k,vec2 c){return (vec2(k,vRow)+c)/vec2(${IMPOSTOR_VIEWS}.,${count}.);}
       // Where the eye's ray through this pixel meets the model as view k photographed it, turned turn radians from the eye: a
       // point x across and t towards the eye sits at x cos(turn) - t sin(turn) across view k. Its depth is read from the view
@@ -260,7 +269,10 @@ export function impostorMaterial(atlas: ImpostorAtlas, scene: THREE.Scene, eye: 
       }\n${shader.fragmentShader}`
       .replace('#include <map_fragment>', `{
         // Between two views the two are blended, cover and colour (a per-pixel choice between them read as noise over every model).
-        vec2 gx=dFdx(vAtlasA),gy=dFdy(vAtlasA),uvA=ffView(vViews.x,-vBlend*${(2 * Math.PI / IMPOSTOR_VIEWS).toFixed(6)},gx,gy),uvB=ffView(vViews.y,(1.-vBlend)*${(2 * Math.PI / IMPOSTOR_VIEWS).toFixed(6)},gx,gy);
+        vec2 gx=dFdx(vAtlasA),gy=dFdy(vAtlasA);
+        // Keep the hand-over identical to the near model. After taking derivatives, a rejected pixel needs no atlas reads.
+        ${earlyFade ? 'if(lodFadeDiscard(vFade.x,vFade.y))discard;' : ''}
+        vec2 uvA=ffView(vViews.x,-vBlend*${(2 * Math.PI / IMPOSTOR_VIEWS).toFixed(6)},gx,gy),uvB=ffView(vViews.y,(1.-vBlend)*${(2 * Math.PI / IMPOSTOR_VIEWS).toFixed(6)},gx,gy);
         vec4 a0=textureGrad(uAlbedo,uvA,gx,gy),a1=textureGrad(uAlbedo,uvB,gx,gy);
         // The cover is the true fraction of each texel the model fills, and a texel is about a pixel where impostors stand in: it
         // goes to the multisampled target as coverage (alpha to coverage), as the streamed crowns' sub-pixel sprays cover part of
@@ -272,7 +284,7 @@ export function impostorMaterial(atlas: ImpostorAtlas, scene: THREE.Scene, eye: 
         // of a pixel was always rounded away, and far stands seen from above against the ground vanished in whole bands, where
         // the streamed trees' sub-pixel sprays still hit their share of a pixel's samples.
         float cover=mix(a0.a,a1.a,vBlend),samples=floor(cover*4.+ffRound());
-        if(samples<=0.||lodFadeDiscard(vFade.x,vFade.y))discard;
+        if(samples<=0.${earlyFade ? '' : '||lodFadeDiscard(vFade.x,vFade.y)'})discard;
         diffuseColor.a=min(samples*.25,1.);
         float w1=a1.a*vBlend,w0=a0.a*(1.-vBlend);
         diffuseColor.rgb*=(a0.rgb*w0+a1.rgb*w1)/max(w0+w1,1e-3)*vec3(${tint.map(v => v.toFixed(3)).join(',')})*vTintI;
@@ -298,7 +310,7 @@ export function impostorMaterial(atlas: ImpostorAtlas, scene: THREE.Scene, eye: 
       .replace('#include <lights_fragment_end>', `#include <lights_fragment_end>
         {float sh=horizonShadow(normalize(uSunDirection))*farShadow(ffPoint,1.2),sky=horizonSky()*${sky.toFixed(3)};reflectedLight.directDiffuse*=sh;reflectedLight.directSpecular*=sh;reflectedLight.indirectDiffuse*=sky;reflectedLight.indirectSpecular*=sky;}`);
   };
-  material.customProgramCacheKey = () => `silence-impostor-v6-${key}-${near}-${far}-${out[0]}-${tint.join(',')}-${cut}-${stand}-${sky}-${look.translucent ?? 0}-${!!farShadow}-${count}-${!!look.instanceFade}`;
+  material.customProgramCacheKey = () => `silence-impostor-v7-${key}-${treeDither}-${earlyFade}-${near}-${far}-${out[0]}-${tint.join(',')}-${cut}-${stand}-${sky}-${look.translucent ?? 0}-${!!farShadow}-${count}-${!!look.instanceFade}`;
   return material;
 }
 
@@ -312,13 +324,23 @@ export function orderImpostor(mesh: THREE.Mesh, d: number) {
   mesh.renderOrder = perfOn('impostorOrder') ? 1 + Math.min(d, 9000) * 1e-4 : 1;
 }
 
-/** Its cast into the island-wide shadow: the impostor turned to the sun, cut by the same cover as on screen. */
-export function impostorCasterMaterial(atlas: ImpostorAtlas, sun: { value: THREE.Vector3 }) {
+/** Only extra, distant-only vegetation fades its shadow. The island trees have real trunks at close range. */
+export function impostorCasterMaterial(atlas: ImpostorAtlas, sun: { value: THREE.Vector3 },
+  fade?: { eye: THREE.Vector3; band: readonly [number, number] }) {
   const { count } = atlas;
+  const band = fade ? new THREE.Vector2(fade.band[0] ** 2, fade.band[1] ** 2) : new THREE.Vector2();
   return new THREE.ShaderMaterial({
-    uniforms: { uAlbedo: { value: atlas.albedo.texture }, uFrames: { value: atlas.frames }, uSun: sun },
+    uniforms: { uAlbedo: { value: atlas.albedo.texture }, uFrames: { value: atlas.frames }, uSun: sun,
+      uCasterBand: { value: band }, uCasterEye: { value: fade?.eye ?? UP } },
     vertexShader: `attribute vec3 iPos;attribute vec4 iShape;uniform vec4 uFrames[${count}];uniform vec3 uSun;varying vec2 vAtlasA,vAtlasB;varying float vBlend;
+      uniform vec3 uCasterEye;uniform vec2 uCasterBand;varying float vPresence;
       void main(){
+        vPresence=1.;
+        if(uCasterBand.y>0.){
+          vec2 offset=iPos.xz-uCasterEye.xz;
+          vPresence=smoothstep(uCasterBand.x,uCasterBand.y,dot(offset,offset));
+          if(vPresence<=0.){gl_Position=vec4(2.,2.,2.,1.);return;}
+        }
         vec2 toSun=normalize(uSun.xz+vec2(1e-4,0.));vec3 bbRight=vec3(toSun.y,0.,-toSun.x);vec4 frame=uFrames[int(iShape.w+.5)];
         float cy=cos(iShape.x),sy=sin(iShape.x);vec2 inModel=vec2(toSun.x*cy-toSun.y*sy,toSun.x*sy+toSun.y*cy);
         float view=mod(atan(inModel.x,inModel.y)/6.2831853*${IMPOSTOR_VIEWS}.+${IMPOSTOR_VIEWS}.,${IMPOSTOR_VIEWS}.),k0=floor(view);vBlend=view-k0;vec2 cell=position.xy+.5;
@@ -326,8 +348,12 @@ export function impostorCasterMaterial(atlas: ImpostorAtlas, sun: { value: THREE
         vec3 p=iPos+bbRight*(position.x*frame.x*iShape.z)+vec3(0.,(frame.z+position.y*frame.y)*iShape.y,0.);
         gl_Position=projectionMatrix*viewMatrix*vec4(p,1.);
       }`,
-    fragmentShader: `uniform sampler2D uAlbedo;varying vec2 vAtlasA,vAtlasB;varying float vBlend;
-      void main(){if(mix(texture2D(uAlbedo,vAtlasA).a,texture2D(uAlbedo,vAtlasB).a,vBlend)<.3)discard;gl_FragColor=vec4(1.);}`,
+    fragmentShader: `uniform sampler2D uAlbedo;varying vec2 vAtlasA,vAtlasB;varying float vBlend,vPresence;
+      void main(){
+        float cover=mix(texture2D(uAlbedo,vAtlasA).a,texture2D(uAlbedo,vAtlasB).a,vBlend);
+        if(cover*vPresence<.3)discard;
+        gl_FragColor=vec4(1.);
+      }`,
     side: THREE.DoubleSide,
   });
 }
