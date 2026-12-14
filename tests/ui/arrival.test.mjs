@@ -41,7 +41,7 @@ test('desktop controls and loading state remain visible until both actions are r
   assert.equal(f.play.id,'start-run');assert.equal(f.host.id,'room-action');
   assert.ok(f.play.disabled&&f.host.disabled);
   assert.equal(f.panel.classList.has('sl-ready'),false);
-  assert.deepEqual(f.help.children.map(pair=>pair.children[0].textContent),['WASD','E','B','M']);
+  assert.deepEqual(f.help.children.map(pair=>pair.children[0].textContent),['WASD','E','C','Tab']);
   assert.ok(f.help.children.some(pair=>/breath/i.test(pair.children[1])));
   f.ui.ready();
   assert.ok(f.panel.classList.has('sl-ready'));

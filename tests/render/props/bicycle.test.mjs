@@ -32,6 +32,20 @@ test('the wheels turn by distance over radius and the cranks by the gearing whil
   assert.ok(view.wheelAngle > wheel + 5 / BIKE.wheelRadius * 1.9, 'the wheels kept turning');
 });
 
+test('backing up (a negative speed): the wheels and the cranks turn backward with it, and the bars still close with speed', () => {
+  const { view } = make();
+  run(view, 2, state({ speed: -1.35, brake: 1 }));
+  const wheel = -1.35 * 2 / BIKE.wheelRadius;
+  assert.ok(Math.abs(view.wheelAngle - wheel) < 1e-6, `${view.wheelAngle} vs ${wheel}`);
+  assert.ok(Math.abs(view.crankAngle - wheel / BIKE.gear) < 1e-6, 'the freewheel locks backward: the cranks run back with the wheel');
+  const back = make(), slow = make();
+  run(back.view, 1, state({ speed: -1.35, steer: 1, brake: 1 }));
+  run(slow.view, 1, state({ speed: 1.35, steer: 1, throttle: 1 }));
+  assert.ok(Math.abs(back.view.steer - slow.view.steer) < 1e-9, 'the lock depends on how fast, not which way');
+  assert.ok(back.view.steer > 0 && back.view.steer < BIKE.maxSteer);
+  assert.ok(Math.abs(back.view.lean) < .02, 'no lean at a crawl backward');
+});
+
 test('the bars turn to the steering, less at speed', () => {
   const slow = make(), fast = make();
   run(slow.view, 1, state({ speed: .01, steer: 1 }));

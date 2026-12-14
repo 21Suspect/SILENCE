@@ -1,7 +1,8 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import '../helpers/register-ts-hooks.mjs';
-const { createObjectiveHud, OBJECTIVE_KEY, OBJECTIVE_HINT_SECONDS, OBJECTIVE_FADE } = await import('../../game/ui/objective-hud.ts');
+const { createObjectiveHud, OBJECTIVE_HINT_SECONDS, OBJECTIVE_FADE } = await import('../../game/ui/objective-hud.ts');
+const { defaults } = await import('../../game/core/settings.ts');
 
 // A DOM that records every write, so a frame that should change nothing can be shown to write nothing.
 const fakeDom = () => {
@@ -47,7 +48,7 @@ test('the element is a quiet top-left corner in the interaction prompt\'s type, 
   assert.match(css, /text-shadow:0 1px 3px #000,0 0 14px rgba\(0,0,0,\.75\)/, 'the same shadow as the prompt');
   assert.match(css, /max-width:calc\(100% - 96px\)/, 'leaves the corner with the pause button alone on a 375 px screen');
   assert.equal(root.attrs.role, 'status');
-  assert.equal(OBJECTIVE_FADE, .8); assert.equal(OBJECTIVE_HINT_SECONDS, 7); assert.equal(OBJECTIVE_KEY, 'KeyO');
+  assert.equal(OBJECTIVE_FADE, .8); assert.equal(OBJECTIVE_HINT_SECONDS, 7); assert.equal(defaults().bindings.hints, 'KeyO');
 });
 
 test('it is shown by default: it fades up when play starts and then simply stays, however long', () => {
@@ -231,6 +232,13 @@ test('dispose removes it, and a custom key name is used in the hint', () => {
   const { hud, root, advance } = make({ keyName: 'H' });
   advance(.2); assert.equal(hud.hint, 'H to hide');
   hud.dispose(); assert.equal(root.removed, true);
+});
+
+test('the hint names the objective key as it is bound now, even if it is rebound while the game runs', () => {
+  let key = 'O';
+  const { hud, advance } = make({ keyName: () => key });
+  advance(.2); assert.equal(hud.hint, 'O to hide');
+  key = 'H'; advance(.2); assert.equal(hud.hint, 'H to hide');
 });
 
 test('a hidden tab or a long stall does not skip the hint timer past the visible time', () => {

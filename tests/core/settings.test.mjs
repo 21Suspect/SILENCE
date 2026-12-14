@@ -20,7 +20,7 @@ test('the objective hint is on by default, including for saves from before it ex
 
 test('turning the objective hint off survives a reload, and only a real boolean counts',()=>{const s=defaults();s.objectiveHints=false;assert.equal(readSettings(JSON.stringify(s)).objectiveHints,false);assert.deepEqual(readSettings(JSON.stringify(s)),s);s.objectiveHints=true;assert.deepEqual(readSettings(JSON.stringify(s)),s);for(const bad of ['false',0,1,null,'no',[],{}])assert.equal(readSettings(JSON.stringify({objectiveHints:bad})).objectiveHints,true,JSON.stringify(bad));assert.equal(readSettings('{"objectiveHints":false,"fov":80}').fov,80);});
 
-test('the objective key is not one of the rebindable actions, and rebinding does not disturb the hint setting',()=>{assert.ok(!Object.values(defaults().bindings).includes('KeyO'));const s=defaults();s.objectiveHints=false;bindKey(s,'forward','ArrowUp');assert.equal(s.objectiveHints,false);assert.equal(readSettings(JSON.stringify(s)).bindings.forward,'ArrowUp');});
+test('the objective key is a rebindable action now, and rebinding it does not disturb the hint setting',()=>{assert.equal(defaults().bindings.hints,'KeyO');const s=defaults();s.objectiveHints=false;bindKey(s,'hints','KeyH');assert.equal(s.objectiveHints,false);assert.equal(s.bindings.hints,'KeyH');bindKey(s,'forward','ArrowUp');assert.equal(s.objectiveHints,false);assert.equal(readSettings(JSON.stringify(s)).bindings.forward,'ArrowUp');assert.equal(readSettings(JSON.stringify(s)).bindings.hints,'KeyH');});
 
 test('the frame rate limit defaults to 60, keeps 60, 120 or off, and ignores anything else', async () => {
   const { readSettings, defaults } = await import('../../game/core/settings.ts');
@@ -37,5 +37,39 @@ test('ambient occlusion defaults to high, keeps off, medium or high, and ignores
   for (const bad of [3, -1, '2', null, true, 1.5]) assert.equal(readSettings(JSON.stringify({ ambientOcclusion: bad })).ambientOcclusion, 2);
 });
 
-test('holding the breath is on B, and an old save without it gets B (or another free key) with every key still distinct',()=>{assert.equal(defaults().bindings.breath,'KeyB');const old=defaults();delete old.bindings.breath;const m=readSettings(JSON.stringify(old));assert.equal(m.bindings.breath,'KeyB');assert.equal(new Set(Object.values(m.bindings)).size,Object.keys(defaults().bindings).length);old.bindings.forward='KeyB';const clash=readSettings(JSON.stringify(old));assert.notEqual(clash.bindings.breath,'KeyB');assert.equal(new Set(Object.values(clash.bindings)).size,Object.keys(defaults().bindings).length);});
+test('holding the breath is on C, and an old save without it gets C (or another free key) with every key still distinct',()=>{assert.equal(defaults().bindings.breath,'KeyC');const old=defaults();delete old.bindings.breath;const m=readSettings(JSON.stringify(old));assert.equal(m.bindings.breath,'KeyC');assert.equal(new Set(Object.values(m.bindings)).size,Object.keys(defaults().bindings).length);old.bindings.forward='KeyC';const clash=readSettings(JSON.stringify(old));assert.notEqual(clash.bindings.breath,'KeyC');assert.equal(new Set(Object.values(clash.bindings)).size,Object.keys(defaults().bindings).length);});
+test('a save from before the breath moved off B follows it to C, unless C is taken; a B chosen since is kept',()=>{
+  const before=defaults();before.settingsVersion=2;before.bindings.breath='KeyB';
+  assert.equal(readSettings(JSON.stringify(before)).bindings.breath,'KeyC');
+  assert.equal(readSettings(JSON.stringify(before)).settingsVersion,3);
+  const kept=readSettings(JSON.stringify(before));assert.equal(new Set(Object.values(kept.bindings)).size,Object.keys(defaults().bindings).length);
+  const taken=defaults();taken.settingsVersion=2;taken.bindings.breath='KeyB';taken.bindings.crouch='KeyC';
+  assert.equal(readSettings(JSON.stringify(taken)).bindings.breath,'KeyB');
+  const other=defaults();other.settingsVersion=2;other.bindings.breath='KeyV';
+  assert.equal(readSettings(JSON.stringify(other)).bindings.breath,'KeyV');
+  const chosen=defaults();bindKey(chosen,'breath','KeyB');assert.equal(chosen.settingsVersion,3);
+  assert.equal(readSettings(JSON.stringify(chosen)).bindings.breath,'KeyB');
+  const unversioned=JSON.parse(JSON.stringify(before));delete unversioned.settingsVersion;
+  assert.equal(readSettings(JSON.stringify(unversioned)).bindings.breath,'KeyC');
+});
 test('the bicycle bell is on Z, and an old save without it gets Z (or another free key) with every key still distinct',()=>{assert.equal(defaults().bindings.bell,'KeyZ');const old=defaults();delete old.bindings.bell;const m=readSettings(JSON.stringify(old));assert.equal(m.bindings.bell,'KeyZ');old.bindings.forward='KeyZ';const clash=readSettings(JSON.stringify(old));assert.notEqual(clash.bindings.bell,'KeyZ');assert.equal(new Set(Object.values(clash.bindings)).size,Object.keys(defaults().bindings).length);});
+test('the map is on Tab, the pack on I and the objective on O, Tab can be bound, and every default key is distinct',()=>{
+  const d=defaults().bindings;assert.equal(d.map,'Tab');assert.equal(d.pack,'KeyI');assert.equal(d.hints,'KeyO');
+  assert.equal(new Set(Object.values(d)).size,Object.keys(d).length);
+  const s=defaults();assert.ok(bindKey(s,'forward','Tab'));assert.equal(s.bindings.forward,'Tab');assert.equal(s.bindings.map,'KeyW','a taken key swaps');
+  assert.equal(bindKey(s,'forward','CapsLock'),false);assert.equal(bindKey(s,'forward','Escape'),false);
+});
+test('a save from before the map moved follows it from M to Tab, and gets the pack and objective keys without disturbing any other',()=>{
+  const old=defaults();old.settingsVersion=2;old.bindings.map='KeyM';delete old.bindings.pack;delete old.bindings.hints;old.bindings.forward='ArrowUp';
+  const m=readSettings(JSON.stringify(old));
+  assert.equal(m.bindings.map,'Tab');assert.equal(m.bindings.pack,'KeyI');assert.equal(m.bindings.hints,'KeyO');assert.equal(m.bindings.forward,'ArrowUp');
+  assert.equal(new Set(Object.values(m.bindings)).size,Object.keys(defaults().bindings).length);
+  const kept=defaults();kept.settingsVersion=2;kept.bindings.map='KeyN';assert.equal(readSettings(JSON.stringify(kept)).bindings.map,'KeyN');
+  const taken=defaults();taken.settingsVersion=2;taken.bindings.map='KeyM';taken.bindings.lure='Tab';
+  assert.equal(readSettings(JSON.stringify(taken)).bindings.map,'KeyM','Tab was already in use');
+  const chosen=defaults();bindKey(chosen,'map','KeyM');assert.equal(readSettings(JSON.stringify(chosen)).bindings.map,'KeyM','an M chosen at the new version stays');
+  // A player who had bound I or O to something else before they were actions keeps that, and the pack and objective take free keys.
+  const clash=defaults();clash.settingsVersion=2;delete clash.bindings.pack;delete clash.bindings.hints;clash.bindings.lure='KeyI';clash.bindings.ping='KeyO';
+  const c=readSettings(JSON.stringify(clash));assert.equal(c.bindings.lure,'KeyI');assert.equal(c.bindings.ping,'KeyO');
+  assert.notEqual(c.bindings.pack,'KeyI');assert.notEqual(c.bindings.hints,'KeyO');assert.equal(new Set(Object.values(c.bindings)).size,Object.keys(defaults().bindings).length);
+});

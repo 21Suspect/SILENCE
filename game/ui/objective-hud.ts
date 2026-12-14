@@ -1,7 +1,5 @@
 import { MAX_LINES, TICK, type ObjectiveText } from '../sim/objectives/objective-text';
 
-/** Shows or hides the objective. Fixed rather than rebindable; the engine stands aside if a player has bound it to something else. */
-export const OBJECTIVE_KEY = 'KeyO';
 /** Seconds of being on screen during which the corner also says which key hides it. The objective itself never times out. */
 export const OBJECTIVE_HINT_SECONDS = 7;
 /** Seconds a fade takes, in and out. */
@@ -18,8 +16,8 @@ export type ObjectiveHudOptions = {
   enabled?: () => boolean;
   /** Called with the new value when O or a tap hides or shows it; the owner of the setting stores it. Default: the in-memory flag. */
   setEnabled?: (on: boolean) => void;
-  /** What the key is called in the hint. */
-  keyName?: string;
+  /** What the key is called in the hint: a name, or a function for a key that can be rebound while the game runs. Default: O. */
+  keyName?: string | (() => string);
 };
 export type ObjectiveHudFrame = {
   /** Milliseconds, any steady clock (the animation frame's). */
@@ -42,7 +40,7 @@ export function createObjectiveHud(container: HTMLElement, options: ObjectiveHud
   const touch = options.touch ?? (typeof matchMedia !== 'undefined' && matchMedia('(pointer: coarse)').matches);
   let local = true;
   const isOn = options.enabled ?? (() => local), setOn = options.setEnabled ?? ((on: boolean) => { local = on; });
-  const verb = touch ? 'Tap' : options.keyName ?? 'O';
+  const verb = () => touch ? 'Tap' : typeof options.keyName === 'function' ? options.keyName() : options.keyName ?? 'O';
   const doc = container.ownerDocument, make = () => doc.createElement('div');
   const el = make(), dayEl = make(), body = make(), title = make(), detail = make(), hint = make();
   el.className = 'sl-goal'; dayEl.className = 'sl-tape';
@@ -103,7 +101,7 @@ export function createObjectiveHud(container: HTMLElement, options: ObjectiveHud
     const nextTransition = allowed ? fade : 'none', nextOpacity = visible ? '1' : '0';
     if (nextTransition !== transition) { transition = nextTransition; el.style.transition = transition; }
     if (nextOpacity !== opacity) { opacity = nextOpacity; el.style.opacity = opacity; }
-    const line = visible && seen < OBJECTIVE_HINT_SECONDS ? `${verb} to hide` : '';
+    const line = visible && seen < OBJECTIVE_HINT_SECONDS ? `${verb()} to hide` : '';
     if (line && line !== hintText) { hintText = line; hint.textContent = line; }
     const nextHint = line ? '1' : '0';
     if (nextHint !== hintOpacity) { hintOpacity = nextHint; hint.style.opacity = hintOpacity; }

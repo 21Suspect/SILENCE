@@ -78,21 +78,46 @@ test('no sprint, crouch or jump while riding; free on foot', () => {
   for (const a of ['sprint', 'crouch', 'jump']) assert.equal(b.allows(a), false);
 });
 
-test('rolling noise: 7 m on tracks, 45 m off them, once a second, none standing', () => {
+test('rolling noise: 7 m on tracks, 45 m off them at a ride\'s pace, once a second, none standing', () => {
   const { noises } = run(ridden(), 10, GO, 'path');
   assert.ok(noises.length >= 8 && noises.length <= 10, `${noises.length} pulses`);
-  assert.ok(noises.every(x => x === NOISE.bicyclePath));
+  assert.equal(noises.at(-1), NOISE.bicyclePath, 'at speed it is the full figure');
+  assert.ok(noises.every(x => x <= NOISE.bicyclePath && x >= NOISE.bicyclePath * BICYCLE.noiseFloor), 'and never louder than it');
   assert.ok(hears(NOISE.bicyclePath, 6) && !hears(NOISE.bicyclePath, 8));
   const rough = run(ridden(), 10, GO, 'forest');
-  assert.ok(rough.noises.length >= 8 && rough.noises.every(x => x === NOISE.bicycleRough));
+  assert.ok(rough.noises.length >= 8 && rough.noises.at(-1) === NOISE.bicycleRough && rough.noises.every(x => x <= NOISE.bicycleRough));
   assert.ok(rough.noises[0] > noises[0] * 5);
   const standing = run(ridden(), 5, IDLE, 'road'); assert.equal(standing.noises.length, 0); assert.equal(standing.r.loudness, 0);
 });
 
-test('loaded: 25 m on tracks, still 45 m off them', () => {
+test('the rolling noise follows the speed: full from a sprint\'s pace, a quarter of it at a crawl, in a straight line between', () => {
+  const full = { path: NOISE.bicyclePath, forest: NOISE.bicycleRough };
+  for (const surface of ['path', 'forest']) {
+    const b = ridden(); let last = 0, seen = 0, crawl = 0;
+    for (let t = 0; t < 6; t += 1 / 60) {
+      const r = b.update(1 / 60, GO, surface);
+      if (r.speed < BICYCLE.movingSpeed) { assert.equal(r.loudness, 0, 'standing, or too slow to roll, is silent'); continue; }
+      const want = full[surface] * Math.min(1, Math.max(BICYCLE.noiseFloor, r.speed / BICYCLE.noiseSpeed));
+      assert.ok(Math.abs(r.loudness - want) < 1e-12, `${surface} at ${r.speed}: ${r.loudness} vs ${want}`);
+      assert.ok(r.loudness >= last - 1e-12, 'speeding up never makes it quieter');
+      last = r.loudness; seen++; if (!crawl) crawl = r.loudness / full[surface];
+    }
+    assert.ok(seen > 60 && Math.abs(last - full[surface]) < 1e-12, `${surface}: reaches the full figure`);
+    assert.ok(crawl >= BICYCLE.noiseFloor && crawl < .35, `${surface}: starts at ${crawl}`);
+  }
+  assert.ok(BICYCLE.noiseSpeed <= BICYCLE.roughSpeed && BICYCLE.noiseSpeed <= BICYCLE.pathSpeed, 'every ground reaches its full figure at its own top speed');
+  // A heavy rack scales the same way: the rattle is part of the figure, not on top of it.
+  const loaded = ridden(); loaded.strap('motor'); const r = run(loaded, 1, GO, 'road').r;
+  assert.ok(Math.abs(r.loudness - NOISE.loadedBicyclePath * Math.min(1, Math.max(BICYCLE.noiseFloor, r.speed / BICYCLE.noiseSpeed))) < 1e-12);
+});
+
+test('loaded: 25 m on tracks at a ride\'s pace; off them the wheels\' 45 m, a little less for the slower loaded top speed', () => {
   const b = ridden(); b.strap('motor');
-  assert.ok(run(b, 10, GO, 'road').noises.every(x => x === NOISE.loadedBicyclePath));
-  assert.ok(run(b, 10, GO, 'forest').noises.every(x => x === NOISE.bicycleRough));
+  const road = run(b, 10, GO, 'road').noises;
+  assert.ok(road.at(-1) === NOISE.loadedBicyclePath && road.every(x => x <= NOISE.loadedBicyclePath));
+  const forest = run(b, 10, GO, 'forest').noises;
+  const slowest = Math.min(1, BICYCLE.roughSpeed * BICYCLE.loadedFactor / BICYCLE.noiseSpeed);
+  assert.ok(Math.abs(forest.at(-1) - NOISE.bicycleRough * slowest) < 1e-12 && forest.every(x => x <= NOISE.bicycleRough), `${forest}`);
   assert.ok(NOISE.loadedBicyclePath > NOISE.bicyclePath * 3);
 });
 
@@ -105,7 +130,7 @@ test('direct mounting and pre-strapping a can give the same speed, rattle and re
     assert.equal(b.loadId,'call-fuel');
     const {r,noises}=run(b,8,GO,'road');
     assert.ok(Math.abs(r.speed-BICYCLE.roadSpeed*BICYCLE.loadedFactor)<.01);
-    assert.ok(noises.length>0&&noises.every(n=>n===NOISE.loadedBicyclePath));
+    assert.ok(noises.length>0&&noises.at(-1)===NOISE.loadedBicyclePath&&noises.every(n=>n<=NOISE.loadedBicyclePath));
     assert.ok(b.dismount());
     assert.equal(b.loadId,undefined);assert.equal(b.loadKind,null);
     assert.equal(b.syncRack(HOME,'call-fuel','jerry'),undefined,'stepping off keeps the can in hand');
@@ -202,4 +227,82 @@ test('limitSpeed: a blocked bicycle cannot keep its speed, and an open one is no
   b.limitSpeed(1.5); assert.equal(b.speed, 1.5);
   b.limitSpeed(-3); assert.equal(b.speed, 0);
   assert.equal(b.heading, 0);
+});
+
+const BACK = { throttle: 0, brake: 1, steer: 0 };
+
+test('backing up: the brake held at a standstill rolls the bicycle back slowly, after a beat, never faster than a walk', () => {
+  const b = ridden();
+  assert.equal(b.reversing, false);
+  // The beat: a brake tapped for less than reverseDelay does not move the bicycle.
+  let r = run(b, BICYCLE.reverseDelay * .5, BACK, 'road').r;
+  assert.equal(r.reversing, false); assert.equal(r.speed, 0);
+  r = run(b, 3, BACK, 'road').r;
+  assert.equal(r.reversing, true); assert.equal(b.reversing, true);
+  assert.ok(Math.abs(r.speed - BICYCLE.reverseSpeed) < 1e-9, `${r.speed}`);
+  assert.ok(BICYCLE.reverseSpeed < STAMINA.walkSpeed && BICYCLE.reverseSpeed < BICYCLE.roughSpeed / 3, 'slower than walking');
+});
+
+test('backing up: braking out of a ride stops it first and does not creep backward at the end of the stop', () => {
+  const b = ridden(); run(b, 8, GO, 'road');
+  // From 8.4 m/s the brake takes about a second; tapping it for that long ends at a standstill, still facing forward.
+  const r = run(b, 1.05, { ...IDLE, brake: 1 }, 'road').r;
+  assert.equal(r.speed, 0); assert.equal(r.reversing, false);
+  // Letting go straight away leaves it standing.
+  assert.equal(run(b, 2, IDLE, 'road').r.speed, 0); assert.equal(b.reversing, false);
+  // Keep holding it and it backs up.
+  assert.equal(run(b, 2, BACK, 'road').r.reversing, true);
+});
+
+test('backing up: letting go stops it, pedalling stops it and rides on, and the bicycle is a forward bicycle again', () => {
+  const b = ridden(); run(b, 2, BACK, 'road');
+  assert.equal(b.reversing, true);
+  const stop = run(b, 1, IDLE, 'road').r;
+  assert.equal(stop.speed, 0); assert.equal(stop.reversing, false);
+  run(b, 2, BACK, 'road'); assert.equal(b.reversing, true);
+  const r = run(b, 4, GO, 'road').r;
+  assert.equal(r.reversing, false); assert.ok(Math.abs(r.speed - BICYCLE.roadSpeed) < 1e-9, `${r.speed}`);
+});
+
+test('backing up: a loaded rack backs up slower, and the noise is the forward noise at that speed', () => {
+  const light = ridden(); const plain = run(light, 3, BACK, 'path').r.speed;
+  const heavy = ridden(); heavy.strap('motor');
+  const loaded = run(heavy, 3, BACK, 'path').r.speed;
+  assert.ok(Math.abs(loaded - plain * BICYCLE.loadedFactor) < 1e-9, `${loaded} vs ${plain}`);
+  const share = Math.min(1, Math.max(BICYCLE.noiseFloor, BICYCLE.reverseSpeed / BICYCLE.noiseSpeed));
+  const { noises } = run(ridden(), 6, BACK, 'path');
+  assert.ok(noises.length >= 3 && noises.every(x => Math.abs(x - NOISE.bicyclePath * share) < 1e-12), `${noises}`);
+  const rough = run(ridden(), 6, BACK, 'forest').noises;
+  assert.ok(rough.length >= 3 && rough.every(x => Math.abs(x - NOISE.bicycleRough * share) < 1e-12));
+  assert.ok(rough[0] < NOISE.bicycleRough / 3, 'backing out of the trees is nowhere near a full-speed ride');
+});
+
+test('backing up steers like a car in reverse: the nose swings away from the bars, and not while the bicycle stands', () => {
+  const still = ridden(); assert.equal(run(still, .1, { ...BACK, steer: 1 }, 'road').r.heading, 0, 'no turn before it rolls');
+  const left = ridden(); run(left, 1.5, BACK, 'road');
+  const h0 = left.heading;
+  const turned = run(left, 1, { ...BACK, steer: 1 }, 'road').r.heading - h0;
+  assert.ok(turned < -.2, `bars left while backing should swing the nose right: ${turned}`);
+  const fwd = ridden(); run(fwd, 1, GO, 'road');
+  assert.ok(run(fwd, 1, { ...GO, steer: 1 }, 'road').r.heading > 0, 'forward is unchanged');
+  const arcade = createBicycle(HOME, { ...BICYCLE, reverseSteer: 1 }); arcade.mount(HOME, 'dirt', 0); run(arcade, 1.5, BACK, 'road');
+  const a0 = arcade.heading; assert.ok(run(arcade, 1, { ...BACK, steer: 1 }, 'road').r.heading - a0 > .2, 'reverseSteer: 1 turns as forward');
+});
+
+test('backing up: a blocked bicycle stays stopped, dismounting or the water end it, and waking resets it', () => {
+  const b = ridden(); run(b, 2, BACK, 'road');
+  b.limitSpeed(0); assert.equal(b.speed, 0);
+  assert.equal(b.reversing, true, 'still held against the obstacle');
+  assert.ok(b.dismount()); assert.equal(b.reversing, false); assert.equal(b.speed, 0);
+  assert.ok(b.mount(HOME, 'dirt', 0)); assert.equal(b.reversing, false);
+  run(b, 2, BACK, 'road'); const r = b.update(1 / 60, BACK, 'water');
+  assert.equal(r.mounted, false); assert.equal(b.reversing, false);
+  b.mount(HOME, 'dirt', 0); run(b, 2, BACK, 'road'); b.home(); assert.equal(b.reversing, false); assert.equal(b.speed, 0);
+});
+
+test('backing up at 30 and 144 steps a second agrees', () => {
+  const at = hz => { const b = ridden(); run(b, 2, BACK, 'road', 1 / hz); return run(b, 1, { ...BACK, steer: .5 }, 'road', 1 / hz).r; };
+  const a = at(30), c = at(144);
+  assert.ok(Math.abs(a.speed - c.speed) < .01 && Math.abs(a.heading - c.heading) < .03, `${a.heading} vs ${c.heading}`);
+  assert.equal(a.reversing, true); assert.equal(c.reversing, true);
 });

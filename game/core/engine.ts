@@ -42,8 +42,8 @@ import { clockText, EXIT_NAME, GEAR, notebook, routeClue, routeOf, routeProgress
 import { createFieldNotes } from '../sim/run/field-cases';
 import { createFieldHud } from '../ui/field-hud';
 import { createPebble } from '../sim/player/pebble';
-import { createObjectiveHud, OBJECTIVE_KEY } from '../ui/objective-hud';
-import { createInventory, INVENTORY_KEY } from '../ui/inventory';
+import { createObjectiveHud } from '../ui/objective-hud';
+import { createInventory } from '../ui/inventory';
 import { createIslandMap } from '../ui/island-map';
 import { createPlaceBanner, createBannerTracker } from '../ui/place-banner';
 import { placeAt } from '../sim/world/places';
@@ -221,8 +221,8 @@ export async function createGame(container:HTMLElement,hud?:LoadingHud):Promise<
   // The objective in the top-left corner (rebuilt world only): always shown. O hides or shows it, and so does the Settings checkbox;
   // both are the one saved setting, so the choice is still there after a reload.
   const saveSettings=()=>{try{localStorage.setItem('silence-settings',JSON.stringify(settings));}catch{}};
-  const objectiveHud=world2?createObjectiveHud(container,{enabled:()=>settings.objectiveHints,setEnabled:on=>{settings.objectiveHints=on;saveSettings();}}):undefined;
-  // I: the backpack. Opening it frees the mouse to drag things about (the view stops turning, walking goes on); losing the pointer lock
+  const objectiveHud=world2?createObjectiveHud(container,{enabled:()=>settings.objectiveHints,setEnabled:on=>{settings.objectiveHints=on;saveSettings();},keyName:()=>keyLabel(settings.bindings.hints)}):undefined;
+  // The pack key (I by default): the backpack. Opening it frees the mouse to drag things about (the view stops turning, walking goes on); losing the pointer lock
   // for it is not a pause. Closing it takes the mouse back.
   let inventoryOpen=false;
   const inventory=world2?createInventory(container,{
@@ -657,12 +657,12 @@ export async function createGame(container:HTMLElement,hud?:LoadingHud):Promise<
     if(!local)return;
     mapAt=-Infinity;
     if(e.type==='picked-up'){
-      field.note(e.kind==='backpack'?(coarse?'Pack secured · Map for escape plans':`[I] Backpack   ·   [${keyLabel(settings.bindings.map)}] Escape plans`):`${GEAR[e.kind]} · ${e.to==='hand'?'left hand':'packed'}${coarse?'':'   [I]'}`);
+      field.note(e.kind==='backpack'?(coarse?'Pack secured · Map for escape plans':`[${keyLabel(settings.bindings.pack)}] Backpack   ·   [${keyLabel(settings.bindings.map)}] Escape plans`):`${GEAR[e.kind]} · ${e.to==='hand'?'left hand':'packed'}${coarse?'':`   [${keyLabel(settings.bindings.pack)}]`}`);
     }else if(e.type==='fitted'||e.type==='pad-fitted'||e.type==='fuse-inserted'){
       field.note(e.type==='fuse-inserted'?`Fuse fitted · ${e.inserted} / 3`:GEAR[e.part]+' fitted');
     }else if(e.type==='pump-started'){field.note('Pump running · leave before it gets here');}
     else if(e.type==='generator-pull'&&!e.caught)field.note('No ignition · pull again',1);
-    else if(e.type==='refused'&&e.reason==='hands-full')field.note(coarse?'Drop what you carry':`[${keyLabel(settings.bindings.drop)}] Drop · [I] Backpack`);
+    else if(e.type==='refused'&&e.reason==='hands-full')field.note(coarse?'Drop what you carry':`[${keyLabel(settings.bindings.drop)}] Drop · [${keyLabel(settings.bindings.pack)}] Backpack`);
     else if(e.type==='refused'&&e.reason==='no-ground')field.note('No clear ground · move to drop');
   });
   const touches=new Map<number,{x:number,y:number,startX:number,startY:number,side:'move'|'look'}>();
@@ -708,7 +708,7 @@ export async function createGame(container:HTMLElement,hud?:LoadingHud):Promise<
     if(['KeyW','KeyA','KeyS','KeyD','ArrowUp','ArrowDown','ArrowLeft','ArrowRight','ShiftLeft','ShiftRight','ControlLeft','ControlRight','KeyF','Space'].includes(e.code))e.preventDefault();
     if(e.code==='Escape'&&!e.repeat&&(inventoryOpen||mapOpen)){e.preventDefault();inventory?.close();islandMap?.close();return;}
     if(mapOpen){e.preventDefault();if(!e.repeat&&!islandMap?.shortcut(e.code)&&e.code===settings.bindings.map)islandMap?.close();return;}
-    if(inventoryOpen){if(e.code===INVENTORY_KEY&&!e.repeat)inventory?.close();return;}
+    if(inventoryOpen){if(e.code===settings.bindings.pack&&!e.repeat)inventory?.close();return;}
     if(e.code==='Escape'&&!e.repeat){e.preventDefault();admin.show();return;}
     if(rescue.mine()?.carrier)return;
     if(Object.values(settings.bindings).includes(e.code))e.preventDefault();
@@ -720,8 +720,8 @@ export async function createGame(container:HTMLElement,hud?:LoadingHud):Promise<
     if(e.code===settings.bindings.rise&&!e.repeat)jump();
     if(e.code===settings.bindings.drop&&!e.repeat&&isActive()&&!grab&&!rescue.mine()&&(rescue.carry()||world2?.drop()))shadowDirty=true;
     if(e.code===settings.bindings.map&&!e.repeat&&isActive()&&!grab){e.preventDefault();islandMap?.toggle();}
-    if(e.code===OBJECTIVE_KEY&&!e.repeat&&isActive()&&!grab&&!Object.values(settings.bindings).includes(e.code))objectiveHud?.toggle();
-    if(e.code===INVENTORY_KEY&&!e.repeat&&isActive()&&!grab&&!rescue.mine()&&!rescue.carried()&&!Object.values(settings.bindings).includes(e.code)){e.preventDefault();inventory?.toggle();}
+    if(e.code===settings.bindings.hints&&!e.repeat&&isActive()&&!grab)objectiveHud?.toggle();
+    if(e.code===settings.bindings.pack&&!e.repeat&&isActive()&&!grab&&!rescue.mine()&&!rescue.carried()){e.preventDefault();inventory?.toggle();}
     if(e.code===PERF_OVERLAY_KEY&&!e.repeat&&!Object.values(settings.bindings).includes(e.code)){settings.perfOverlay=!settings.perfOverlay;saveSettings();}
     if(e.code===settings.bindings.fullscreen && !loading && !e.repeat){
       if(!document.fullscreenElement)void container.requestFullscreen?.().catch(()=>{});
@@ -1393,7 +1393,7 @@ export async function createGame(container:HTMLElement,hud?:LoadingHud):Promise<
     const heavy=world2?!canSprint(world2.objectiveState,world2.localPlayer):false;
     const hurry=!locked&&!carrying&&!heavy&&bike.allows('sprint')&&((touchMove.lengthSq()>0&&touchPushed)||held('sprint'));
     const run=stamina.update(active?dt:0,hurry&&!crouch&&!flying&&!wasClimbing,lastSpeed);
-    // The breath (B): held, the Listener cannot hear it at 3 m; let go by force it is a gasp, which is a noise of its own.
+    // The breath (C by default): held, the Listener cannot hear it at 3 m; let go by force it is a gasp, which is a noise of its own.
     const bh=breathHold.update(active&&!locked&&!flying?dt:0,!locked&&!flying&&held('breath'),run.exhausted);
     breathHeldNow=bh.held;
     if(bh.gasp){audio.gasp();noise.emit({type:'noise',loudness:bh.noise,source:'gasp',x:player.x,z:player.z});}
@@ -1421,14 +1421,15 @@ export async function createGame(container:HTMLElement,hud?:LoadingHud):Promise<
     else if(climb){jumpVelocity=0;airborne=false;jumpRequested=false;player.set(climb.x,climb.y,climb.z);velocity.set(0,0,0);}
     else if(flying)player.addScaledVector(velocity,dt);
     else if(bike.mounted){
-      // On the bicycle: W pedals, S brakes, A and D steer (positive is left, as the heading is); the bicycle decides speed and heading.
+      // On the bicycle: W pedals, S brakes (and, held at a standstill, backs up slowly), A and D steer (positive is left, as the heading is); the bicycle decides speed and heading.
       rideInput={throttle:Math.max(0,directionZ),brake:Math.max(0,-directionZ),steer:-directionX};
       syncRack();
       const loaded=!!bike.loadKind,ride=bike.update(active?dt:0,rideInput,bikeSurface());
       if(ride.events.includes('dismounted-water'))say(loaded?'Water · dismounted with the jerry can in hand.':'The bicycle will not ride through water.');
       else{
-        rideSpeed=ride.speed;
-        const next=moveCharacter(player,-Math.sin(ride.heading)*ride.speed*dt,-Math.cos(ride.heading)*ride.speed*dt,1.69,movementGround,collisions,BIKE_BODY);
+        // Signed: negative while backing up, which turns the wheels the other way in the view.
+        rideSpeed=ride.reversing?-ride.speed:ride.speed;
+        const next=moveCharacter(player,-Math.sin(ride.heading)*rideSpeed*dt,-Math.cos(ride.heading)*rideSpeed*dt,1.69,movementGround,collisions,BIKE_BODY);
         const moved=Math.hypot(next.x-player.x,next.z-player.z);
         player.x=next.x;player.z=next.z;player.y=THREE.MathUtils.damp(player.y,next.y,18,dt);
         // A wall or a trunk takes the speed it stopped; the bicycle cannot go on at 5 m/s with its nose against it.
@@ -1635,7 +1636,7 @@ export async function createGame(container:HTMLElement,hud?:LoadingHud):Promise<
       sprinting:active&&run.sprinting,stamina:run.value,winded:run.exhausted,breathHeld:bh.held,breathLeft:bh.held?bh.left:undefined,
       crouching:crouch,indoors:!!world2?.indoors(player),blackout:grab&&!watching?screenOf(grab).black:0,workId:world2?.interaction.focused?.id,workProgress:world2?.interaction.progress,
       darkness,surface:inWater?'water':stepSound,riverDistance:waterDistance});
-    if(bikeView){const rolling=bike.mounted&&active&&!grab;if(rolling||wasRolling)bikeAudio.roll(rolling?rideSpeed:0,bikeSurface(),rideInput.throttle>0?1:0);wasRolling=rolling;}
+    if(bikeView){const rolling=bike.mounted&&active&&!grab;if(rolling||wasRolling)bikeAudio.roll(rolling?Math.abs(rideSpeed):0,bikeSurface(),rideInput.throttle>0||rideSpeed<0?1:0);wasRolling=rolling;}
     if(probe)probe.marks.audio1=performance.now();
     renderer.info.reset();
     if(texturesDirty){filterTextures();texturesDirty=false;}

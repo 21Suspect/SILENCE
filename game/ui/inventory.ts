@@ -1,7 +1,5 @@
 import { isHeavy, type ItemKind, type Slot } from '../sim/objectives/objectives';
 
-/** Opens and closes the backpack. Fixed rather than rebindable, like O; the engine stands aside if a player has bound I to something else. */
-export const INVENTORY_KEY = 'KeyI';
 /** Three across, four down: an upright column takes less of the view than a wide row. */
 export const INVENTORY_COLUMNS = 3, INVENTORY_ROWS = 4;
 /** Seconds the panel takes to slide and fade in or out. */

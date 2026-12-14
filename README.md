@@ -16,7 +16,7 @@ The corner tells you what you need. Search the island for it. Open the map to re
 
 | Escape | What to do |
 | --- | --- |
-| **1 · Boat** | Search the crew's tool cases for a hull patch and starter cord. Beware the bell. For a quiet release hold B first and keep holding it while you hold E. Fit both parts at the stern, pull three times and cast off. Release between pulls. |
+| **1 · Boat** | Search the crew's tool cases for a hull patch and starter cord. Beware the bell. For a quiet release hold C first and keep holding it while you hold E. Fit both parts at the stern, pull three times and cast off. Release between pulls. |
 | **2 · Mine** | Fit the belt outside the pump house. Start the pump and head to the mine. Fit the valve wheel beyond the cart. Open the floodgate once the water has receded. The pump runs for 105 seconds at normal speed. |
 | **3 · Helicopter** | Bring three fuses to the relay hut. Find fuel, start the generator, radio for dawn pickup and shut it down. Fit bulbs, cable and fuel at the pad. Hold at the switch to keep watch until 05:20 when it’s safe. Light the pad for 06:00 and board after touchdown. Call again if you miss it. The last pickup is at dawn on day five. |
 
@@ -30,7 +30,7 @@ It follows sound. The meter shows how far a footfall, a splash or a loud action 
 
 Listen for claws, clicks and a sudden intake of breath. A short caption gives the direction you heard the sound from. The Listener can move on while you turn. Press **O** to hide hints.
 
-- When it’s close, **stop moving and hold B**. A full breath lasts eight seconds, or three if exhausted. Release before the bar runs out. Gasping gives you away. Holding your breath leaves your footsteps audible.
+- When it’s close, **stop moving and hold C**. A full breath lasts eight seconds, or three if exhausted. Release before the bar runs out. Gasping gives you away. Holding your breath leaves your footsteps audible.
 - Toss a pebble away from your escape line. Wait for the impact, then slip away. A bicycle bell carries much farther than quiet steps.
 - Keep the flashlight on its face. When it recoils, back away. It recovers sooner with repeated exposure. A steady beam during the final warning can buy you time.
 - On your own, a catch costs the rest of the day. You wake by the bed with your gear. You can also bar the cabin and try to sleep through a quiet night. The sixth dawn ends the run.
@@ -41,16 +41,17 @@ Listen for claws, clicks and a sudden intake of breath. A short caption gives th
 | --- | --- |
 | W A S D · mouse | Move and look. Drag to look if the browser blocks mouse capture. |
 | Shift · Ctrl · Space | Sprint, crouch, jump or let go of a ladder. Use W and S to climb. |
+| W S A D on the bike | Pedal, brake, steer. Hold S once you have stopped to back up slowly, for getting off a trunk or out of a corner. The bars steer the way they do in a car in reverse. |
 | E | Use the prompt, operate doors, mount or dismount. Hold for repairs and release between actions. |
 | Left click | Pick up an item under the cursor or toggle the flashlight when looking away. |
-| B · R · Z | Hold your breath, toss a pebble, ring the bike bell. |
-| M · 1 / 2 / 3 | Open the map. Choose a route on the map or notice board. |
+| C · R · Z | Hold your breath, toss a pebble, ring the bike bell. |
+| Tab · 1 / 2 / 3 | Open the map. Choose a route on the map or notice board. |
 | + / − · scroll | Zoom in on your location or return to the whole island. You can also click the map, then drag. |
 | I · Q | Open the pack or drop the held item. Click a slot to equip or stow. Drag to move things between slots or out to the left to drop. |
 | Q · hold E near a fallen friend | Lift or set them down with Q. Hold E for three seconds to use one first-aid kit. |
 | T | Mark a spot ahead for your crew. Look down to mark a closer point. |
 | O · P | Toggle objective hints or the performance overlay. |
-| Esc · F | Menu or fullscreen. Settings include motion reduction, controls, sound, render resolution and frame cap. |
+| Esc · F | Menu or fullscreen. Settings include motion reduction, controls (the map, pack and objective keys can be rebound too), sound, render resolution and frame cap. |
 | F2 or backtick | Developer controls for the clock, movement and encounters. |
 
 The map and backpack leave the clock running.

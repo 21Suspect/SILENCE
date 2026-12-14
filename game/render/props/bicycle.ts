@@ -34,6 +34,7 @@ export type BicycleViewState = {
   x: number; z: number;
   /** The rider's heading as the player's yaw (a positive turn is to the left); only read while mounted. */
   heading: number;
+  /** m/s along the heading; negative while the bicycle backs up. */
   speed: number;
   /** Steering input -1..1, positive to the left. */
   steer: number;
@@ -118,12 +119,14 @@ export function createBicycleView(o: BicycleViewOptions) {
         yaw = s.heading + Math.PI;
         const turned = wheelTurn(s.speed * step);
         wheelAngle += turned;
-        // Pedalling drives the cranks through the gearing; coasting or braking, the wheel freewheels and the cranks stay.
+        // Pedalling drives the cranks through the gearing; coasting or braking, the wheel freewheels and the cranks stay. Rolling
+        // backward (a negative speed) the freewheel locks, so the cranks run backward with the wheel and the rider's feet follow.
         if (s.throttle > 0 && s.brake <= 0 && s.speed > .1) crankAngle += crankTurn(turned);
+        else if (s.speed < -.1) crankAngle += crankTurn(turned);
         if (step > 0) yawRate = ease(yawRate, angleDelta(s.heading, lastHeading) / step, 10, step);
         lastHeading = s.heading;
         lean = ease(lean, leanFor(s.speed, yawRate), 5, step);
-        steer = ease(steer, steerAngle(s.steer, s.speed), 10, step);
+        steer = ease(steer, steerAngle(s.steer, Math.abs(s.speed)), 10, step);
       } else {
         yawRate = 0; lastHeading = yaw - Math.PI;
         lean = ease(lean, PARKED_LEAN, 4, step); steer = ease(steer, PARKED_STEER, 4, step);

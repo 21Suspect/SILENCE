@@ -303,12 +303,12 @@ async function search(page, id, quiet=false) {
   await reach(page,'pickup:'+id);
   await wait(330);
   if(quiet){
-    await page.keyboard.down('b');
+    await page.keyboard.down('c');
     await until(page,()=>JSON.parse(window.render_game_to_text()).player.breath.held);
   }
   try {
     await use(page,'pickup:'+id,id=>window.__WORLD__.state.items[id].holder===window.__WORLD__.objectives.localPlayer,id);
-  } finally { if(quiet)await page.keyboard.up('b'); }
+  } finally { if(quiet)await page.keyboard.up('c'); }
 }
 async function rejoin(host,guest,item){
   const identity=await guest.evaluate(()=>window.__SILENCE__.perf.instance);
@@ -584,16 +584,16 @@ async function run() {
   },bay);
   await wait(680);
   await Promise.all([shot(host,'host-wake'),shot(guest,'guest-wake')]);
-  await guest.keyboard.down('b');
+  await guest.keyboard.down('c');
   await until(host,()=>JSON.parse(window.render_game_to_text()).crew[0]?.[1].breath);
-  await guest.keyboard.up('b');
+  await guest.keyboard.up('c');
   await until(host,()=>!JSON.parse(window.render_game_to_text()).crew[0]?.[1].breath);
   await guest.keyboard.press('t');
   await until(host,()=>!!JSON.parse(window.render_game_to_text()).mark);
   await until(guest,()=>!!JSON.parse(window.render_game_to_text()).mark);
-  await host.keyboard.press('m');
+  await host.keyboard.press('Tab');
   await until(host,()=>JSON.parse(window.render_game_to_text()).mode==='map');
-  await wait(600);await shot(host,'shared-mark');await host.keyboard.press('m');
+  await wait(600);await shot(host,'shared-mark');await host.keyboard.press('Tab');
   stage('Breath and map mark shared');
   await host.evaluate(({x,z,yaw})=>{
     const dx=Math.sin(yaw)*3.25-Math.cos(yaw)*1.6,dz=Math.cos(yaw)*3.25+Math.sin(yaw)*1.6;

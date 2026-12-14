@@ -1,14 +1,14 @@
 import {RESOLUTIONS,DEFAULT_RESOLUTION} from './quality';
-export const defaultBindings={forward:'KeyW',back:'KeyS',left:'KeyA',right:'KeyD',sprint:'ShiftLeft',crouch:'ControlLeft',interact:'KeyE',fullscreen:'KeyF',rise:'Space',drop:'KeyQ',breath:'KeyB',bell:'KeyZ',map:'KeyM',lure:'KeyR',ping:'KeyT'};
+export const defaultBindings={forward:'KeyW',back:'KeyS',left:'KeyA',right:'KeyD',sprint:'ShiftLeft',crouch:'ControlLeft',interact:'KeyE',fullscreen:'KeyF',rise:'Space',drop:'KeyQ',breath:'KeyC',bell:'KeyZ',map:'Tab',pack:'KeyI',hints:'KeyO',lure:'KeyR',ping:'KeyT'};
 export type Action=keyof typeof defaultBindings;
-export type Settings={/** 2 since the resolution gained Auto (readSettings). */settingsVersion:number;quality:'low'|'medium'|'high'|'custom';/** Rows to render (720, 1080, 1440), 0 for the screen's own pixels, or -1 for Auto (game/core/quality.ts). */resolution:number;shadows:number;shadowRate:number;waterDetail:number;fog:number;/** Screen-space ambient occlusion: 0 off, 1 medium, 2 high (game/render/post/ambient-occlusion.ts). */ambientOcclusion:number;reflections:number;aa:number;anisotropy:number;/** Most frames a second to draw; 0 draws one for every refresh of the screen. */frameCap:number;fov:number;sensitivity:number;masterVolume:number;ambienceVolume:number;creatureVolume:number;objectiveHints:boolean;reducedMotion:boolean;/** The frame-time corner (game/ui/perf-overlay.ts). */perfOverlay:boolean;bindings:Record<Action,string>};
+export type Settings={/** 2 since the resolution gained Auto, 3 since holding the breath moved from B to C and the map from M to Tab (both in readSettings). */settingsVersion:number;quality:'low'|'medium'|'high'|'custom';/** Rows to render (720, 1080, 1440), 0 for the screen's own pixels, or -1 for Auto (game/core/quality.ts). */resolution:number;shadows:number;shadowRate:number;waterDetail:number;fog:number;/** Screen-space ambient occlusion: 0 off, 1 medium, 2 high (game/render/post/ambient-occlusion.ts). */ambientOcclusion:number;reflections:number;aa:number;anisotropy:number;/** Most frames a second to draw; 0 draws one for every refresh of the screen. */frameCap:number;fov:number;sensitivity:number;masterVolume:number;ambienceVolume:number;creatureVolume:number;objectiveHints:boolean;reducedMotion:boolean;/** The frame-time corner (game/ui/perf-overlay.ts). */perfOverlay:boolean;bindings:Record<Action,string>};
 /** The three sound sliders, in percent. 100 is the game's own mix; the slider sets how far below it you want it. */
 export const volumeKeys=['masterVolume','ambienceVolume','creatureVolume'] as const;
 export type VolumeKey=typeof volumeKeys[number];
 /** Slider percent to gain. Squared, so the steps feel even to the ear: 50% is a quarter of the power, and 100% leaves the mix untouched. */
 export const volumeGain=(percent:number)=>{const v=Math.max(0,Math.min(100,percent))/100;return v*v;};
-export const defaults=():Settings=>({settingsVersion:2,quality:'high',resolution:DEFAULT_RESOLUTION,shadows:4096,shadowRate:0,waterDetail:2,fog:1,ambientOcclusion:2,reflections:768,aa:4,anisotropy:16,frameCap:60,fov:69,sensitivity:1,masterVolume:100,ambienceVolume:100,creatureVolume:100,objectiveHints:true,reducedMotion:typeof matchMedia!=='undefined'&&matchMedia('(prefers-reduced-motion: reduce)').matches,perfOverlay:false,bindings:{...defaultBindings}});
-export function validKey(code:string){return /^(Key[A-Z]|Digit[0-9]|ShiftLeft|ShiftRight|ControlLeft|ControlRight|Space|ArrowUp|ArrowDown|ArrowLeft|ArrowRight)$/.test(code);}
+export const defaults=():Settings=>({settingsVersion:3,quality:'high',resolution:DEFAULT_RESOLUTION,shadows:4096,shadowRate:0,waterDetail:2,fog:1,ambientOcclusion:2,reflections:768,aa:4,anisotropy:16,frameCap:60,fov:69,sensitivity:1,masterVolume:100,ambienceVolume:100,creatureVolume:100,objectiveHints:true,reducedMotion:typeof matchMedia!=='undefined'&&matchMedia('(prefers-reduced-motion: reduce)').matches,perfOverlay:false,bindings:{...defaultBindings}});
+export function validKey(code:string){return /^(Key[A-Z]|Digit[0-9]|Tab|ShiftLeft|ShiftRight|ControlLeft|ControlRight|Space|ArrowUp|ArrowDown|ArrowLeft|ArrowRight)$/.test(code);}
 export function bindKey(settings:Settings,action:Action,code:string){
  if(!validKey(code))return false;
  const other=(Object.keys(settings.bindings) as Action[]).find(a=>a!==action&&settings.bindings[a]===code);
@@ -38,6 +38,14 @@ export function readSettings(value:string|null){const result=defaults();try{cons
  if(provided.length&&provided.every(a=>{const c=data.bindings[a];if(!validKey(c)||codes.has(c))return false;codes.add(c);return true;})){
   for(const a of provided)result.bindings[a]=data.bindings[a];
   for(const a of actions.filter(a=>!provided.includes(a))){const code=[defaultBindings[a],'KeyQ','KeyG','KeyR',...Array.from({length:26},(_,i)=>'Key'+String.fromCharCode(65+i))].find(c=>!codes.has(c))!;result.bindings[a]=code;codes.add(code);}
+ }
+ // Holding the breath used to default to B and the map to M, both out of reach of a hand on the movement keys. A save from before
+ // they moved, still on the old defaults, follows them to C and Tab, unless the new key has since been given to another action.
+ // A later choice of B or M is kept: the save is written back at the new version.
+ if(!(data.settingsVersion>=3)){
+  const free=(code:string)=>!Object.values(result.bindings).includes(code);
+  if(result.bindings.breath==='KeyB'&&free('KeyC'))result.bindings.breath='KeyC';
+  if(result.bindings.map==='KeyM'&&free('Tab'))result.bindings.map='Tab';
  }
  }
  }catch{}return result;}
