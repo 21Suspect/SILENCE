@@ -10,7 +10,7 @@ const { UPPER_ARM } = await import('../../../game/render/props/crew-arm.ts');
 
 const kit = () => {
   const scene = new THREE.Scene(), camera = new THREE.PerspectiveCamera(69, 1.6, .075, 20000);
-  const pose = camera.userData.handPose = { phase:0, motion:0, running:0, landing:0, grip:0, rack:false, reduced:false, slot:0,
+  const pose = camera.userData.handPose = { phase:0, motion:0, running:0, landing:0, rack:false, reduced:false, slot:0,
     bodyYaw:0, height:1.69, mounted:false };
   const torch = createTorchHand(scene, camera), carry = createCarryingHand(scene, camera);
   const right = scene.getObjectByName('Right glove'), left = scene.getObjectByName('Left glove');
@@ -195,7 +195,7 @@ test('with the lamp lowered both grips counter the legs and reverse together whe
   h.dispose();
 });
 
-test('the wrist settles across a wrapped yaw and held breath steadies the grip', () => {
+test('the wrist settles across a wrapped yaw and reduced motion steadies the grip', () => {
   const h = kit(), model = new THREE.Group();
   const move = i => {
     h.camera.rotation.set(0,i===0 ? Math.PI-.001 : -Math.PI+.001,0,'YXZ');
@@ -207,7 +207,7 @@ test('the wrist settles across a wrapped yaw and held breath steadies the grip',
   assert.ok(initial.distanceTo(base) < .001);
   h.pose.motion = h.pose.running = 1; h.pose.phase = Math.PI/2;
   const moving = move(2).distanceTo(base);
-  h.pose.grip = 1;
+  h.pose.reduced = true;
   assert.ok(moving>.01 && move(3).distanceTo(base) < moving*.3);
   h.dispose();
 });

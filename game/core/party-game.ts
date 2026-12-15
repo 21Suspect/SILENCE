@@ -21,7 +21,7 @@ type Hooks = {
 };
 const distanceLimit: Record<string, number> = {
   stone: NOISE.alarm, footstep: .58, bicycle: .5, bell: NOISE.bell, flashlight: NOISE.torchClick, ladder: NOISE.ladderRung,
-  landing: NOISE.sprintStep, gasp: NOISE.walkStep, water: .6,
+  landing: NOISE.sprintStep, water: .6,
 };
 const STEP_MS = 80, FULL_MS = 450, SILENCE_MS = 2400;
 
@@ -45,7 +45,7 @@ export function createPartyGame(channel: Coop, world: WorldV2, hooks: Hooks) {
     const release=pressed!==undefined && attending===undefined;
     if(attending!==pressed){pressed=attending;if(pressed!==undefined)attempt++;}
     const aid=attending?{attending,receipt:{attempt,seen:current.elapsed}}:release?{attending:0}:{};
-    return channel.input({ ...payload, ...aid, pose: active ? pose : { ...pose, breath: false, torch: false }, wake: current.wake }) !== false;
+    return channel.input({ ...payload, ...aid, pose: active ? pose : { ...pose, torch: false }, wake: current.wake }) !== false;
   };
   // A guest can be far outside the host's registered prompts. Check the actual seeded stone and its ground height.
   const withinReach = (pose: Pose, id: string) => {
@@ -124,7 +124,7 @@ export function createPartyGame(channel: Coop, world: WorldV2, hooks: Hooks) {
         const peer=others.get(id);
         if(peer){
           peer.x=down.x;peer.y=down.y;peer.z=down.z;
-          peer.breath=peer.torch=peer.bike=false;peer.riding=undefined;
+          peer.torch=peer.bike=false;peer.riding=undefined;
         }
         if (active && !globalThis.document?.hidden && !finished() && data.ping && validPoint(data.ping) && near(down,data.ping,4)){
           markSpot(id,down);hooks.note('A hiker marked the map');
@@ -249,7 +249,7 @@ export function createPartyGame(channel: Coop, world: WorldV2, hooks: Hooks) {
     if (channel.ids.length < 2) { events = []; sounds = []; return; }
     for (const [id, time] of poseAt) {
       const pose = others.get(id);
-      if (pose && now - time > SILENCE_MS && (pose.breath || pose.torch)) others.set(id, { ...pose, breath: false, torch: false });
+      if (pose && now - time > SILENCE_MS && pose.torch) others.set(id, { ...pose, torch: false });
     }
     const host = hooks.host();
     const all = dirty || now - full >= FULL_MS || host.wake !== wake;
@@ -277,7 +277,7 @@ export function createPartyGame(channel: Coop, world: WorldV2, hooks: Hooks) {
     if (all) { dirty = false; full = now; }
   }
   // Hidden tabs stop getting animation frames. Send the pause immediately and leave
-  // the simulation with neither a permanently held breath nor a frozen torch beam.
+  // the simulation without a frozen torch beam.
   const hide = () => {
     if (!globalThis.document?.hidden || !channel.online) return;
     active = false;

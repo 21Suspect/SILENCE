@@ -71,7 +71,7 @@ test('a parked frame and can stay at the cabin when the hiker walks off, then le
 
 function hiker() {
   const scene=new THREE.Scene(),crew=createCrew(scene),eye=new THREE.Vector3(0,1.66,4);
-  const pose={x:0,y:0,z:0,yaw:0,pitch:0,crouch:false,torch:false,breath:false,bike:false,slot:2};
+  const pose={x:0,y:0,z:0,yaw:0,pitch:0,crouch:false,torch:false,bike:false,slot:2};
   const poses=new Map([['guest',pose]]);
   const update=(dt=1/60,state)=>{crew.update(poses,['local','guest'],dt,eye,state);scene.updateMatrixWorld(true);};
   update();
@@ -230,4 +230,29 @@ test('a carried item moves to the rack and back without claiming or disposing th
   crew.dispose();
   assert.equal(disposed,false);
   original.geometry.dispose();original.material.dispose();
+});
+
+test('three peer beams aim separately and clear on switch-off, rescue, disconnect and exit', () => {
+  const scene=new THREE.Scene(),crew=createCrew(scene),eye=new THREE.Vector3(0,1.69,5);
+  const beams=()=>scene.children.filter(o=>o.isSpotLight);
+  assert.equal(beams().length,0,'no peer lights in solo');
+  crew.identify(0);
+  const pool=beams(),ids=['local','a','b','c'];
+  assert.equal(pool.length,3);
+  const poses=new Map(ids.slice(1).map((id,i)=>[id,{x:2*i,y:0,z:0,pitch:-.3,yaw:i*Math.PI/2,torch:true,bike:false,crouch:false}]));
+  const tick=state=>crew.update(poses,ids,1/30,eye,state);
+  tick();
+  const rays=pool.map(l=>l.target.position.clone().sub(l.position).normalize());
+  assert.ok(pool.every(l=>l.intensity>0 && l.target.parent===scene));
+  assert.ok(rays.every(v=>v.y<-.2));
+  assert.ok(rays[0].z<-.9 && rays[1].x<-.9 && rays[2].z>.9);
+  poses.get('a').torch=false;crew.down(new Set(['b']));tick();
+  assert.deepEqual(pool.map(l=>l.intensity>0),[false,true,false]);
+  poses.delete('c');tick();assert.ok(pool.every(l=>l.intensity===0));
+  poses.get('a').torch=true;tick();assert.ok(pool[0].intensity>0);
+  tick({phase:'escaped',repairs:{exit:'mine'}});
+  assert.ok(pool.every(l=>l.intensity===0));
+  assert.ok(beams().every((l,i)=>l===pool[i]));
+  crew.dispose();
+  assert.ok(pool.every(l=>!l.parent&&!l.target.parent));
 });

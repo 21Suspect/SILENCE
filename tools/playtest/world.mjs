@@ -56,7 +56,7 @@ export const darknessAt = hours => 1 - smoothstep(game.sky.solarDirection(hours)
 /** The world the creature and the bot share. One per run. */
 /** The game uses a first outing. True selects the old scripted opening for its own tests. */
 export async function createHeadlessWorld({ creatureSeed = 7741, trace, opening = false, creature = true,
-  collectTorch = false, routes, breath, watch, onMachine } = {}) {
+  collectTorch = false, routes, crouch, watch, onMachine } = {}) {
   const scene = new THREE.Scene(), collisions = game.collision.createCollisionWorld();
   collisions.replace('lair', [game.lair.lairRock()]);
   // The forest's trunks exactly as game/render/world/forest.ts streams them: every tree within 94 m, rebuilt every 4.5 m walked.
@@ -91,7 +91,7 @@ export async function createHeadlessWorld({ creatureSeed = 7741, trace, opening 
     inspect: () => ({ pickupPosition: seat.toArray() }),
   };
   const world2 = await quietly(async () => game.v2.createWorldV2({ scene, camera, container, heightAt, collisions, flashlight,
-    routes, breath, watch, onMachine, viewHeight: () => 720, riverX: W.riverX, exclusion: W.vegetationExclusion }));
+    routes, crouch, watch, onMachine, viewHeight: () => 720, riverX: W.riverX, exclusion: W.vegetationExclusion }));
 
   // The camera the creature checks itself against, which the bot points.
   const view = { position: new THREE.Vector3(), forward: new THREE.Vector3(0, 0, -1), right: new THREE.Vector3(1, 0, 0), up: new THREE.Vector3(0, 1, 0), verticalFov: 69, aspect: 16 / 9 };

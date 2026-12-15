@@ -5,7 +5,7 @@
  *   node --experimental-strip-types --no-warnings tools/playtest/escape.mjs --seeds 20 [--from 1] [--jobs 4]
  *        [--route boat|mine|helicopter] [--pace sprint|walk|adapt] [--luck seeded|worst] [--search] [--quiet-cord] [--creature] [--no-bank] [--trace] [--out work/playtest/escape.json]
  *   --pace adapt sprints until the first catch, then walks to make less noise. It never consults the lair location.
- *   --search on boat and mine tries cases in the bot’s own order, following packing slips without knowing case contents. --quiet-cord attempts the held-breath release.
+ *   --search on boat and mine tries cases in the bot’s own order, following packing slips without knowing case contents. --quiet-cord attempts the crouched release.
  *   --drop checks recovery of hand, pack and heavy items. --miss-flight waits out one rescue and recovers after the pad runs dry.
  *   node ... tools/playtest/escape.mjs --seed 7 --trace        (one seed in this process, steps printed as they happen)
  *
@@ -88,7 +88,7 @@ process.stderr.write('\n');
 const pad = (v, n) => String(v).padEnd(n), padL = (v, n) => String(v).padStart(n);
 const lines = [
   `escape playtest: ${options.route}, ${seeds.length} seeds, pace ${options.pace}, cord luck ${options.luck}, creature ${options.creature ? 'on' : 'off'}` +
-    (options.search ? ', unopened cases unknown' : '') + (options.quietCord ? ', hold breath' : '') +
+    (options.search ? ', unopened cases unknown' : '') + (options.quietCord ? ', crouch for the cord' : '') +
     (options.drop ? ', drop and recover' : '') + (options.missFlight ? ', miss first flight' : ''),
   `${pad('seed', 6)}${pad('result', 9)}${padL('steps', 6)}${padL('hours', 8)}${padL('day', 5)}${padL('walked m', 10)}${padL('pulls', 6)}${padL('window s', 9)}  first problem`,
 ];

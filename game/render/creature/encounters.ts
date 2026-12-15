@@ -190,7 +190,7 @@ export function createEncounters(
     // Each camera has its own first sight of the Listener.
     if(kind!=='reveal')relayCue(elapsed,kind,at);
   };
-  const percept:PlayerPercept={x:0,y:0,z:0,vx:0,vz:0,sprinting:false,crouching:false,flashlightOn:false,inWater:false,onLadder:false,indoors:false,breathHeld:false,untouchable:false};
+  const percept:PlayerPercept={x:0,y:0,z:0,vx:0,vz:0,sprinting:false,crouching:false,flashlightOn:false,inWater:false,onLadder:false,indoors:false,untouchable:false};
   const eye=new THREE.Vector3(),chest=new THREE.Vector3(),lamp=new THREE.Vector3();
   let treeCrawl:ReturnType<typeof createTreeCrawl>|undefined;
   let adminMode:CreatureMode='natural',dismissRequested=false,outsideReady=false,retryIn=0;
@@ -472,12 +472,12 @@ export function createEncounters(
     lineOfSight=!percept.untouchable&&reach<8&&Math.abs(player.y-root.position.y)<2.6&&chestClear();
   }
   // There is one attempt to grab, including during co-op. A hiker behind a
-  // wall or holding their breath cannot shield a friend. Once the intake
+  // wall or standing still cannot shield a friend. Once the intake
   // starts, a fraction of a metre between two hikers must not restart it.
-  function hikerScore(id:string,p:{x:number;y:number;z:number},holding:boolean,low:boolean){
+  function hikerScore(id:string,p:{x:number;y:number;z:number},low:boolean){
     const d2=(p.x-root.position.x)**2+(p.z-root.position.z)**2;
     if(!root.visible||d2>64||Math.abs(p.y-root.position.y)>=2.6)return d2;
-    if((holding||d2>9)&&!brain.heardHiker(id,p))return d2;
+    if(!brain.heardHiker(id,p))return d2;
     const canTouch=brain.inReach(p,root.position,chestDistance(p,low),openings(lastElapsed))&&chestClear();
     return d2-(canTouch?80:12)-(canTouch&&brain.contact&&id===hiker?64:0);
   }
@@ -1397,7 +1397,7 @@ export function createEncounters(
       percept.hiker=hiker;
       ear=hiker==='local'?player:options.forest?.origin??getView?.().position??player;
       percept.x=player.x;percept.y=player.y;percept.z=player.z;
-      if(senses){percept.vx=senses.vx;percept.vz=senses.vz;percept.sprinting=senses.sprinting;percept.crouching=senses.crouching;percept.flashlightOn=senses.flashlightOn;percept.inWater=senses.inWater;percept.onLadder=senses.onLadder;percept.indoors=senses.indoors;percept.breathHeld=!!senses.breathHeld;percept.untouchable=!!senses.untouchable;day=senses.day??1;}
+      if(senses){percept.vx=senses.vx;percept.vz=senses.vz;percept.sprinting=senses.sprinting;percept.crouching=senses.crouching;percept.flashlightOn=senses.flashlightOn;percept.inWater=senses.inWater;percept.onLadder=senses.onLadder;percept.indoors=senses.indoors;percept.untouchable=!!senses.untouchable;day=senses.day??1;}
       tick(dt,elapsed,player,forward,hours,senses?.exploring!==false);listener.root.visible=root.visible;
       audio.followCreature?.(root.visible?root.position:undefined);
     },

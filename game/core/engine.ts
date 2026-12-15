@@ -34,7 +34,6 @@ import type { NoiseEvent as CreatureNoise } from '../sim/creature/creature-brain
 import { NOISE, footstepNoise, createFootfalls } from '../sim/noise/noise-scale';
 import { createRun, RUN, runClockRate, openingGrace, type RunEvent, type SleepResult } from '../sim/run/run';
 import { createDayNoise } from '../sim/run/day-noise';
-import { createBreathHold } from '../sim/player/breath-hold';
 import { surfaceAt, stepSurfaceOf, WATER_DEPTH } from '../sim/world/surface';
 import type { CreatureSenses, CreatureMode } from '../render/creature/encounters';
 import { canCallRescue, canSprint, heldItem, heldKind, isHeavy, rewindClock, type ObjectiveEvent, type Exit } from '../sim/objectives/objectives';
@@ -120,7 +119,7 @@ export async function createGame(container:HTMLElement,hud?:LoadingHud):Promise<
   // precision near the eye is set by the near plane alone (1/z), so this costs the near ground nothing.
   const camera = new THREE.PerspectiveCamera(69,window.innerWidth/window.innerHeight,.075,20000);
   camera.rotation.order='YXZ';camera.layers.enable(2);
-  const handPose=camera.userData.handPose={phase:0,motion:0,running:0,landing:0,grip:0,rack:false,reduced:false,slot:0,bodyYaw:0,height:1.69,mounted:false,
+  const handPose=camera.userData.handPose={phase:0,motion:0,running:0,landing:0,rack:false,reduced:false,slot:0,bodyYaw:0,height:1.69,mounted:false,
     leftShoulder:new THREE.Vector3(),rightShoulder:new THREE.Vector3(),leftBusy:false,rightBusy:false};
   // The field of view the settings ask for, eased towards; the sprint widening is added on top of it each frame.
   let baseFov=camera.fov;
@@ -188,7 +187,7 @@ export async function createGame(container:HTMLElement,hud?:LoadingHud):Promise<
   let stepSound:'dirt'|'forest'|'wood'|'road'|'beach'|'water'='dirt';
   // The run (game/sim/run/run.ts): five days, dawn 06:00, a start at 13:00 on day 1. Being taken or sleeping moves the run's own time
   // (caught(), sleep()) and the clock is set to where it says: advance() is never called across such a jump, or it would count it twice.
-  const gameRun=createRun(),dayNoise=createDayNoise(),breathHold=createBreathHold();
+  const gameRun=createRun(),dayNoise=createDayNoise();
   let hours:number=RUN.startHour;
   /** The objectives' clock: absolute game hours that never go back (a night past midnight belongs to the day it began in, so it adds 24). */
   const absHours=()=>(gameRun.day-1+(hours<RUN.dawnHour?1:0))*24+hours;
@@ -211,7 +210,7 @@ export async function createGame(container:HTMLElement,hud?:LoadingHud):Promise<
     remembered:fieldNotes.remembered,canSleep:()=>gameRun.canSleepNow,localPlayer:channel.me,submit:action=>party?.submit(action)??false,doorRequest:door=>party?.door(door)??false,
     firstAid:{active:()=>channel.ids.length>1,claimed:site=>rescue.state().claimed.includes(site),take:site=>rescue.request({kind:'kit',site})},
     watch:keepWatch,reducedMotion:()=>settings.reducedMotion,
-    breath:{held:()=>breathHeldNow,label:()=>coarse?'Breath':'['+keyLabel(settings.bindings.breath)+']'},
+    crouch:{held:()=>held('crouch'),label:()=>coarse?'Crouch':'['+keyLabel(settings.bindings.crouch)+']'},
     routes,reading:open=>{
       reading=open;mapAt=-Infinity;clearInput();
       if(open){if(document.pointerLockElement===renderer.domElement)document.exitPointerLock();}
@@ -436,8 +435,8 @@ export async function createGame(container:HTMLElement,hud?:LoadingHud):Promise<
   // The host confirms the catch. Clients share its start pose, throw side and
   // clock. The host decides whether someone is still standing to help.
   type Scene={t:number;kind:'caught'|'sleep'|'lost';respawned:boolean;sleep?:Extract<SleepResult,{ok:true}>};
-  let grab:Scene|undefined,wokeAt=-Infinity,breathHeldNow=false,reloading=false;
-  let grip=0,lean=0,landing=0,pressure=0,impact=0,lastYaw=yaw,caughtBy='';
+  let grab:Scene|undefined,wokeAt=-Infinity,reloading=false;
+  let lean=0,landing=0,pressure=0,impact=0,lastYaw=yaw,caughtBy='';
   let taken:string|undefined,wakeCount=0,remoteWake:number|undefined,blinkUntil=0;
   const lastFoot=new THREE.Vector3(player.x,player.y,player.z);
   const blackout=document.createElement('div');blackout.style.cssText='position:absolute;inset:0;background:#000;z-index:4;pointer-events:none;opacity:0;display:flex;align-items:center;justify-content:center';
@@ -474,7 +473,7 @@ export async function createGame(container:HTMLElement,hud?:LoadingHud):Promise<
   function finishCapture(){
     capture.clear();grab=undefined;taken=undefined;
     blackout.style.opacity=card.style.opacity='0';
-    clearInput();breathHold.reset();pressure=grip=0;
+    clearInput();pressure=0;
   }
   function leaveHiker(id:string){
     const p=party?.others.get(id)??pose();
@@ -537,7 +536,7 @@ export async function createGame(container:HTMLElement,hud?:LoadingHud):Promise<
     // The Listener at the door: it is a very loud knock to it (250 m), so it runs to the door from wherever it was put and searches there.
     const doorPoint=door?world2?.doorPoint():undefined;
     if(doorPoint)encounters.hear({loudness:2.5,source:'door',x:doorPoint.x,z:doorPoint.z});
-    wokeAt=now;shadowDirty=true;stamina.reset();breathHold.reset();resetBike();pebble.reset();pressure=grip=0;
+    wokeAt=now;shadowDirty=true;stamina.reset();resetBike();pebble.reset();pressure=0;
     world2?.time(absHours(),true);
   }
   /** The bed: sleep till dawn if the night allows it, else a line saying why not. */
@@ -568,11 +567,11 @@ export async function createGame(container:HTMLElement,hud?:LoadingHud):Promise<
     ...(Math.hypot(player.x-lastFoot.x,player.z-lastFoot.z)>dt*12?{vx:0,vz:0}:{vx:(player.x-lastFoot.x)/Math.max(dt,.001),vz:(player.z-lastFoot.z)/Math.max(dt,.001)}),
     sprinting:hurry&&!crouch,crouching:crouch,flashlightOn:flashlight.active,inWater,onLadder:climbing,
     indoors:world2?.indoors(player)??false,untouchable:flying||!!grab||gameRun.over||sheltered(),blackout:!!grab&&(grab.kind==='lost'||screenOf(grab).black>=1),
-    day:gameRun.day,breathHeld:breathHeldNow,exploring:!mapOpen&&!inventoryOpen&&!reading&&!flying&&!grab&&!gameRun.over&&!rescue.mine(),
+    day:gameRun.day,exploring:!mapOpen&&!inventoryOpen&&!reading&&!flying&&!grab&&!gameRun.over&&!rescue.mine(),
   });
   let cycleSpeed=1,flying=false;
   let disposed=false,raf=0,last=performance.now(),frameAverage=16.67;
-  let pointerWasLocked=false,pointerLockPending=false;
+  let pointerWasLocked=false,pointerLockPending=false,lockedAt=-Infinity;
   let drag=false,mouseX=0,mouseY=0;
   let profileUntil=0,benchmarking=false;
   let diagnosticRatio:number|undefined;
@@ -613,7 +612,7 @@ export async function createGame(container:HTMLElement,hud?:LoadingHud):Promise<
   };
   const field=createFieldHud(container,settings,coarse&&WORLD_V2,{
     map:()=>islandMap?.toggle(),inventory:()=>inventory?.toggle(),menu:()=>admin.show(),mark:markSpot,
-    jump,bell:ringBell,pebble:toss,breath:on=>finger('breath',on),crouch:on=>finger('crouch',on),leave:dismountBike,
+    jump,bell:ringBell,pebble:toss,crouch:on=>finger('crouch',on),leave:dismountBike,
   });
   audio.onCreatureCue=(kind,at)=>field.heard(kind,at.x-player.x,at.z-player.z,yaw);
   const groundSound=(at:{x:number;y?:number;z:number})=>landingMaterial(collisions,!!world2?.indoors(at),at);
@@ -708,12 +707,16 @@ export async function createGame(container:HTMLElement,hud?:LoadingHud):Promise<
       } catch { pointerLockPending=false; /* Drag controls remain available inside embedded browsers. */ }
     }
   };
-  const mouseDown=(e:MouseEvent)=>{if(e.button!==0||admin.open||inventoryOpen||performance.now()-lastTouch<700)return;if(isActive())mouseTap.begin(performance.now());else mouseTap.cancel();drag=true;mouseX=e.clientX;mouseY=e.clientY;start();};
+  const mouseDown=(e:MouseEvent)=>{if(e.button!==0||admin.open||mapOpen||reading||inventoryOpen||performance.now()-lastTouch<700)return;if(isActive())mouseTap.begin(performance.now());else mouseTap.cancel();drag=true;mouseX=e.clientX;mouseY=e.clientY;start();};
   const mouseUp=(e:MouseEvent)=>{if(e.button===0&&drag&&isActive()&&mouseTap.end(performance.now())&&interact())shadowDirty=true;drag=false;};
   const mouseMove=(e:MouseEvent)=>{
-    if(admin.open||(grab&&(!taken||taken===channel.me||grab.respawned||grab.kind!=='caught'))||!isActive())return;
-    if(drag)mouseTap.move(document.pointerLockElement===renderer.domElement?Math.hypot(e.movementX,e.movementY):Math.hypot(e.clientX-mouseX,e.clientY-mouseY));
-    if(document.pointerLockElement===renderer.domElement){yaw-=e.movementX*.00165*settings.sensitivity;pitch-=e.movementY*.00165*settings.sensitivity;}
+    if(admin.open||mapOpen||inventoryOpen||reading||(grab&&(!taken||taken===channel.me||grab.respawned||grab.kind!=='caught'))||!isActive())return;
+    // Chrome can deliver the cursor's return from the map as a large relative move,
+    // sometimes before pointerlockchange. Ignore that handoff, including queued events.
+    const locked=document.pointerLockElement===renderer.domElement;
+    if(locked&&(!pointerWasLocked||e.timeStamp-lockedAt<65))return;
+    if(drag)mouseTap.move(locked?Math.hypot(e.movementX,e.movementY):Math.hypot(e.clientX-mouseX,e.clientY-mouseY));
+    if(locked){yaw-=e.movementX*.00165*settings.sensitivity;pitch-=e.movementY*.00165*settings.sensitivity;}
     else if(drag){yaw-=(e.clientX-mouseX)*.003*settings.sensitivity;pitch-=(e.clientY-mouseY)*.003*settings.sensitivity;}
     mouseX=e.clientX;mouseY=e.clientY;pitch=THREE.MathUtils.clamp(pitch,-1.28,1.32);
   };
@@ -759,12 +762,12 @@ export async function createGame(container:HTMLElement,hud?:LoadingHud):Promise<
   const lockChange=()=>{
     pointerLockPending=false;
     if(document.pointerLockElement===renderer.domElement){
-      if(admin.open){document.exitPointerLock();return;}
-      pointerWasLocked=true;
+      if(admin.open||mapOpen||inventoryOpen||reading){document.exitPointerLock();return;}
+      lockedAt=performance.now();pointerWasLocked=true;
       void audio.resume();
     }else if(pointerWasLocked){
       pointerWasLocked=false;
-      // Let go of on purpose, for the backpack: not a pause.
+      // Opening a menu releases the mouse without pausing.
       if(inventoryOpen||mapOpen||reading||world2?.ended)return;
       // Chrome can consume Escape while releasing the mouse, without a keydown.
       admin.show();
@@ -846,7 +849,7 @@ export async function createGame(container:HTMLElement,hud?:LoadingHud):Promise<
   const capture=createCaptureScene({scene,camera,world:collisions,support,groundSound,crew,encounters,audio,torch:flashlight.light});
   const peerPosition=new THREE.Vector3(),peerForward=new THREE.Vector3(),orbitHead=new THREE.Vector3();
   const cm=(n:number)=>Math.round(n*100)/100;
-  const pose=():Pose=>({x:player.x,y:player.y,z:player.z,yaw,pitch,crouch:cameraHeight<1.38,torch:flashlight.active&&!rescue.mine(),torchOwned:flashlight.owned||undefined,breath:breathHeldNow,bike:bike.mounted,
+  const pose=():Pose=>({x:player.x,y:player.y,z:player.z,yaw,pitch,crouch:cameraHeight<1.38,torch:flashlight.active&&!rescue.mine(),torchOwned:flashlight.owned||undefined,bike:bike.mounted,
     parked:channel.online&&!bike.mounted&&bikeView?.loaded?{x:cm(bike.position.x),y:cm(bikeView.root.position.y),z:cm(bike.position.z),
       yaw:cm(bikeView.yaw),slope:cm(bikeView.root.rotation.x),loaded:bike.loadKind?true:undefined}:undefined,
     riding:bike.mounted&&bikeView?{heading:bike.heading,slope:bikeView.root.rotation.x,lean:bikeView.lean,wheel:bikeView.wheelAngle,crank:bikeView.crankAngle,steer:bikeView.steer}:undefined});
@@ -857,11 +860,11 @@ export async function createGame(container:HTMLElement,hud?:LoadingHud):Promise<
     restored(id,at){
       if(id===channel.me){
         clearInput();world2?.letGo();teleport(at.x,at.z);player.y=at.y;
-        lastFoot.copy(player);steps.reset();breathHold.reset();pitch=-.12;
+        lastFoot.copy(player);steps.reset();pitch=-.12;
         blinkUntil=performance.now()+400;shadowDirty=true;
       }else{
         const peer=party?.others.get(id);
-        if(peer)Object.assign(peer,{x:at.x,y:at.y,z:at.z,bike:false,breath:false});
+        if(peer)Object.assign(peer,{x:at.x,y:at.y,z:at.z,bike:false});
       }
     },
   });
@@ -872,8 +875,7 @@ export async function createGame(container:HTMLElement,hud?:LoadingHud):Promise<
     const hiker=n.hiker?party?.others.get(n.hiker):undefined;
     const feet=hiker&&n.source!=='stone'?hiker.y:surveyHeightAt(n.x,n.z);
     const at={x:n.x,y:feet+.22,z:n.z};
-    if(n.source==='gasp'){at.y=feet+(hiker?.crouch ? .94 : 1.55);audio.gasp(at);}
-    else if(n.source==='flashlight'){at.y+=.97;audio.flashlightClick(at);}
+    if(n.source==='flashlight'){at.y+=.97;audio.flashlightClick(at);}
     else if(n.source==='landing')audio.foley('landing',at,groundSound({x:n.x,y:feet,z:n.z}));
     else if(n.source==='stone'||n.source==='water'||n.source==='bicycle'||n.source==='ladder')audio.foley(n.source,at);
     else if(n.source==='footstep')audio.hikerStep(at,n.loudness,!!(hiker&&world2?.indoors(hiker)));
@@ -940,7 +942,7 @@ export async function createGame(container:HTMLElement,hud?:LoadingHud):Promise<
       inviteButton.hidden=true;arrival?.disconnected(reason);
     },
   });
-  /** All sounds go to one brain. For touch, breath and door reach use the closest eligible hiker.
+  /** All sounds go to one brain. For touch and door reach use the closest eligible hiker.
    * Everybody's beam and view still count, including a friend covering a retreat. */
   const hunt=(dt:number,darkness:number,crouch:boolean,sprinting:boolean,inWater:boolean,climbing:boolean)=>{
     const input=senses(dt,crouch,sprinting,inWater,climbing);
@@ -953,14 +955,14 @@ export async function createGame(container:HTMLElement,hud?:LoadingHud):Promise<
         for(const [key,p] of party.others)if(!rescue.host.fallen(key))standing.set(key,p);
       }
       input.others=down.length?standing:party.others;
-      let closest=input.untouchable?Infinity:encounters.hikerScore(id,player,breathHeldNow,crouch);
+      let closest=input.untouchable?Infinity:encounters.hikerScore(id,player,crouch);
       for(const [key,p] of input.others){
         if(rescue.host.protected(key,elapsed))continue;
-        const dist=encounters.hikerScore(key,p,p.breath,p.crouch);
+        const dist=encounters.hikerScore(key,p,p.crouch);
         if(grab ? taken!==key : dist>=closest||sheltered(p))continue;
         closest=dist;id=key;subject=peerPosition.set(p.x,p.y,p.z);
         heading=peerForward.set(-Math.sin(p.yaw)*Math.cos(p.pitch),Math.sin(p.pitch),-Math.cos(p.yaw)*Math.cos(p.pitch));
-        Object.assign(input,{vx:0,vz:0,crouching:p.crouch,breathHeld:p.breath,indoors:world2?.indoors(p),untouchable:!!grab||gameRun.over});
+        Object.assign(input,{vx:0,vz:0,crouching:p.crouch,indoors:world2?.indoors(p),untouchable:!!grab||gameRun.over});
       }
     }
     input.hiker=id;
@@ -1086,8 +1088,8 @@ export async function createGame(container:HTMLElement,hud?:LoadingHud):Promise<
     /** The pause menu's creature spawns: 'natural', 'hunt', 'tree', 'idle', 'walk' or 'run'. */
     creatureSpawn(mode:CreatureMode='natural'){camera.getWorldDirection(forward);encounters.spawn(player,forward,mode);},
     creatureHunt(){this.creatureSpawn('hunt');},
-    /** The run: day, clock, status, the day's noise (its loudest place and noisiest ones), the breath, and the scene playing (caught, sleep or lost). */
-    run(){return{...gameRun.state(),hours,absHours:absHours(),noise:{loudest:dayNoise.loudest(),places:dayNoise.places(6)},breath:breathHold.state,scene:grab?{...grab,sleep:undefined}:undefined,doorBarred:world2?.cabinDoorBarred()??false};},
+    /** The run: day, clock, status, the day's noise (its loudest place and noisiest ones), and the scene playing (caught, sleep or lost). */
+    run(){return{...gameRun.state(),hours,absHours:absHours(),noise:{loudest:dayNoise.loudest(),places:dayNoise.places(6)},scene:grab?{...grab,sleep:undefined}:undefined,doorBarred:world2?.cabinDoorBarred()??false};},
     /** Put the run on day `n` (1 to 5) at clock hour `hour`, no events (a night: `setDay(2, 19.5)`). It changes where the run is, not the noise log. */
     setDay(n:number,hour=RUN.startHour){setClock(hour,n);return this.run();},
     /** Press the bed as the player would: sleeps (or says why not). */
@@ -1229,7 +1231,7 @@ export async function createGame(container:HTMLElement,hud?:LoadingHud):Promise<
           grab?.kind??(mapOpen?'map':inventoryOpen?'pack':reading?'board':waitingForHelp()?'down':rescue.carried()?'carrying':'play'),
         coordinates:'metres, +x east, -z north, y up, yaw zero toward -z',seed:WORLD_SEED,day:gameRun.day,hours,elapsed,
         player:{...pose(),speed:lastSpeed,velocity:velocity.toArray(),airborne,climbing:world2?.climbing,stamina:stamina.state,
-          breath:breathHold.state,pebble:pebble.cooling,pebbles:pebbleCount(),torch:flashlight.inspect(),inventory:world2?.inventory()},
+          pebble:pebble.cooling,pebbles:pebbleCount(),torch:flashlight.inspect(),inventory:world2?.inventory()},
         crew:party?[...party.others]:[],mark:party?.mark,route:route??null,guide,feedback:field.message,
         rescue:channel.ids.length>1?rescue.state():undefined,
         focus:focus?{id:focus.id,text:world2?.interaction.text,progress:world2?.interaction.progress}:undefined,
@@ -1414,10 +1416,6 @@ export async function createGame(container:HTMLElement,hud?:LoadingHud):Promise<
     const heavy=world2?!canSprint(world2.objectiveState,world2.localPlayer):false;
     const hurry=!locked&&!carrying&&!heavy&&bike.allows('sprint')&&((touchMove.lengthSq()>0&&touchPushed)||held('sprint'));
     const run=stamina.update(active?dt:0,hurry&&!crouch&&!flying&&!wasClimbing,lastSpeed);
-    // The breath (C by default): held, the Listener cannot hear it at 3 m; let go by force it is a gasp, which is a noise of its own.
-    const bh=breathHold.update(active&&!locked&&!flying?dt:0,!locked&&!flying&&held('breath'),run.exhausted);
-    breathHeldNow=bh.held;
-    if(bh.gasp){audio.gasp();noise.emit({type:'noise',loudness:bh.noise,source:'gasp',x:player.x,z:player.z});}
     const waterDistance=WORLD_V2?channelOffset(player.x,player.z):Math.abs(player.x-riverX(player.z));
     let moveSpeed=carrying?1.65:crouch?.95:gaitSpeed(run.blend);
     const waterY=riverSurfaceAt(player.x,player.z);
@@ -1496,7 +1494,7 @@ export async function createGame(container:HTMLElement,hud?:LoadingHud):Promise<
       if(steps.advance(dt,speed,crouch)&&!(world2&&inWater)){
         stepped=true;
         // The ground is one query (sim/world/surface.ts); indoors it is a wooden floor, and the walls do not stop the sound.
-        const material=inWater?'water':world2?.indoors(player)?'wood':WORLD_V2?surfaceAt(player.x,player.z):Math.abs(player.z-roadZ(player.x))<2.7?'road':offTrail<.25?'forest':'dirt';
+        const material=inWater?'water':world2?.indoors(player)?'wood':WORLD_V2?surfaceAt(player.x,player.z,player.y):Math.abs(player.z-roadZ(player.x))<2.7?'road':offTrail<.25?'forest':'dirt';
         stepSound=material==='path'?'dirt':material;
         const surface=material==='wood'?'wood':stepSurfaceOf(material);
         const loudness=footstepNoise({speed,sprinting:run.sprinting,crouching:crouch,surface});
@@ -1507,11 +1505,10 @@ export async function createGame(container:HTMLElement,hud?:LoadingHud):Promise<
     cameraHeight=THREE.MathUtils.damp(cameraHeight,carrying?1.51:crouch&&!swimming?1.05:1.69,7,dt);
     const motion=flying||swimming||airborne||bike.mounted?0:THREE.MathUtils.clamp(speed/1.8,0,1);
     const motionScale=settings.reducedMotion?0:1;
-    grip=THREE.MathUtils.damp(grip,bh.held?1:0,7,dt);
     lean=THREE.MathUtils.damp(lean,THREE.MathUtils.clamp(angleDelta(yaw,lastYaw)/Math.max(dt,.005),-3,3)*.008-directionX*.012,9,dt);
     lastYaw=yaw;landing*=Math.exp(-dt*9);impact*=Math.exp(-dt*7);
     const bob=(-Math.cos(walkingPhase*2)*(.017+run.blend*.012)*motion-landing*.108)*motionScale;
-    const breath=(Math.sin(now*.0013)*.004+Math.sin(now*.004)*pressure*.005)*(1-grip)*motionScale;
+    const breath=(Math.sin(now*.0013)*.004+Math.sin(now*.004)*pressure*.005)*motionScale;
     if(bikeView){
       if(!bike.mounted){rideInput={throttle:0,brake:0,steer:0};rideSpeed=0;}
       bikeView.update(active?dt:0,{mounted:bike.mounted,x:bike.position.x,z:bike.position.z,heading:bike.heading,speed:rideSpeed,steer:rideInput.steer,throttle:rideInput.throttle,brake:rideInput.brake});
@@ -1523,11 +1520,11 @@ export async function createGame(container:HTMLElement,hud?:LoadingHud):Promise<
     // Eyes open slowly, after loading and after waking at the cabin.
     const awakening=loading?0:Math.min(THREE.MathUtils.smoothstep((now-loadCompleteAt)/1000,0,3.2),THREE.MathUtils.smoothstep((now-wokeAt)/1000,0,3.2));
     camera.rotation.set(THREE.MathUtils.lerp(-1.18,pitch,settings.reducedMotion?1:awakening)+motionScale*(Math.sin(walkingPhase)*.0028*motion-.032*landing),
-      yaw,motionScale*(Math.cos(walkingPhase)*.006*motion+lean*(1-grip*.7)+(bikeView?.roll??0)),'YXZ');
+      yaw,motionScale*(Math.cos(walkingPhase)*.006*motion+lean+(bikeView?.roll??0)),'YXZ');
     // The settings' field of view eases in as before; sprinting adds a few degrees on top, eased by the stamina model's own blend.
     // The projection matrix is rebuilt only on a frame where the value really changed.
     baseFov=Math.abs(baseFov-settings.fov)<.001?settings.fov:THREE.MathUtils.damp(baseFov,settings.fov,2,dt);
-    const targetFov=baseFov+motionScale*(sprintFov(run.blend)-grip*3.4+(grab&&capture.mine?captureFov(grab.t):0));
+    const targetFov=baseFov+motionScale*(sprintFov(run.blend)+(grab&&capture.mine?captureFov(grab.t):0));
     if(camera.fov!==targetFov){camera.fov=targetFov;camera.updateProjectionMatrix();}
     staminaHud.update({allowed:active&&!locked&&!flying,value:run.value,exhausted:run.exhausted});
     if(!grab||watching)rescue.view.watch(rescue.state(),camera,dt,settings.reducedMotion,
@@ -1545,7 +1542,7 @@ export async function createGame(container:HTMLElement,hud?:LoadingHud):Promise<
     handPose.bodyYaw=bike.mounted?bike.heading:yaw-glance*Math.exp(-dt*turn);
     handPose.height=cameraHeight;handPose.mounted=bike.mounted;
     if(!bike.mounted)syncRack();
-    handPose.landing=landing;handPose.grip=grip;handPose.rack=!!bike.loadKind;handPose.reduced=settings.reducedMotion;handPose.slot=channel.slot;
+    handPose.landing=landing;handPose.rack=!!bike.loadKind;handPose.reduced=settings.reducedMotion;handPose.slot=channel.slot;
     const free=active&&!grab&&!mapOpen&&!inventoryOpen&&!reading;
     rescue.frame(free,!bike.mounted&&!airborne&&!climb&&!swimming&&!flying,held('interact'));
     handPose.leftBusy=handPose.rightBusy=false;
@@ -1629,7 +1626,7 @@ export async function createGame(container:HTMLElement,hud?:LoadingHud):Promise<
     const listen=hostile.behaviour==='search'||hostile.behaviour==='drift'||hostile.behaviour==='wait';
     // A friend's torch on the other side of the island cannot tell us where the Listener is.
     const lightInView=hostile.visible&&d<30&&dx*forward.x+dz*forward.z>0;
-    field.update({active:active&&!locked&&!reading&&!inventoryOpen&&!mapOpen,dt,now,breath:bh,capacity:breathHold.capacity,threat:pressure,
+    field.update({active:active&&!locked&&!reading&&!inventoryOpen&&!mapOpen,dt,now,threat:pressure,
       assisting:!!helping||carrying||!!rescue.focus||!!grab,
       phase:lightInView?hostile.stun:'none',pin:lightInView&&flashlight.active?tell.pin:0,left:tell.left,listening:listen,heldLight:flashlight.owned,bike:bike.mounted,bikeSpeed:bike.speed,online:channel.online,pebbles:pebbleCount(),cooldown:pebble.flying?1:pebble.cooling,impact,hint:settings.objectiveHints});
     if(grab?.kind==='caught'&&!grab.respawned)capture.light(darkness);
@@ -1659,7 +1656,7 @@ export async function createGame(container:HTMLElement,hud?:LoadingHud):Promise<
     if(probe)probe.marks.shadow1=performance.now();
     audio.update(dt,{position:camera.position,direction:forward,pressure,elapsed,step:stepped,speed:active&&!bike.mounted&&!airborne&&!flying&&!climb&&!swimming?speed:0,
       escapeSeconds:world2?.escapeSeconds,escapeRide:world2?.escapeRide,exit:world2?.objectiveState.repairs.exit,gate:world2?.stations.targets.gallery,
-      sprinting:active&&run.sprinting,stamina:run.value,winded:run.exhausted,breathHeld:bh.held,breathLeft:bh.held?bh.left:undefined,
+      sprinting:active&&run.sprinting,stamina:run.value,winded:run.exhausted,
       crouching:crouch,indoors:!!world2?.indoors(player),blackout:grab&&!watching?screenOf(grab).black:0,workId:world2?.interaction.focused?.id,workProgress:world2?.interaction.progress,
       darkness,surface:inWater?'water':stepSound,riverDistance:waterDistance});
     if(bikeView){const rolling=bike.mounted&&active&&!grab;if(rolling||wasRolling)bikeAudio.roll(rolling?Math.abs(rideSpeed):0,bikeSurface(),rideInput.throttle>0||rideSpeed<0?1:0);wasRolling=rolling;}

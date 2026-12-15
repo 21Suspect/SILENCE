@@ -38,7 +38,7 @@ export type ObjectivesRuntimeOptions = {
   /** The draw for each pull of the generator's cord, in [0, 1) (default Math.random); a test hands in its own. */
   random?: () => number;
   boat?: { x: number; z: number };
-  breath?: { held(): boolean; label(): string };
+  crouch?: { held(): boolean; label(): string };
   /** A guest submits actions to the host. The next accepted snapshot updates the pickups. */
   submit?: (action: ObjectiveAction) => boolean;
 };
@@ -199,16 +199,16 @@ export function createObjectivesRuntime(o: ObjectivesRuntimeOptions) {
       id: `pickup:${id}`, position: pickup.position, range: 2.6,
       work: () => {
         if (!state.items[id]?.bell || !hasRoomFor(state, me, item.kind)) return;
-        const breath = o.breath?.label() ?? 'Breath';
-        return o.breath?.held() ? { verb: `take the cord quietly\nKeep holding ${breath} until the cord comes free`, seconds: 2.7 } :
-          { verb: `take the starter cord · rings the bell\nTo stay quiet, hold ${breath} first and keep it down`, seconds: .85 };
+        const crouch = o.crouch?.label() ?? 'Crouch';
+        return o.crouch?.held() ? { verb: `take the cord quietly\nStay crouched until the cord comes free`, seconds: 2.7 } :
+          { verb: `take the starter cord · rings the bell\nCrouch first with ${crouch} to muffle the bell`, seconds: .85 };
       },
       // A heavy thing (a jerry can) needs the hands: a free pack slot is no room for it (the reducer refuses 'hands-full').
       label: () => item.kind === 'backpack' ? 'Left click to take the backpack' : hasRoomFor(state, me, item.kind) ? 'Left click to pick up ' + ITEM_NAME[item.kind].toLowerCase() :
         ITEM_NAME[item.kind] + (!isHeavy(item.kind) && hasPack(state, me) ? ' · Backpack full' : ' · Hands full'),
       enabled: () => state.items[id]?.status === 'world' && !inClosedCase(state.items[id], state.searched) &&
         !(item.kind === 'backpack' && hasPack(state, me)),
-      activate: () => { dispatch({ type: 'pickup', player: me, item: id, ...(state.items[id]?.bell && o.breath?.held() ? { quiet: true } : {}) }); },
+      activate: () => { dispatch({ type: 'pickup', player: me, item: id, ...(state.items[id]?.bell && o.crouch?.held() ? { quiet: true } : {}) }); },
     }));
   }
 

@@ -305,7 +305,7 @@ export async function playNight({ style, seed, minutes = 15, untilDawn = true, o
     world2.update({ dt, time: elapsed, player, darkness, active: !grab, simulate: true });
     const teleported = Math.hypot(player.x - lastFoot.x, player.z - lastFoot.z) > dt * 12;
     lastGroundSpeed = teleported ? 0 : Math.hypot(player.x - lastFoot.x, player.z - lastFoot.z) / dt;
-    const senses = { vx: teleported ? 0 : (player.x - lastFoot.x) / dt, vz: teleported ? 0 : (player.z - lastFoot.z) / dt, sprinting: hurry && !crouch, crouching: crouch, flashlightOn: torch, inWater, onLadder: false, indoors, untouchable: !!grab, blackout: !!grab && LV.grabTimeline(grab.t).black >= 1, day: gameRun.day, breathHeld: false };
+    const senses = { vx: teleported ? 0 : (player.x - lastFoot.x) / dt, vz: teleported ? 0 : (player.z - lastFoot.z) / dt, sprinting: hurry && !crouch, crouching: crouch, flashlightOn: torch, inWater, onLadder: false, indoors, untouchable: !!grab, blackout: !!grab && LV.grabTimeline(grab.t).black >= 1, day: gameRun.day };
     if (R.openingGrace(gameRun.day, hours, elapsed, seed * 131 + 7)) senses.untouchable = true;
     const wasVisible = probe.visible;
     encounters.update(dt, elapsed, player, forward, darkness, hours, senses); lastFoot.copy(player);

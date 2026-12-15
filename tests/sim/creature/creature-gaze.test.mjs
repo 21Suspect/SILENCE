@@ -42,28 +42,17 @@ test('searching, its head sweeps either side of the way to the last sound', () =
   assert.ok(Math.max(...wrapped.map(Math.abs)) < 1.4, 'about the sound, not round the back');
 });
 
-test('within 3 m it hears the breath and its face finds it: the gaze is the player\'s own place', () => {
+test('it never looks directly at a silent player even two metres away', () => {
   const w = world();
   w.player = { x: 2, y: 0, z: 0 };
-  // (Its head is not within reach of them here: this is about where it looks, and the catch has its own tests.)
-  const out = w.run(.5, { move: false, reach: Infinity }).out;
-  assert.equal(w.brain.inspect().breathing, true);
-  assert.ok(Math.hypot(out.gaze.x - 2, out.gaze.z) < 1e-9, 'exactly at them');
-  assert.ok(out.gaze.y > 1 && out.gaze.y < 2, 'at head height');
-});
-
-test('with the breath held, a player at 2 m is not looked at: it has heard nothing', () => {
-  const w = world();
-  w.player = { x: 2, y: 0, z: 0, breathHeld: true };
   let nearest = Infinity;
   for (let i = 0; i < 400; i++) { const g = w.step({ move: false }).gaze; if (g) nearest = Math.min(nearest, Math.hypot(g.x - 2, g.z)); }
-  assert.equal(w.brain.inspect().breathing, false);
   assert.ok(nearest > 3, `never at the player (closest ${nearest.toFixed(1)} m)`);
 });
 
 test('it never looks at a silent player it has not heard: not while it wanders, drifts, trots, runs or searches somewhere else', () => {
   const w = world({ round: () => [{ x: -40, z: -40 }, { x: -60, z: 10 }] });
-  w.player = { x: 12, y: 0, z: 0 };   // out of breath range (3 m), and silent
+  w.player = { x: 12, y: 0, z: 0 };   // silent
   let nearest = Infinity;
   const look = o => { const out = w.step(o), g = out.gaze; if (g) nearest = Math.min(nearest, Math.hypot(g.x - 12, g.z)); };
   for (let i = 0; i < 200; i++) look();   // the round

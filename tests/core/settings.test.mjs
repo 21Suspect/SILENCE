@@ -37,20 +37,13 @@ test('ambient occlusion defaults to high, keeps off, medium or high, and ignores
   for (const bad of [3, -1, '2', null, true, 1.5]) assert.equal(readSettings(JSON.stringify({ ambientOcclusion: bad })).ambientOcclusion, 2);
 });
 
-test('holding the breath is on C, and an old save without it gets C (or another free key) with every key still distinct',()=>{assert.equal(defaults().bindings.breath,'KeyC');const old=defaults();delete old.bindings.breath;const m=readSettings(JSON.stringify(old));assert.equal(m.bindings.breath,'KeyC');assert.equal(new Set(Object.values(m.bindings)).size,Object.keys(defaults().bindings).length);old.bindings.forward='KeyC';const clash=readSettings(JSON.stringify(old));assert.notEqual(clash.bindings.breath,'KeyC');assert.equal(new Set(Object.values(clash.bindings)).size,Object.keys(defaults().bindings).length);});
-test('a save from before the breath moved off B follows it to C, unless C is taken; a B chosen since is kept',()=>{
-  const before=defaults();before.settingsVersion=2;before.bindings.breath='KeyB';
-  assert.equal(readSettings(JSON.stringify(before)).bindings.breath,'KeyC');
-  assert.equal(readSettings(JSON.stringify(before)).settingsVersion,3);
-  const kept=readSettings(JSON.stringify(before));assert.equal(new Set(Object.values(kept.bindings)).size,Object.keys(defaults().bindings).length);
-  const taken=defaults();taken.settingsVersion=2;taken.bindings.breath='KeyB';taken.bindings.crouch='KeyC';
-  assert.equal(readSettings(JSON.stringify(taken)).bindings.breath,'KeyB');
-  const other=defaults();other.settingsVersion=2;other.bindings.breath='KeyV';
-  assert.equal(readSettings(JSON.stringify(other)).bindings.breath,'KeyV');
-  const chosen=defaults();bindKey(chosen,'breath','KeyB');assert.equal(chosen.settingsVersion,3);
-  assert.equal(readSettings(JSON.stringify(chosen)).bindings.breath,'KeyB');
-  const unversioned=JSON.parse(JSON.stringify(before));delete unversioned.settingsVersion;
-  assert.equal(readSettings(JSON.stringify(unversioned)).bindings.breath,'KeyC');
+test('old saves discard the retired breath key and keep custom movement keys',()=>{
+  const old=defaults();old.bindings.breath='KeyC';old.bindings.crouch='KeyV';
+  const restored=readSettings(JSON.stringify(old));
+  assert.equal(restored.bindings.crouch,'KeyV');
+  assert.ok(!('breath' in restored.bindings));
+  bindKey(restored,'crouch','KeyC');
+  assert.equal(restored.bindings.crouch,'KeyC');
 });
 test('the bicycle bell is on Z, and an old save without it gets Z (or another free key) with every key still distinct',()=>{assert.equal(defaults().bindings.bell,'KeyZ');const old=defaults();delete old.bindings.bell;const m=readSettings(JSON.stringify(old));assert.equal(m.bindings.bell,'KeyZ');old.bindings.forward='KeyZ';const clash=readSettings(JSON.stringify(old));assert.notEqual(clash.bindings.bell,'KeyZ');assert.equal(new Set(Object.values(clash.bindings)).size,Object.keys(defaults().bindings).length);});
 test('the map is on Tab, the pack on I and the objective on O, Tab can be bound, and every default key is distinct',()=>{

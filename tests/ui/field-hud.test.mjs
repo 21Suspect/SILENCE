@@ -14,23 +14,20 @@ function fixture(touch=false) {
   const settings=defaults(), doc={createElement:node}, root={ownerDocument:doc,appendChild(){}};
   const field=createFieldHud(root,settings,touch,{});
   const update=(patch={})=>field.update({
-    dt:.03,now:100,breath:{held:false,left:0,recovering:0},capacity:8,threat:0,active:true,
+    dt:.03,now:100,threat:0,active:true,
     phase:'none',pin:0,left:0,listening:false,bike:false,online:false,pebbles:0,cooldown:0,impact:0,hint:true,...patch,
   });
   return {settings,field,update,elements,words:()=>elements.map(e=>e.textContent).join(' ')};
 }
 
-test('the close prompt follows bindings, changes during a hold, warns before a gasp and leaves the bike controls clear',()=>{
+test('the close prompt rewards stillness and shows the bound distraction key when available',()=>{
   const {field,settings,update,words}=fixture();
-  bindKey(settings,'breath','KeyH');
+  bindKey(settings,'lure','KeyH');
   update({threat:.8});
-  assert.match(field.message,/Hold \[H\]/);
-  update({breath:{held:true,left:6,recovering:0}});
-  assert.equal(field.message,'Breath held');
-  update({breath:{held:true,left:1,recovering:0}});
-  assert.match(field.message,/gasp/);
-  update({breath:{held:false,left:0,recovering:3.9}});
-  assert.match(field.message,/Gasp/);
+  assert.match(field.message,/stay still/i);
+  update({threat:.8,pebbles:2});
+  assert.match(field.message,/\[H\].*pebble/i);
+  assert.doesNotMatch(words(),/breath|gasp/i);
   update({threat:.95,bike:true});
   assert.equal(field.message,'');assert.match(words(),/Dismount/);
   update({threat:.95,hint:false});
@@ -61,8 +58,6 @@ test('rescuers hear the warning without a competing tip to throw something',()=>
   assert.equal(field.message,'');assert.match(words(),/Clicks · behind/);
   update({threat:.68,assisting:true});
   assert.equal(field.message,'');
-  update({threat:.7,assisting:true,breath:{held:true,left:1,recovering:0}});
-  assert.match(field.message,/gasp/);
 });
 
 test('the beam has distinct pin, recoil, release and resistance feedback',()=>{
@@ -74,13 +69,13 @@ test('the beam has distinct pin, recoil, release and resistance feedback',()=>{
   update({phase:'starting'});assert.match(field.message,/resisted/);
 });
 
-test('a silent hunt has no direction caption and holding breath does not hide a footstep',()=>{
+test('a silent hunt has no direction caption and a cue does not hide a footstep',()=>{
   const {field,update,words}=fixture();
   update({threat:.6,listening:true});
   assert.doesNotMatch(words(),/Clicks|behind|Movement/);
   field.heard('clicks',0,5,0);
   field.noise(.22);
-  update({threat:.6,breath:{held:true,left:6,recovering:0}});
+  update({threat:.6});
   assert.match(words(),/Clicks · behind/);
   assert.match(words(),/22 m/);
   update({dt:1.55,threat:.66});

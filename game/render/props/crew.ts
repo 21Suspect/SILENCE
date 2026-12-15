@@ -11,6 +11,8 @@ import { buildHand } from './hand-model';
 import { createAidingHiker } from './aiding-hiker';
 import { createCrewShadows, type CrewShadows } from './crew-shadows';
 import { PARKED_LEAN, PARKED_STEER, type BicycleView } from './bicycle';
+import { SOFT_DECAY, TORCH_CANDELA, TORCH_NEAR } from './flashlight';
+import { LIGHT_TUNING } from '../../core/light-tuning';
 
 const angle = (from: number, to: number) => Math.atan2(Math.sin(to - from), Math.cos(to - from));
 const { clamp, damp, smoothstep } = THREE.MathUtils;
@@ -167,7 +169,26 @@ function hiker(index: number, scene: THREE.Scene, hands:ReturnType<typeof handLi
     }
   }
 
-  return { root, torso, sit, update(p: Pose, dt: number, eye: THREE.Vector3, id: string, state?: ObjectiveState, hidden=false, helping=false, patient?:DownedPose) {
+  const aim = new THREE.Vector3();
+  function shine(beam: THREE.SpotLight, p: Pose, dt: number, eye: THREE.Vector3) {
+    const gap = root.position.distanceTo(eye);
+    if (!p.torch || gap >= 65) { aim.setScalar(0); return; }
+    // Follow the displayed wrist or hood, but aim where the other player's camera points.
+    // Interpolate the unit vector so crossing the yaw seam never sweeps a full circle.
+    if (torch?.visible) torch.localToWorld(beam.position.set(0,0,-.125));
+    else light.getWorldPosition(beam.position);
+    const horizontal = Math.cos(p.pitch);
+    target.set(-Math.sin(p.yaw)*horizontal, Math.sin(p.pitch), -Math.cos(p.yaw)*horizontal);
+    if (aim.dot(target) <= 0) aim.copy(target);
+    else aim.lerp(target,1-Math.exp(-dt*22)).normalize();
+    beam.target.position.copy(root.position);
+    beam.target.position.y += p.bike ? 1.65 : 1.69-.64*crouch;
+    beam.target.position.addScaledVector(aim,16);
+    beam.intensity = TORCH_CANDELA*LIGHT_TUNING.torch*(1-smoothstep(gap,47,65));
+    beam.distance = 45*LIGHT_TUNING.torchReach;
+    beam.angle = Math.min(1.5,.32*LIGHT_TUNING.torchCone);
+  }
+  return { root, torso, sit, shine, update(p: Pose, dt: number, eye: THREE.Vector3, id: string, state?: ObjectiveState, hidden=false, helping=false, patient?:DownedPose) {
     aid?.reset();
     const {vx,vz,speed} = move(p,dt), k = 1 - Math.exp(-dt * 16);
     const gap = Math.hypot(eye.x - root.position.x, eye.z - root.position.z);
@@ -212,7 +233,7 @@ function hiker(index: number, scene: THREE.Scene, hands:ReturnType<typeof handLi
     }
     if (!p.bike) steps.advance(dt,speed,p.crouch);
     crouch = damp(crouch,!p.bike && p.crouch ? 1 : 0,10,dt);
-    if (!p.breath) breathing += dt * 2.1;
+    breathing += dt * 2.1;
     const stride = p.bike ? 0 : smoothstep(speed,.03,p.crouch?.79:1.55);
     const run = p.bike ? 0 : smoothstep(speed,1.8,5.6);
     const yaw = root.rotation.y, dir = Math.max(.001,speed);
@@ -299,6 +320,9 @@ function hiker(index: number, scene: THREE.Scene, hands:ReturnType<typeof handLi
 
 export function createCrew(scene: THREE.Scene, bicycle?: BicycleView, launch?:THREE.Object3D, ground?:(x:number,z:number,y:number)=>number) {
   const actors = new Map<string, ReturnType<typeof hiker>>();
+  // Reserve the three peer lights once in the lobby. Switching or losing a peer
+  // only changes intensity, keeping the scene's shader variants stable during play.
+  const beams: THREE.SpotLight[] = [];
   const hands=handLibrary(buildHand);
   const shadows=ground?createCrewShadows(scene,ground):undefined;
   let own: ReturnType<typeof bikeTape> | undefined, slot: number | undefined;
@@ -324,12 +348,19 @@ export function createCrew(scene: THREE.Scene, bicycle?: BicycleView, launch?:TH
       if(actor)actor.root.visible=false;
     },
     identify(index?:number){
+      if (index!==undefined && !beams.length) for (let i=0;i<3;i++) {
+        const beam=new THREE.SpotLight(0xfff0dc,0,45,.32,.88,SOFT_DECAY+TORCH_NEAR);
+        beam.name='Crew flashlight';beam.layers.enable(3);
+        scene.add(beam,beam.target);beams.push(beam);
+      }
       if (!bicycle || index===slot) return;
       untape(own);slot=index;
       own=index===undefined?undefined:bikeTape(index);
       if (own) (bicycle.root.getObjectByName('Bicycle fork')??bicycle.root).add(own);
     },
     update(poses: ReadonlyMap<string, Pose>, ids: readonly string[], dt: number, eye: THREE.Vector3, state?: ObjectiveState) {
+      for (const beam of beams) beam.intensity=0;
+      let nextBeam=0;
       shadows?.begin(eye);
       if(state?.phase==='escaped'&&state.repairs.exit!=='boat'){
         // Everyone has boarded or entered the mine together. The departing
@@ -362,11 +393,17 @@ export function createCrew(scene: THREE.Scene, bicycle?: BicycleView, launch?:TH
       for (const [id, pose] of poses) {
         let actor = actors.get(id);
         if (!actor) { actor = hiker(pose.slot ?? Math.max(0,ids.indexOf(id)),scene,hands,bicycle,shadows,ground); actors.set(id, actor); scene.add(actor.root); }
-        actor.update(pose,dt,eye,id,state,id===hidden||fallen?.has(id),carriers?.has(id),patients?.get(id));
+        const absent=id===hidden||fallen?.has(id);
+        actor.update(pose,dt,eye,id,state,absent,carriers?.has(id),patients?.get(id));
+        if(!absent && nextBeam<beams.length)actor.shine(beams[nextBeam++],pose,dt,eye);
       }
       if(bicycle?.loaded)shadows?.wheels(bicycle.root);
       shadows?.end();
     },
-    dispose() { for (const a of actors.values()) a.dispose(); actors.clear();local=undefined;localPose=undefined;passengers.removeFromParent();untape(own);shadows?.dispose();hands.dispose(); },
+    dispose() {
+      for (const beam of beams) { scene.remove(beam,beam.target);beam.dispose(); }
+      for (const a of actors.values()) a.dispose();
+      actors.clear();local=undefined;localPose=undefined;passengers.removeFromParent();untape(own);shadows?.dispose();hands.dispose();
+    },
   };
 }

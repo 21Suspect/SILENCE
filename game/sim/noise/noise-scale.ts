@@ -14,8 +14,8 @@
 
 /** Heard within (hundreds of metres), from the design's table, one value per row picked inside its range. */
 export const NOISE = {
-  // 5 to 8 m: crouch-walking, a whisper, a bicycle on a path.
-  crouchStep: .06, whisper: .06, bicyclePath: .07,
+  // Crouching carries about two metres. A whisper and a bike on a path carry farther.
+  crouchStep: .02, whisper: .06, bicyclePath: .07,
   // 20 to 25 m: walking, a door, a loaded bicycle on a path.
   walkStep: .22, door: .22, loadedBicyclePath: .25,
   // 40 to 50 m: talking, sprinting, a bicycle on rough ground.
@@ -26,8 +26,6 @@ export const NOISE = {
   generator: 1.5, pump: 1.5, hammering: 1.5,
   // The whole island: an engine, a siren, the chapel bell, dynamite, the helicopter.
   island: 20,
-  // Close up (3 m) it hears your breathing; held, nothing.
-  breath: .03,
   // The rest of what the game already makes, placed on the same scale.
   torchClick: .05, ladderRung: .12, pickupSmall: .06, pickupHeavy: .15, dropSmall: .2, dropHeavy: .45,
   refuel: .3, fuseInsert: .22, radio: .45, rattle: .25,
@@ -83,7 +81,7 @@ export function createFootfalls() {
 }
 
 /**
- * One footfall. The gait sets the row of the table (crouch 6 m, walk 22 m, sprint 45 m); the ground nudges it a little (gravel
+ * One footfall. The gait sets the row of the table (crouch 2 m, walk 22 m, sprint 45 m); the ground nudges it a little (gravel
  * crunches, moss deadens, wading splashes), never across a grade except in water, which is loud whatever you do.
  */
 export function footstepNoise(o: { speed: number; sprinting: boolean; crouching: boolean; surface: StepSurface }) {

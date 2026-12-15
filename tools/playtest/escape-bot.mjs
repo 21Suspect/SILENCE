@@ -23,7 +23,6 @@ import { createWalker, planCoarse, FRAME } from './walk.mjs';
 const O = await import('../../game/sim/objectives/objectives.ts');
 const T = await import('../../game/sim/objectives/objective-text.ts');
 const { goal, pickupAlert, planStatus, routeClue, routeProgress, routeOf, clockText: watchText } = await import('../../game/sim/objectives/guide.ts');
-const { createBreathHold } = await import('../../game/sim/player/breath-hold.ts');
 const { caseCrew, foundInCases, isCase } = await import('../../game/sim/run/field-cases.ts');
 const P = await import('../../game/sim/world/places.ts');
 const { WORLD_SEED } = await import('../../game/sim/world/world-flags.ts');
@@ -74,12 +73,12 @@ export async function playEscape({ seed, pace = 'sprint', luck = 'seeded', creat
   console.warn = (...a) => { warnings.push(a.join(' ').slice(0, 300)); };
 
   const result = { seed, route, pace, luck, creature, search, cases: [], ok: false, escaped: false, steps: 0, hours: 0, metres: 0, seconds: 0, issues: [], caught: 0, timeline: [], notes: [], parts: [] };
-  const machines = new Map(), breath = createBreathHold();
-  let wantsHold = false, watchAt;
+  const machines = new Map();
+  let crouching = false, watchAt;
   const world = await createHeadlessWorld({
     creatureSeed: seed, creature, opening: 'night', collectTorch: true,
     routes: { current: () => route, choose: () => {} },
-    breath: { held: () => breath.state.held, label: () => '[C]' },
+    crouch: { held: () => crouching, label: () => '[Ctrl]' },
     watch: until => { watchAt = until; },
     onMachine(id, at, kind) {
       if (at) machines.set(id, { at, kind });
@@ -169,14 +168,14 @@ export async function playEscape({ seed, pace = 'sprint', luck = 'seeded', creat
       const sprinting = walker.stamina.state.sprinting;
       if (!world2.climbing && steps.advance(dt, speed, false) && !inWater) {
         const surface = indoors ? 'wood' : game.surface.stepSurfaceOf(game.surface.surfaceAt(pos.x, pos.z));
-        const loudness = game.noiseScale.footstepNoise({ speed, sprinting, crouching: false, surface });
+        const loudness = game.noiseScale.footstepNoise({ speed, sprinting, crouching, surface });
         if (loudness > 0) world2.noise.emit({ type: 'noise', source: 'footstep', loudness, x: pos.x, z: pos.z });
       }
       world.camera.getWorldDirection(forward);
       view.position.copy(world.camera.position); view.forward.copy(forward); view.right.set(Math.cos(yaw), 0, -Math.sin(yaw)); view.up.crossVectors(view.right, view.forward).normalize();
       const protectedNow = !!grab || R.openingGrace(run.day, hours, seconds, seed) || (S().pad.lit && flat(pos, L.LANDING_PAD) < 6.5);
-      const senses = { hiker: me, vx: (pos.x - lastFoot.x) / dt, vz: (pos.z - lastFoot.z) / dt, sprinting, crouching: false,
-        flashlightOn: false, inWater, onLadder: world2.climbing, indoors, untouchable: protectedNow, blackout: screen?.black === 1, day: run.day, breathHeld: breath.state.held };
+      const senses = { hiker: me, vx: (pos.x - lastFoot.x) / dt, vz: (pos.z - lastFoot.z) / dt, sprinting, crouching,
+        flashlightOn: false, inWater, onLadder: world2.climbing, indoors, untouchable: protectedNow, blackout: screen?.black === 1, day: run.day };
       encounters.update(dt, seconds, pos, forward, darknessAt(hours), hours, senses); lastFoot.copy(pos);
       const body = encounters.probe();
       if (body.visible || wasVisible) collisions.replace('creature', encounters.solidColliders());
@@ -198,8 +197,8 @@ export async function playEscape({ seed, pace = 'sprint', luck = 'seeded', creat
         // Taken: the run moves to the next dawn, everything carried is kept, and the player wakes by the bed.
         result.caught++;
         result.notes.push(`caught at ${clockText(absHours())} ${fmt(pos)} during "${step.name}"`);
-        wantsHold = working = false; watchAt = undefined;
-        world2.letGo(); interaction.update(false); steps.reset(); breath.reset();
+        crouching = working = false; watchAt = undefined;
+        world2.letGo(); interaction.update(false); steps.reset();
         grab = { time: 0, woke: false };
         walker.wait(game.lives.GRAB.done);
         if (!grab.woke || encounters.grabbing) throw new Fatal('wake-failed', 'the Listener was still holding on at dawn');
@@ -219,8 +218,7 @@ export async function playEscape({ seed, pace = 'sprint', luck = 'seeded', creat
     const events = run.advance(hours);
     for (const e of events) { if (e.type === 'lost') throw new Lost('the sixth dawn came'); }
     world2.time(absHours());
-    const lungs = breath.update(dt, wantsHold, walker.stamina.state.exhausted);
-    if (lungs.gasp) world2.noise.emit({ type: 'noise', source: 'gasp', x: walker.pos.x, z: walker.pos.z, loudness: lungs.noise });
+
     world2.update({ dt, time: seconds, player: walker.pos, darkness: darknessAt(hours), active: !grab, simulate: true, work: working });
     if (watchAt !== undefined) {
       const body = world.encounters?.probe();
@@ -291,15 +289,14 @@ export async function playEscape({ seed, pace = 'sprint', luck = 'seeded', creat
         let done;
         try {
           if (got === 'pickup:cord' && quietCord) {
-            if (walker.stamina.state.exhausted) walker.wait(3);
-            wantsHold = true; walker.wait(FRAME);
+            crouching = true; walker.wait(FRAME);
           }
           const hold = interaction.focused.work?.();
           pulling = got === 'generator:cord';
           done = world2.activate(key);
           pulling = false;
           if (hold) { working = true; walker.wait(hold.seconds + .2); }
-        } finally { working = false; wantsHold = false; pulling = false; }
+        } finally { working = false; crouching = false; pulling = false; }
         walker.wait(.4);
         expectAfterRefusal(refusedBefore, name);
         if (!done) throw new Fatal('no-prompt', `${name}: activating ${prefix} did nothing`);

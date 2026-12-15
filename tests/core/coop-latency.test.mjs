@@ -54,7 +54,7 @@ async function room(t,parts=[]) {
     return link;
   }
   const up=path(),down=path(),cues=[];
-  const base={x:1,y:0,z:0,yaw:0,pitch:0,bike:false,breath:false,torch:false};
+  const base={x:1,y:0,z:0,yaw:0,pitch:0,bike:false,torch:false};
   const clock={day:1,wake:0,hours:8};
   let host,guest;
   const rescue=createRescue({

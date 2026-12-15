@@ -57,7 +57,7 @@ const dist = (a, b) => Math.hypot(a.x - b.x, a.z - b.z);
 
 // --- The scale and the clock ------------------------------------------------------------------------------------
 
-test('footstepLoudness is the noise scale\'s footstep: a sprint 45 m, a walk 22 m, a crouch 6 m, water loud', () => {
+test('footstepLoudness is the noise scale\'s footstep: a sprint 45 m, a walk 22 m, a crouch 2 m, water loud', () => {
   for (const surface of ['road', 'dirt', 'forest', 'water']) for (const [sprinting, crouching] of [[false, false], [true, false], [false, true]]) {
     const o = { speed: 3.4, sprinting, crouching, surface };
     assert.equal(footstepLoudness(o), footstepNoise(o), `${surface} ${sprinting} ${crouching}`);
@@ -195,7 +195,7 @@ test('very loud by being kept up: a faint sound flagged sustained is run to', ()
 
 test('a pebble can draw a search without revealing the silent hiker standing beside it', () => {
   const w = world();
-  w.player = { x: 0, z: 2, breathHeld: true };
+  w.player = { x: 0, z: 2 };
   w.noise(NOISE.alarm, 0, 3, { source: 'stone' });
   const o = w.step();
   assert.equal(w.brain.lastSound, 'stone');
@@ -209,7 +209,7 @@ test('a pebble can draw a search without revealing the silent hiker standing bes
 
 test('one hiker making noise does not reveal the silent friend next to them', () => {
   const w = world();
-  w.player = { x: 1.5, z: 0, hiker: 'guest', breathHeld: true };
+  w.player = { x: 1.5, z: 0, hiker: 'guest' };
   w.brain.hear({ source: 'footstep', x: 1.8, z: 0, loudness: NOISE.walkStep, hiker: 'local' });
   assert.equal(w.step().perceives, false);
   assert.equal(w.brain.heardHiker('local', w.player), true);
@@ -248,7 +248,7 @@ test('a packet of steps together cannot stand in for a runner, and a crouch ends
   assert.equal(w.run(.3, { move: false }).out.behaviour, 'trot');
   for(let i=1;i<T.sprintSteps;i++){w.brain.hear(step);w.run(.3,{move:false});}
   assert.equal(w.brain.behaviour,'run');
-  w.brain.hear({ ...step, loudness: NOISE.crouchStep });
+  w.brain.hear({ ...step, x: 1.8, loudness: NOISE.crouchStep });
   assert.equal(w.step().behaviour, 'drift');
 });
 
@@ -265,17 +265,17 @@ test('a stale unreachable sound turns into a local search, and an inaccessible p
   assert.deepEqual(patrol.brain.inspect().roundGoal, { x: -25, z: 5 });
 });
 
-test('a wall blocks the catch, one warning precedes contact, and holding breath cancels it', () => {
+test('a wall blocks the catch, a fading step cancels the warning, and a fresh step starts another', () => {
   const w = world();
   w.player = { x: 1.5, z: 0 };
   const close = { reach: .25, move: false, warningSeconds: .48 };
-  assert.equal(count(w.run(1, { ...close, clearReach: false }).events, 'strike'), 0);
+  w.noise(NOISE.walkStep,1.5);
+  assert.equal(count(w.run(1.2, { ...close, clearReach: false }).events, 'strike'), 0);
   const alarm = w.run(.32, close);
   assert.equal(count(alarm.events, 'warning'), 1);
   assert.equal(count(alarm.events, 'strike'), 0);
-  w.player = { ...w.player, breathHeld: true };
   assert.equal(count(w.run(.7, close).events, 'strike'), 0);
-  w.player = { ...w.player, breathHeld: false };
+  w.noise(NOISE.walkStep,1.5);
   const result = w.run(.55, close);
   assert.equal(count(result.events, 'warning'), 1);
   assert.equal(count(result.events, 'strike'), 1);
@@ -285,41 +285,22 @@ test('a steady beam acquired during the warning can stop the grab', () => {
   const w = world();
   w.player = { x: 1.5, z: 0 };
   const close = { reach: .25, move: false, warningSeconds: .48 };
+  w.noise(NOISE.walkStep,1.5);
   w.step(close);
   const result = w.run(1, { ...close, beam: true });
   assert.equal(count(result.events, 'flinch'), 1);
   assert.equal(count(result.events, 'strike'), 0);
 });
 
-test('a quiet hold on the intake makes it test the edges, regardless of where the silent player goes', () => {
-  const a = world(), b = world(), close = { warningSeconds: .78 };
-  for (const w of [a, b]) {
-    w.player = { x: 2, z: 0 };
-    assert.equal(count(w.run(.23, close).events, 'warning'), 1);
-  }
-  a.player = { x: 2, z: 0, breathHeld: true };
-  b.player = { x: -7, z: 3, breathHeld: true };
-  let cues = 0;
-  for (let frame = 0; frame < 110; frame++) {
-    const first = a.step(close), second = b.step(close);
-    assert.deepEqual(first.intent, second.intent);
-    assert.deepEqual(first.gaze, second.gaze);
-    assert.equal(first.perceives, false);
-    cues += count(first.events, 'clicks');
-  }
-  assert.equal(cues, 1);
-  assert.ok(dist(a.player, a.self) > 5, 'clear of breathing range before the hold expires');
-  a.player = { x: 2, z: 0, breathHeld: false };
-  assert.equal(count(a.run(2, close).events, 'strike'), 0);
-});
-
-test('a fresh step during the intake is still audible when holding breath', () => {
-  const w = world(), close = { warningSeconds: .78 };
-  w.player = { x: 2, z: 0 };
-  w.run(.21, close);
-  w.player = { x: 2, z: 0, breathHeld: true };
-  w.noise(NOISE.walkStep, 2, 0, { source: 'footstep' });
-  assert.equal(count(w.run(.8, close).events, 'strike'), 1);
+test('a pebble draws the search away from a still player even at arm’s length', () => {
+  const w = world();
+  w.player = { x: 1, z: 0, hiker:'guest' };
+  w.brain.hear({ source:'stone', loudness:.7, x:-10, z:0, hiker:'guest' });
+  const result = w.run(2, { reach:.3, warningSeconds:.78 });
+  assert.equal(w.brain.lastSound,'stone');
+  assert.ok(w.self.x < -3);
+  assert.equal(result.out.perceives,false);
+  assert.equal(count(result.events,'strike'),0);
 });
 
 test('a lamp that saves a friend determines recoil, even when the nearest player is elsewhere', () => {
@@ -424,54 +405,52 @@ test('a faint sound upgraded by a loud one: it calls then (it took up a loud noi
   w.noise(NOISE.bell, 30, 0); assert.equal(count(w.run(.1).events, 'call'), 1);
 });
 
-// --- Breathing and the catch ------------------------------------------------------------------------------------
-
-test('breathing: within 3 m it hears the player breathe, unless the breath is held', () => {
-  const near = world(); near.player = { x: 2.9, z: 0 };
-  let out = near.step({ reach: 5 });
-  assert.equal(out.perceives, true); assert.equal(out.behaviour, 'drift', 'it turns to the sound');
-  assert.ok(dist(near.brain.inspect().lead, { x: 2.9, z: 0 }) < 1e-9, 'exactly where they are');
-  const far = world(); far.player = { x: 3.2, z: 0 };
-  assert.equal(far.step({ reach: 5 }).perceives, false, 'not past 3 m');
-  const held = world(); held.player = { x: 2, z: 0, breathHeld: true };
-  const r = held.run(5, { reach: 5 });
-  assert.equal(r.out.perceives, false); assert.ok(!r.behaviours.includes('drift'));
+test('a silent hiker can stand nearby indefinitely and crouching steps only register at close range', () => {
+  const w = world();
+  w.player = { x: 1, z: 0, hiker:'guest' };
+  const still = w.run(15, { move:false, reach:.5 });
+  assert.ok(!still.out.perceives && !still.behaviours.includes('strike'));
+  const step = { source:'footstep', loudness:NOISE.crouchStep, x:2.1, z:0, hiker:'guest' };
+  w.brain.hear(step);
+  assert.equal(w.step({move:false,reach:.5}).perceives,false);
+  w.brain.hear({...step,x:1});
+  assert.equal(w.step({move:false,reach:.5}).behaviour,'strike');
 });
 
 test('the catch: it strikes only within reach of a player it perceives right now', () => {
   // Someone walking beside it makes a noise it hears: caught.
-  const w = world(); w.player = { x: 2, z: 0, breathHeld: true };
+  const w = world(); w.player = { x: 2, z: 0 };
   w.noise(NOISE.walkStep, 2, 0);
   const out = w.step({ reach: 1.5 });
   assert.equal(out.behaviour, 'strike'); assert.ok(types(out.events).includes('strike')); assert.equal(count(out.events, 'strike'), 1);
   assert.equal(w.step({ reach: 1.5 }).events.filter(e => e.type === 'strike').length, 0, 'one strike');
   // Out of reach: no strike however much noise.
-  const far = world(); far.player = { x: 5, z: 0, breathHeld: true }; far.noise(NOISE.walkStep, 5, 0);
+  const far = world(); far.player = { x: 5, z: 0 }; far.noise(NOISE.walkStep, 5, 0);
   assert.notEqual(far.step({ reach: 3 }).behaviour, 'strike');
-  // In reach but silent (breath held, standing still): passed by.
-  const still = world(); still.player = { x: 1, z: 0, breathHeld: true };
+  // In reach but silent (standing still): passed by.
+  const still = world(); still.player = { x: 1, z: 0 };
   const r = still.run(10, { reach: 1 });
-  assert.ok(!r.behaviours.includes('strike'), 'holding their breath, it walks right past');
+  assert.ok(!r.behaviours.includes('strike'), 'it walks right past');
 });
 
 test('the catch: a noise keeps the player perceived for 1.5 s, and no longer', () => {
-  const w = world(); w.player = { x: 2, z: 0, breathHeld: true }; w.noise(NOISE.walkStep, 2, 0);
+  const w = world(); w.player = { x: 2, z: 0 }; w.noise(NOISE.walkStep, 2, 0);
   w.step({ reach: 9 });
   assert.equal(w.step({ reach: 9 }).perceives, true);
   w.run(T.catchWindow - .15, { reach: 9 }); assert.equal(w.step({ reach: 9 }).perceives, true, 'still within 1.5 s');
   w.run(.3, { reach: 9 }); assert.equal(w.step({ reach: 9 }).perceives, false, 'past it');
   // A sprinting player\'s footfalls keep it perceived: caught after running past.
-  const s = world(); s.player = { x: 3, z: 0, breathHeld: true };
+  const s = world(); s.player = { x: 3, z: 0 };
   const r = s.run(3, t => { if (Math.abs(t % .4) < .05) s.noise(NOISE.sprintStep, 3, 0); return { reach: t < 2 ? 9 : 1.5 }; });
   assert.ok(r.behaviours.includes('strike'), 'running, noisy, in reach');
 });
 
 test('a noise elsewhere (a generator) does not make the player perceived', () => {
-  const w = world(); w.player = { x: 1, z: 0, breathHeld: true }; w.noise(NOISE.generator, 50, 0, { sustained: true });
+  const w = world(); w.player = { x: 1, z: 0 }; w.noise(NOISE.generator, 50, 0, { sustained: true });
   const r = w.run(1, { reach: 1 }); assert.equal(r.out.perceives, false); assert.ok(!r.behaviours.includes('strike'));
 });
 
-test('an untouchable player is neither heard breathing nor caught', () => {
+test('an untouchable player cannot be caught', () => {
   const w = world(); w.player = { x: 1, z: 0, untouchable: true }; w.noise(NOISE.walkStep, 1, 0);
   const r = w.run(2, { reach: 1 }); assert.ok(!r.behaviours.includes('strike')); assert.equal(r.out.perceives, false);
 });
@@ -632,7 +611,7 @@ test('the torch: pinned for .35 s it slows to a halt, is held 3.2 s, then gets g
 });
 
 test('a stunned creature cannot strike; asleep it cannot be stunned', () => {
-  const w = world(); w.player = { x: 1, z: 0, breathHeld: true }; w.noise(NOISE.walkStep, 1, 0);
+  const w = world(); w.player = { x: 1, z: 0 }; w.noise(NOISE.walkStep, 1, 0);
   w.run(.1, { reach: 9 }); w.noise(NOISE.walkStep, 1, 0);
   const r = w.run(.6, { beam: true, reach: 9 });
   assert.ok(types(r.events).includes('flinch'));
@@ -661,7 +640,7 @@ test('alert: a loud noise handed to it, no call; it wakes it; dismiss and forget
 
 test('struck and reset: after a catch it forgets and starts over; force runs a behaviour; unknown ones throw', () => {
   // (Breath held, so only the noise made it perceive them.)
-  const w = world(); w.player = { x: 1, z: 0, breathHeld: true }; w.noise(NOISE.walkStep, 1, 0);
+  const w = world(); w.player = { x: 1, z: 0 }; w.noise(NOISE.walkStep, 1, 0);
   assert.equal(w.run(.1, { reach: .5 }).out.behaviour, 'strike');
   w.brain.struck(); w.run(.2); assert.equal(w.brain.behaviour, 'round');
   w.noise(NOISE.bell, 30, 0); w.run(.2); w.brain.reset(); w.run(.1);
@@ -672,7 +651,7 @@ test('struck and reset: after a catch it forgets and starts over; force runs a b
 
 test('blind: nothing the player does in plain view matters, only what it hears', () => {
   // Torch on, sprinting in the open 10 m away, in full view: but silent (no noise events), so nothing.
-  const w = world(); w.player = { x: 10, z: 0, flashlightOn: true, sprinting: true, vx: 5, vz: 0, breathHeld: true };
+  const w = world(); w.player = { x: 10, z: 0, flashlightOn: true, sprinting: true, vx: 5, vz: 0 };
   const r = w.run(30, { reach: 8.9 });
   assert.deepEqual([...new Set(r.behaviours)], ['round']);
   assert.equal(w.brain.inspect().lead, undefined);

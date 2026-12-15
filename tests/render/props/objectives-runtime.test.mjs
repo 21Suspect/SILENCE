@@ -18,7 +18,7 @@ const setup = (over = {}) => {
   const scene = new THREE.Scene(), camera = new THREE.PerspectiveCamera(69, 1.6, .075, 100), registered = new Map();
   camera.position.set(0, 1.7, 0); camera.updateMatrixWorld(true);
   const rt = createObjectivesRuntime({
-    scene, camera, heightAt: () => 0, placements: over.placements ?? placements, newState: over.newState, breath: over.breath, localPlayer: over.me,
+    scene, camera, heightAt: () => 0, placements: over.placements ?? placements, newState: over.newState, crouch: over.crouch, localPlayer: over.me,
     pois: fakePois(over.table), random: over.random ?? (() => 0), load: () => new Promise(() => {}), submit: over.submit, firstAid: over.firstAid,
     interaction: { dropPoint: over.dropPoint, register: item => { registered.set(item.id, item); return () => registered.delete(item.id); } },
   });
@@ -95,7 +95,7 @@ test('a guest sees the closed case and only sees the part after a shared search'
   const newState = () => initialState({ cord: { kind: 'cord', status: 'world', inCase: 'well', poi: 'well', poiId: 'well',
     bell: true, at: { x: 2.15, z: 3.8 } } });
   let holding = false;
-  const options = { placements: places, newState, breath: {held:()=>holding,label:()=>'K'} };
+  const options = { placements: places, newState, crouch: {held:()=>holding,label:()=>'K'} };
   const host = setup(options), guest = setup({ ...options, me: 'other' });
   const h = guest.scene.getObjectByName('Pickup cord'), box = guest.scene.getObjectByName('Tool case • well');
   const cord = guest.registered.get('pickup:cord');
@@ -106,8 +106,8 @@ test('a guest sees the closed case and only sees the part after a shared search'
   host.use('case:well');guest.rt.setState(structuredClone(host.rt.state));
   assert.ok(h.visible && cord.enabled() && !guest.ok('case:well'));
   assert.ok(Math.abs(noises[0].x-2.15)<.01 && Math.abs(noises[0].z-3.8)<.01);
-  assert.match(cord.work().verb,/starter cord.*rings the bell\n.*hold K first/);
-  holding = true;assert.match(cord.work().verb,/quietly\nKeep holding K/);
+  assert.match(cord.work().verb,/starter cord.*rings the bell\n.*Crouch first with K/);
+  holding = true;assert.match(cord.work().verb,/quietly\nStay crouched/);
   for(let i=1;i<=12;i++)guest.rt.update(i/20);
   assert.ok(box.children[0].rotation.x < 0);
   box.updateMatrixWorld(true);

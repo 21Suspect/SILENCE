@@ -159,8 +159,8 @@ test('an open doorway, the player deeper than 2.5 m: it cannot reach, however lo
   edge(2.4, true); edge(2.6, false);
 });
 
-test('silent (breath held, nothing heard) beside an open doorway: it does not perceive them, so it does not strike', () => {
-  const s = siege({ open: 1, player: { x: 59.3, y: 0, z: 3.2, breathHeld: true }, noisy: t => t < .1 });
+test('silent (nothing heard) beside an open doorway: it does not perceive them, so it does not strike', () => {
+  const s = siege({ open: 1, player: { x: 59.3, y: 0, z: 3.2 }, noisy: t => t < .1 });
   s.run(9);
   assert.equal(s.events('strike').length, 0);
 });
@@ -177,7 +177,7 @@ test('a wall is between: a player pressed against the inside of a shut wall is n
 });
 
 test('a faint noise from inside draws it to the walls like any faint sound: it drifts, it does not besiege', () => {
-  const s = siege({ loudness: NOISE.crouchStep + .1, at: { x: 62, z: 14, yaw: 0 } });
+  const s = siege({ loudness: NOISE.walkStep, at: { x: 62, z: 14, yaw: 0 } });
   const seen = new Set(); for (let i = 0; i < 400; i++) seen.add(s.step().behaviour);
   assert.ok(seen.has('drift') && !seen.has('siege'));
   const l = toLocal(CABIN, s.w.self.x, s.w.self.z);

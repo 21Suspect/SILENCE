@@ -2,7 +2,7 @@
 
 Our boat struck rocks off a forest island. There is a bed in the cabin, a flashlight on the porch and a note on the door.
 
-> It’s blind. When the clicking stops, hold your breath.
+> It’s blind. When the clicking stops, stand still.
 
 A first-person survival horror game for the browser. Escape in five days on your own or with up to three friends. The game needs WebGL2 and hardware acceleration. Headphones help with direction.
 
@@ -20,7 +20,7 @@ Select **Play solo** or start a room. You wake at **13:00** with a pack by the b
 | **2 · Mine** | A belt for the pump house and a valve wheel for the mine gate. The gallery must drain before the gate will open. |
 | **3 · Helicopter** | Three fuses and fuel for the radio relay, plus bulbs, cable and fuel for the pad lights. Rescue comes at 06:00. The last pickup is at dawn on day five. |
 
-Red tool cases hold boat and mine parts. An empty case can hold a packing slip from a crew that worked at several sites. The map keeps the latest useful clue for your plan. The bell is tied to the starter cord. For a quiet release, hold **C** before taking the cord and keep holding it while you hold **E**.
+Red tool cases hold boat and mine parts. An empty case can hold a packing slip from a crew that worked at several sites. The map keeps the latest useful clue for your plan. The bell is tied to the starter cord. For a quiet release, crouch with **Ctrl** and stay crouched while holding **E**.
 
 The red cross and arrow show where you are and which way you face. A check marks a case the crew has searched. A pencil circle means you found gear and left it behind. For loose gear, look directly at the pickup prompt for a moment to note the place on your map. Squares mark dropped gear. Friends appear as dots in their jacket colours and a blue diamond marks the last crew signal.
 
@@ -34,7 +34,7 @@ After dark it searches the day's noisy places and roams the roads and trails. Th
 
 Listen for rustling brush, claws, clicks and a sudden intake of breath. A short caption gives the direction you heard the sound from. The Listener can move on while you turn. Press **O** to hide hints.
 
-- When it’s close, **stop moving and hold C**. A full breath lasts eight seconds, or three if exhausted. Release before the bar runs out. Gasping gives you away. Holding your breath leaves your footsteps audible.
+- When it’s close, **stop moving**. Standing still is silent. Crouched footsteps carry about two metres.
 - Look down near the cabin steps and along the trails. Press **E** to pocket a loose pebble. You can carry three. Aim away from your escape line, press **R** to throw one and use the sound of the impact to draw it away.
 - Keep the flashlight on its face. When it recoils, back away. It recovers sooner with repeated exposure. A steady beam during the final warning can buy you time.
 - On your own, a catch costs the rest of the day. You wake by the bed with your gear. You can also bar the cabin and try to sleep through a quiet night. The sixth dawn ends the run.
@@ -48,7 +48,7 @@ Listen for rustling brush, claws, clicks and a sudden intake of breath. A short 
 | W S A D on the bike | Pedal, brake, steer. Hold S once you have stopped to back up slowly, for getting off a trunk or out of a corner. The bars steer the way they do in a car in reverse. |
 | E | Use the prompt, operate doors, mount or dismount. Hold for repairs and release between actions. |
 | Left click | Pick up an item under the cursor or toggle the flashlight when looking away. |
-| C · R · Z | Hold your breath, toss a pebble, ring the bike bell. |
+| R · Z | Toss a pebble, ring the bike bell. |
 | Tab · 1 / 2 / 3 | Open the map. Choose a route on the map or notice board. |
 | + / − · scroll | Zoom in on your location or return to the whole island. You can also click the map, then drag. |
 | I · Q | Open the pack or drop the held item. Click a slot to equip or stow. Drag to move things between slots or out to the left to drop. |

@@ -97,7 +97,7 @@ export function createInteraction(container: HTMLElement, camera: THREE.Perspect
       const work = item.work?.();
       const key = !touch && options.keyLabel ? keyName() : undefined;
       const label = work ? work.verb : labelOf(item);
-      // Changing actions mid-hold (including starting to hold your breath) needs a fresh press.
+      // Changing actions mid-hold (including crouching to muffle the bell) needs a fresh press.
       // Otherwise the prompt looks ready even though the progress bar cannot move.
       const retry = work && wasDown && !working;
       const text = retry ? `${touch ? 'Lift your finger, then hold again' : `Release ${keyName()}, then hold it again`} to ${label}`

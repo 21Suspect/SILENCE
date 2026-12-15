@@ -304,12 +304,12 @@ async function search(page, id, quiet=false) {
   await reach(page,'pickup:'+id);
   await wait(330);
   if(quiet){
-    await page.keyboard.down('c');
-    await until(page,()=>JSON.parse(window.render_game_to_text()).player.breath.held);
+    await page.keyboard.down('ControlLeft');
+    await until(page,()=>JSON.parse(window.render_game_to_text()).player.crouch);
   }
   try {
     await use(page,'pickup:'+id,id=>window.__WORLD__.state.items[id].holder===window.__WORLD__.objectives.localPlayer,id);
-  } finally { if(quiet)await page.keyboard.up('c'); }
+  } finally { if(quiet)await page.keyboard.up('ControlLeft'); }
 }
 async function rejoin(host,guest,item){
   const identity=await guest.evaluate(()=>window.__SILENCE__.perf.instance);
@@ -612,10 +612,10 @@ async function run() {
   },bay);
   await wait(680);
   await Promise.all([shot(host,'host-wake'),shot(guest,'guest-wake')]);
-  await guest.keyboard.down('c');
-  await until(host,()=>JSON.parse(window.render_game_to_text()).crew[0]?.[1].breath);
-  await guest.keyboard.up('c');
-  await until(host,()=>!JSON.parse(window.render_game_to_text()).crew[0]?.[1].breath);
+  await guest.keyboard.down('ControlLeft');
+  await until(host,()=>JSON.parse(window.render_game_to_text()).crew[0]?.[1].crouch);
+  await guest.keyboard.up('ControlLeft');
+  await until(host,()=>!JSON.parse(window.render_game_to_text()).crew[0]?.[1].crouch);
   await guest.keyboard.press('t');
   await until(host,()=>!!JSON.parse(window.render_game_to_text()).mark);
   await until(guest,()=>!!JSON.parse(window.render_game_to_text()).mark);

@@ -41,7 +41,7 @@ test('host stamps player, time and generator roll and checks reach', () => {
   assert.equal(guestAction({ type: 'search', site: 'well' }, a, p, () => ({ x: 1, z: 18 })), undefined);
   const quiet = { type: 'pickup', item: 'cord', quiet: true };
   assert.equal(request(quiet).quiet, undefined);
-  assert.equal(guestAction(quiet, a, { ...p, breath: true }, near).quiet, true);
+  assert.equal(guestAction(quiet, a, { ...p, crouch: true }, near).quiet, true);
   assert.equal(request({ type: 'drop', at: { x: 50, z: 50 } }), undefined);
   assert.equal(request({ type: 'drop', at: { x: 1, z: 1, y: -500 } }), undefined);
   assert.equal(request({ type: 'drop', at: { x: 1, z: 1, y: '1' } }), undefined);
@@ -60,7 +60,7 @@ test('host stamps player, time and generator roll and checks reach', () => {
   assert.equal(readPose({ ...p, bike: true, riding: { ...riding, steer: -.38 } }).riding.steer, -.38);
   assert.equal(readPose({ ...p, bike: true, riding }).riding.wheel, 0);
   assert.equal(readPose({ ...p, bike: false, riding }).riding, undefined);
-  assert.deepEqual(readPose({ ...p, torch: true, extra: true }), { ...p, torch: true, bike: false, crouch: false, breath: false });
+  assert.deepEqual(readPose({ ...p, torch: true, extra: true }), { ...p, torch: true, bike: false, crouch: false });
 });
 
 test('one shared pickup, independent packs, and no lost items when a player leaves', () => {

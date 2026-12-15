@@ -14,15 +14,15 @@ shortens distances (weather itself is step 2). Every emitter in the game moves o
 
 | Piece | Owns | What it is |
 | --- | --- | --- |
-| A. The blind Listener | game/sim/creature/creature-brain.ts, game/render/creature/encounters.ts, their tests | No sight. Three grades: faint (stop, turn, drift; forget after 10 s of silence), loud (one call, trot to the spot, search 20 s listening), very loud or kept up (run at twice the player's sprint, stay while it lasts). A second noise redirects it. Hears breathing within 3 m unless held. By day asleep in its lair: a very loud noise anywhere, or a loud one near the lair, wakes it for a while. At dusk it leaves the lair for the loudest place of the day, then a round of the day's noisy places and the roads and paths. Worse each day: out earlier, searches longer, from day 4 a light sleeper. The torch still stuns it. Tells: its call when it hears a loud noise, clicks while it searches. |
+| A. The blind Listener | game/sim/creature/creature-brain.ts, game/render/creature/encounters.ts, their tests | No sight. Three grades: faint (stop, turn, drift; forget after 10 s of silence), loud (one call, trot to the spot, search 20 s listening), very loud or kept up (run at twice the player's sprint, stay while it lasts). A second noise redirects it. Standing still is silent. By day asleep in its lair: a very loud noise anywhere, or a loud one near the lair, wakes it for a while. At dusk it leaves the lair for the loudest place of the day, then a round of the day's noisy places and the roads and paths. Worse each day: out earlier, searches longer, from day 4 a light sleeper. The torch still stuns it. Tells: its call when it hears a loud noise, clicks while it searches. |
 | B. The run | game/sim/run/run.ts (new), game/sim/run/day-noise.ts (new), tests | Five days. Dawn and dusk events. Caught: wake by the bed at the next dawn with everything carried. Sleep in a bed till dawn if the place is quiet and its door barred; if it was loud there that day, the Listener comes to the door. Lost at the sixth dawn. Won by leaving. A day's noise log: its loudest place, its noisy places, whether a spot was loud today. |
 | C. Parts and the helicopter | game/sim/objectives/objectives.ts, objective-text.ts, game/sim/run/parts.ts (new), game/sim/world/world-layout.ts (lair and landing pad sites only), tests | The helicopter's parts placed by the seed: the call (a can of fuel and three fuses, at the relay hut) and the pad (bulbs, cable, a can of fuel for its lights), from at least three quarters of the island, one in the lair. Heavy parts (fuel) ride in the hands only, at a walk. Crates at the relay hut and the pad and a chest at the cabin bank parts for the run. The board at the cabin names each part's area. The call: the helicopter comes at the next dawn and lands only on a lit pad; its noise is the whole island; boarding wins. |
-| D. Breath, ground and the bicycle | game/sim/player/breath-hold.ts, game/sim/world/surface.ts, game/sim/player/bicycle.ts (all new), tests | Hold your breath: 8 s, less when winded, then a gasp. One query for the ground under a point: road, path, forest, water, beach. The bicycle: three times walking speed and nearly silent on roads and paths, slow and loud off them; a bell; a heavy part strapped on makes it slower and rattle (25 m). |
+| D. Ground and the bicycle | game/sim/world/surface.ts, game/sim/player/bicycle.ts (all new), tests | One query for the ground under a point: road, path, forest, water, beach. The bicycle: three times walking speed and nearly silent on roads and paths, slow and loud off them; a bell; a heavy part strapped on makes it slower and rattle (25 m). |
 
 ## Wave 2: into the game (one at a time, each reviewed and tested in the browser)
 
 1. The run and the Listener in the engine: day counter and dawn wake by the bed, the catch without lives, the lair, the noise
-   log, breath hold on a key, every emitter on the scale, the playtest bot on the same modules.
+   log, every emitter on the scale, the playtest bot on the same modules.
 2. Parts, crates, the chest and the board in the world (objectives-runtime, interaction prompts, HUD text).
 3. The bicycle in the world: mount and dismount, riding, the bell, strapping a heavy part, back at the cabin on waking.
 4. The landing pad and the finale: the pad's lights and fuel, the call, the helicopter at dawn, the light that holds the
@@ -53,11 +53,8 @@ The questions the design left open, answered so the code can follow one rule eac
 - **A generator is on or off.** Its noise is one source that sounds for as long as it runs, not a beep every seven seconds.
   The hearing model keeps a set of running sources (generator, pump, the pad's generator, the helicopter) that the Listener
   hears whenever it is inside their reach; one-off sounds stay events.
-- **The Listener turns its head to what it hears.** Blind, it still faces sound: its face follows the last noise it took up,
-  and when it hears breathing close by its face finds the breath. It never tracks a silent player.
-- **Close by, sneaking is the way out.** A crouch-walk is heard within 6 m and breathing within 3 m: inside 3 m you hold
-  your breath and keep still; between 3 and 6 m you hold still or creep away; past 6 m you can sneak off. Thrown things
-  (a bottle, a stone) are the cheap lure for leading it away (step 2, with the other lures).
+- **The Listener turns its head to what it hears.** Its gaze follows the last noise it took up. It never tracks a silent player.
+- **Close by, stand still.** Crouch-walking carries about two metres. A thrown pebble draws it to the impact point.
 - **It is fast.** It runs at twice the player's sprint; its gait must keep up and stay readable.
 - **It sounds like it moves.** Footfalls on every surface (leaves and earth, rock, wood, the road, water), quick and light for
   eight legs, varied so they never repeat, louder when it runs; plus the scrape of climbing on bark and rock. (A sound task.)

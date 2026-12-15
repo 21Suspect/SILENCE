@@ -17,8 +17,8 @@
  * Too big to enter a building: a loud noise from inside makes it besiege it (behaviour 'siege', see siegeStep): it comes to the walls,
  * goes round them, tries the doors (scratching), forces a shut one after a while if the noise inside keeps up, and reaches in
  * through an open doorway for anyone it perceives near it. Quiet inside, it searches outside and moves on.
- * A second noise redirects it (see `take`): that is how a player leads it away. Within 3 m it hears breathing unless it is held.
- * It catches only a player it perceives right now: one who made a heard noise in the last 1.5 s or is breathing within 3 m.
+ * A second noise redirects it (see `take`): that is how a player leads it away.
+ * It catches only a player it perceives right now: one who made a heard noise in the last 1.5 s.
  *
  * By day it stays in its lair. A commotion can draw a distant answer.
  * At dusk it visits the day's loudest place and begins its round. Later
@@ -42,7 +42,7 @@ export type NoiseEvent = { loudness: number; source: string; x: number; z: numbe
 /** A sound that goes on for as long as the thing runs (a generator, a pump, the helicopter): see brain.source. */
 export type RunningSource = { x: number; z: number; loudness: number };
 
-/** What is true about the player this instant. The brain only uses where they are (for breathing and the catch) and the torch. */
+/** What is true about the player this instant. The brain only uses where they are (for the catch) and the torch. */
 export type PlayerPercept = {
   hiker?: string;
   x: number; y: number; z: number;
@@ -50,8 +50,6 @@ export type PlayerPercept = {
   vx: number; vz: number;
   sprinting: boolean; crouching: boolean; flashlightOn: boolean;
   inWater: boolean; onLadder: boolean; indoors: boolean;
-  /** Holding their breath: it cannot hear them breathe, whatever the distance. Default false. */
-  breathHeld?: boolean;
   /** Flying/noclip, already caught, or otherwise out of play: it can neither sense nor strike them. */
   untouchable?: boolean;
 };
@@ -140,7 +138,7 @@ export type BrainOutput = {
   flinching: boolean;
   stun: StunState;
   asleep: boolean;
-  /** It perceives the player right now (a heard noise of theirs in the last catchWindow, or breathing within 3 m). */
+  /** It perceives the player right now (a heard noise of theirs in the last catchWindow). */
   perceives: boolean;
 };
 
@@ -163,8 +161,6 @@ export const CREATURE_TUNING = {
   faintForget: 10,
   /** After two failed detours the body searches where it could get to. */
   blockedSeconds: 8,
-  /** After very close breathing falls silent, listen, then try the edge of the clearing. */
-  lostBreathPause: .82, lostBreathSpeed: 2.45,
 
   // --- Loud: call once, trot, search. 4 m/s is more than a walk (1.8) and under a sprint (5.6): a sprinter can still outrun it.
   trotSpeed: 4, trotArrive: 3,
@@ -327,10 +323,10 @@ export function createCreatureBrain(options: CreatureBrainOptions) {
   // Developer commands can still stage a hunt at noon for lighting and gait checks.
   let awakeByDay = false;
   let target: Vec2 | undefined, respRank = 0, lastSoundAt = -Infinity, lead: Lead | undefined;
-  let probeAfterBreath: Vec2 | undefined, searchBearing = 0, searchSide = 1;
+  let searchBearing = 0, searchSide = 1;
   let approach: { goal: Vec2; best: number; since: number } | undefined;
   let turnUntil = 0, searchUntil = 0, nextClicks = 0, pauseUntil = Infinity, roundGoal: Vec2 | undefined, plan: Vec2[] = [], pendingStart: Vec2 | undefined;
-  let perceivedUntil = -Infinity, provokedUntil = -Infinity, breathing = false, contact = 0;
+  let perceivedUntil = -Infinity, provokedUntil = -Infinity, contact = 0;
   const heardAt = new Map<string, { at: number; x: number; z: number; source: string; steps: number; chaseUntil: number }>();
   let cause: string | undefined;
   const carry: BrainEvent[] = [];
@@ -388,7 +384,6 @@ export function createCreatureBrain(options: CreatureBrainOptions) {
     const a = random() * Math.PI * 2, r = Math.sqrt(random()) * error;
     const loudBefore = mode === 'trot' || mode === 'run' || mode === 'search';
     target = { x: pos.x + Math.sin(a) * r, z: pos.z + Math.cos(a) * r };
-    probeAfterBreath = undefined;
     leadIsSource = sources.has(source);
     respRank = rank; lastSoundAt = now; lead = { x: target.x, z: target.z, source, grade, uncertainty: error, at: now };
     if (!night(input)) awakeByDay = true;
@@ -399,7 +394,6 @@ export function createCreatureBrain(options: CreatureBrainOptions) {
   }
   function listen(input: BrainInput, events: BrainEvent[]) {
     const p = input.player, self = input.creature, weather = input.weather ?? 'still';
-    breathing = false;
     // Keep the real sources for dusk. One-shot noises belong to the day
     // log, so they cannot all play back as one burst when the den opens.
     if (!night(input) && !awakeByDay && !alerts.length) {
@@ -482,13 +476,6 @@ export function createCreatureBrain(options: CreatureBrainOptions) {
       if (within) takeInside(within, n, grade, input, events);
       else if (charge) take(n, 'loud', n.source, input, events, tuning.errorVeryLoud, true, true);
       else take(n, grade, n.source, input, events, grade === 'faint' ? tuning.errorFaint : grade === 'loud' ? tuning.errorLoud : tuning.errorVeryLoud);
-    }
-    // Close up it hears breathing, a faint noise at the player's exact place, unless the breath is held. Asleep, it does not.
-    if (mode !== 'asleep' && mode !== 'strike' && !p.untouchable && !p.breathHeld && hears(NOISE.breath, dist(self, p), weather)) {
-      breathing = true;
-      // Through a wall it still hears them: that keeps the siege up, and it needs no other lead.
-      if (mode === 'siege' && siege && buildingAt([siege.b], p.x, p.z, -.3)) { siege.lastInside = now; lastSoundAt = now; }
-      else take(p, 'faint', 'breath', input, events, 0);
     }
   }
 
@@ -727,17 +714,6 @@ export function createCreatureBrain(options: CreatureBrainOptions) {
         return { intent: { target: roundGoal, speed: dist(self, roundGoal) > tuning.roundFar ? tuning.roundFarSpeed : tuning.roundSpeed, arrive: tuning.roundArrive * ARRIVE }, gaze: roundGoal };
       }
       case 'drift': {
-        // Waiting at arm's length for the entire ten-second investigation outlasts
-        // even a full eight-second hold. Once the breathing stops, sweep to one side
-        // of its last position. A new audible footstep or gasp breaks this off.
-        if (target && lead?.source === 'breath' && !breathing && now - lastSoundAt >= tuning.lostBreathPause) {
-          if (!probeAfterBreath) {
-            const bearing = Math.atan2(self.x - target.x, self.z - target.z) + (random() < .5 ? -.86 : .86);
-            probeAfterBreath = { x: target.x + Math.sin(bearing) * 7.5, z: target.z + Math.cos(bearing) * 7.5 };
-            events.push({ type: 'clicks' });
-          }
-          return { intent: { target: probeAfterBreath, speed: tuning.lostBreathSpeed, arrive: 1 }, gaze: probeAfterBreath };
-        }
         return { intent: { target, speed: now < turnUntil ? 0 : tuning.faintSpeed, arrive: tuning.faintArrive }, gaze: target };
       }
       case 'trot': {
@@ -849,7 +825,7 @@ export function createCreatureBrain(options: CreatureBrainOptions) {
     inReach,
     get lastSound() { return lead?.source; },
     get cause() { return cause; },
-    switchHiker() { perceivedUntil = -Infinity; breathing = false; contact = 0; cause = undefined; },
+    switchHiker() { perceivedUntil = -Infinity; contact = 0; cause = undefined; },
     heardHiker,
     get contact() { return contact > 0; },
     get pin() { return beamTime / tuning.stunPin; },
@@ -884,7 +860,7 @@ export function createCreatureBrain(options: CreatureBrainOptions) {
       if (mode !== 'asleep' && mode !== 'return') stun(input, events); else beamTime = 0;
       const p = input.player;
       for (const [id, point] of heardAt) if (now >= point.at + tuning.catchWindow) heardAt.delete(id);
-      const perceives = mode !== 'asleep' && mode !== 'return' && !p.untouchable && (now < provokedUntil || breathing || now < perceivedUntil || (!!p.hiker && heardHiker(p.hiker, p)));
+      const perceives = mode !== 'asleep' && mode !== 'return' && !p.untouchable && (now < provokedUntil || now < perceivedUntil || (!!p.hiker && heardHiker(p.hiker, p)));
       // The catch: only a player it perceives right now, in reach, and it is not held by the light.
       // Besieging a building it cannot get its head into: a wall is between it and anyone inside, so only an open doorway lets it reach.
       if (perceives && mode !== 'strike' && input.clearReach !== false && !stunning() && inReach(p, input.creature, input.reach, input.openings)) {
@@ -892,7 +868,7 @@ export function createCreatureBrain(options: CreatureBrainOptions) {
         if (!contact) {
           // Keep the evidence that actually started this attempt. Its next
           // lead might be a machine or another hiker trying to distract it.
-          cause = p.hiker && heardHiker(p.hiker, p) ? heardAt.get(p.hiker)?.source : breathing ? 'breath' : undefined;
+          cause = p.hiker && heardHiker(p.hiker, p) ? heardAt.get(p.hiker)?.source : undefined;
           if (delay > 0 && dt > 0) events.push({ type: 'warning' });
         }
         contact += dt;
@@ -900,8 +876,6 @@ export function createCreatureBrain(options: CreatureBrainOptions) {
       } else { contact = 0; if (mode !== 'strike') cause = undefined; }
       const action = act(input, events), flinching = stunning(), shaped = stunned(action.intent);
       let gaze = action.gaze;
-      // Close enough to hear the breath, its face finds it: the breath is at the player's place, which it has heard. Never otherwise.
-      if (breathing && mode !== 'strike') gaze = { x: p.x, y: p.y + 1.3, z: p.z };
       if (flinching && stunPhase !== 'starting') {
         // Flinch to one side of the beam. A target behind the shoulders
         // made the head twist backwards as the legs braced on a slope.
@@ -944,13 +918,13 @@ export function createCreatureBrain(options: CreatureBrainOptions) {
       queue.length = 0; alerts.length = 0; carry.length = 0; now = 0; mode = 'round'; modeAt = 0; started = false; wasNight = undefined; awakeByDay = false;
       siege = undefined; for (const src of sources.values()) src.inReach = false; leadIsSource = false;
       target = undefined; respRank = 0; lastSoundAt = -Infinity; lead = undefined; turnUntil = searchUntil = nextClicks = 0; pauseUntil = Infinity; roundGoal = undefined; plan = [];
-      pendingStart = undefined; perceivedUntil = provokedUntil = -Infinity; breathing = false; resetStun(); last = undefined;
+      pendingStart = undefined; perceivedUntil = provokedUntil = -Infinity; resetStun(); last = undefined;
     },
     inspect() {
       return {
         clock: now, behaviour: mode, inBehaviour: now - modeAt, asleep: mode === 'asleep', night: wasNight, day, lair: lair && { ...lair }, awakeByDay,
         lead: lead && { ...lead, age: now - lead.at }, target: target && { ...target }, response: mode === 'asleep' ? undefined : respRank, pendingStart: pendingStart && { ...pendingStart },
-        roundGoal: roundGoal && { ...roundGoal }, roundLeft: plan.length, perceived: Math.max(0, perceivedUntil - now), breathing, provoked: Math.max(0, provokedUntil - now),
+        roundGoal: roundGoal && { ...roundGoal }, roundLeft: plan.length, perceived: Math.max(0, perceivedUntil - now), provoked: Math.max(0, provokedUntil - now),
         searchLeft: mode === 'search' ? Math.max(0, searchUntil - now) : 0, quietFor: now - lastSoundAt, creature: { ...creature },
         flinch: { active: stunning(), phase: stunPhase, inPhase: stunT, held: stunHeldFor, spent: stunSpent, nextHeld: tuning.stunHeld[Math.min(stunSpent, tuning.stunHeld.length - 1)], outOfBeam },
         intent: last?.intent,

@@ -37,10 +37,6 @@ export type ForestAudioFrame = DepartureFrame & {
   /** The player's stamina, 1 full .. 0 empty, and whether they are locked out of sprinting: this is what the breathing follows. */
   stamina?: number;
   winded?: boolean;
-  /** The breath is held (game/sim/player/breath-hold.ts): no breathing is heard until it is let go. */
-  breathHeld?: boolean;
-  /** Seconds left in the current breath hold. */
-  breathLeft?: number;
   crouching?: boolean;
   indoors?: boolean;
   /** The current hold prompt. A cancelled interaction must also interrupt its sound. */
@@ -95,7 +91,7 @@ export class ForestAudio {
   private indoors = false;
   private flight?: GainNode;
   private jaws?: { gain: GainNode; filter: BiquadFilterNode; at: number };
-  private gaspAt = -Infinity;
+  private wakeBreathUntil = -Infinity;
   private ownBreaths = new Set<AudioScheduledSourceNode>();
   private planAt = 0;
   private alpine = 0;
@@ -104,7 +100,6 @@ export class ForestAudio {
   private water: Partial<Record<'river'|'surf',WaterSound>> = {};
   private breathing=createBreathing();
   private breathBus: GainNode | null = null;
-  private wasHolding = false;
   private nextPulse = 0;
   private surfVoices: {gain:GainNode;pan:PannerNode;side:number}[]=[];
   private riverGain: GainNode | null = null;
@@ -359,20 +354,10 @@ export class ForestAudio {
     source.stop(at + options.duration + 0.02);
   }
 
-  /**
-   * The player's own breath: an inhale and an exhale of band-passed noise, shaped by game/sim/player/breathing.ts (which decides the
-   * timing, the colour of each half and the little differences between breaths). A friend's gasp has a position and bypasses
-   * our breath hold. Both halves are scheduled at once and their nodes are dropped when the noise ends.
-   */
-  private playerBreath(breath:Breath,position?:Point,gasp=false,strength=1){
+  /** Stamina and waking sounds are local to the player. */
+  private playerBreath(breath:Breath,strength=1){
     if(!this.context||!this.noise||!this.master||this.context.state!=='running')return;
     const c=this.context,now=c.currentTime+.02;
-    const sink = this.emitter(position,position ? undefined : this.breathBus ?? undefined);
-    if (gasp) {
-      // The intake catches at the back of the throat before the longer rush of air.
-      this.noiseHit({ duration:.175, level:.094, attack:.021, frequency:427, endFrequency:923, type:'bandpass', ...sink });
-      this.noiseHit({ duration:.217, level:.081, attack:.048, frequency:583, endFrequency:1520, type:'bandpass', delay:.048, ...sink });
-    }
     for(const part of [breath.inhale,breath.exhale]){
       const start=now+part.delay,end=start+part.duration;
       const source=c.createBufferSource(),high=c.createBiquadFilter(),envelope=c.createGain();
@@ -382,23 +367,23 @@ export class ForestAudio {
       source.connect(high);
       const nodes:AudioNode[]=[high,envelope];
       // Narrow resonances of the throat and mouth, with the brightest air receding
-      // behind them. A gasp begins constricted and opens as the chest fills.
+      // behind them.
       for(const band of [...part.bands,{frequency:inhale ? 461 : 329, q:2.1, gain:1.9}]){
         const filter=c.createBiquadFilter(),gain=c.createGain();
         const throat = band.frequency < 470, airy = band.frequency > 1800;
         filter.type='bandpass';filter.Q.value=band.q*1.6;
         // The colour glides over the breath: an inhale brightens, an exhale sinks as the air runs out.
         const center = band.frequency * (throat ? 1 : .86);
-        filter.frequency.setValueAtTime(center*(gasp && inhale ? .69 : 1),start);
+        filter.frequency.setValueAtTime(center,start);
         filter.frequency.exponentialRampToValueAtTime(center*part.sweep,end);
         gain.gain.value=band.gain*(airy?.68:1.38)*strength;
         high.connect(filter).connect(gain).connect(envelope);nodes.push(filter,gain);
       }
       envelope.gain.value=0;envelope.gain.setValueCurveAtTime(part.curve,start,part.duration);
-      envelope.connect(sink.to ?? this.master);
-      if (!position) this.ownBreaths.add(source);
+      envelope.connect(this.breathBus ?? this.master);
+      this.ownBreaths.add(source);
       // The noise buffer is 8 s long; start somewhere in its first five seconds so the segment (at most about two seconds) never runs off the end.
-      this.track(source,nodes,sink.emitter);source.start(start,Math.random()*5);source.stop(end+.05);
+      this.track(source,nodes);source.start(start,Math.random()*5);source.stop(end+.05);
     }
   }
 
@@ -439,7 +424,7 @@ export class ForestAudio {
   hikerStep(at: Point, loudness: number, indoors: boolean) {
     const c = this.context;
     if (!c || !this.master || c.state !== 'running') return;
-    const ground = indoors ? 'wood' : surfaceAt(at.x,at.z);
+    const ground = indoors ? 'wood' : surfaceAt(at.x,at.z,at.y-.22);
     if (ground === 'water') { this.foley('water',at); return; }
     const quiet = loudness < .12;
     const step = walkerStep(ground === 'path' ? 'dirt' : ground, quiet ? .95 : loudness > .3 ? 5.6 : 1.8,
@@ -451,12 +436,6 @@ export class ForestAudio {
     source.buffer = clip; source.playbackRate.value = step.rate;
     gain.gain.value = step.level*.83;
     source.connect(gain).connect(pan); this.track(source,[gain,pan]); source.start();
-  }
-
-  /** The breath let out in a gasp (a hold run to its limit, or let go winded): one hard breath, as at empty stamina. */
-  gasp(position?: Point): void {
-    if (!position && this.context) this.gaspAt = this.context.currentTime;
-    this.playerBreath(makeBreath(1), position, true);
   }
 
   /** One short contact at the rescued hiker. Cloth, the pack and a first aid
@@ -472,14 +451,13 @@ export class ForestAudio {
     rescueFoley(this.action(this.emitter(self?undefined:{x,y,z})),kind,gain);
     if (kind==='revive' && self) {
       this.caughtUntil=this.impactUntil=this.focusUntil=0;
-      this.wasHolding=false;
       this.breathBus?.gain.setTargetAtTime(1,c.currentTime,.032);
       for (const old of this.ownBreaths) old.stop(c.currentTime+.033);
       // A soft intake peaks as the picture opens, then one unhurried exhale.
       const wake=makeBreath(.82);
-      this.gaspAt=c.currentTime+Math.max(0,wake.length-1.3);
+      this.wakeBreathUntil=c.currentTime+wake.length;
       this.wakingUntil=c.currentTime+wake.inhale.duration+.24;
-      this.playerBreath(wake,undefined,false,.55);
+      this.playerBreath(wake,.55);
     }
     return true;
   }
@@ -1161,34 +1139,18 @@ export class ForestAudio {
     const awake = !escape && blackout < .99 && now>=this.caughtUntil;
     const gallery = info.gate && (info.indoors || info.workId==='exit:gallery') ?
       .46*(1-smoothstep(Math.hypot(info.gate.x-info.position.x,info.gate.z-info.position.z),2.6,6)) : 0;
-    this.mix?.update(now, { darkness: info.darkness, hush: this.hushLevel, alpine: this.alpine, pressure, indoors: info.indoors, held: info.breathHeld || now<this.wakingUntil,
+    this.mix?.update(now, { darkness: info.darkness, hush: this.hushLevel, alpine: this.alpine, pressure, indoors: info.indoors, held: now<this.wakingUntil,
       warning: now < this.focusUntil, impact:now<this.impactUntil,blackout,
       tunnel: Math.max(gallery,escape?.tunnel??0), shore:escape?.shore });
     const touch = this.contact(awake ? info.workId : undefined, info.workProgress);
-    if (touch) this.handling(touch, !!info.breathHeld && info.workId === 'pickup:cord');
-    if (this.wasHolding !== !!info.breathHeld) {
-      this.wasHolding = !!info.breathHeld;
-      // Kill the already scheduled exhale too. A short hold followed by release must
-      // never resume that old exhale over the new one.
-      this.breathBus?.gain.setTargetAtTime(this.wasHolding ? 0 : 1, now, .012);
-      if (this.wasHolding) {
-        for (const source of this.ownBreaths) source.stop(now + .065);
-        this.noiseHit({ duration:.15, level:.075, frequency:1630, type:'bandpass', attack:.03 });
-        this.noiseHit({ duration:.102, level:.057, frequency:530, type:'bandpass', attack:.025, delay:.057 });
-      } else if (now - this.gaspAt > .3 && awake) {
-        this.noiseHit({ duration:.42, level:.068, frequency:815, type:'bandpass', attack:.071 });
-        this.noiseHit({ duration:.35, level:.034, frequency:1850, type:'bandpass', attack:.035, delay:.041 });
-      }
-    }
-    if (now >= this.nextPulse && awake && (pressure > .17 || info.breathHeld)) {
-      const strain = info.breathHeld ? 1 - smoothstep(info.breathLeft ?? 8, 0, 3.5) : 0;
-      const stress = Math.min(1, pressure * .76 + (info.breathHeld ? .22 : 0) + strain * .51);
+    if (touch) this.handling(touch, !!info.crouching && info.workId === 'pickup:cord');
+    if (now >= this.nextPulse && awake && pressure > .17) {
+      const stress = Math.min(1, pressure * .76);
       this.nextPulse = now + .97 - .5 * stress + (Math.random() - .5) * .067;
       for (const delay of [0, .165 - stress*.039]) {
         this.tone({ frequency: delay ? 83 : 98, endFrequency: 37, level: (.027 + .06 * stress) * (delay ? .57 : 1), duration: .174, attack: .012, delay });
         this.noiseHit({ duration: .153, frequency: delay ? 236 : 193, level: .048 + stress*.044, delay });
       }
-      if (strain > .45) this.noiseHit({duration:.166, frequency:427, level:.055*strain, attack:.046, delay:.194, type:'bandpass'});
     }
     this.updateEngines(now);
     // Diffuse forest ambience follows translation, but not head rotation. It
@@ -1198,10 +1160,8 @@ export class ForestAudio {
       pan.positionY.value=info.position.y+offset.y;
       pan.positionZ.value=info.position.z+offset.z;
     }
-    // At arm's length even a rested hiker can hear their own breath. This shapes
-    // the local mix only. The simulation owns whether the Listener heard it.
-    const breath=this.breathing.update(dt,{stamina:Math.min(info.stamina??1,.5-pressure*.27),winded:info.winded??false});
-    if(breath.breath&&!info.breathHeld&&awake&&now-this.gaspAt>1.3)this.playerBreath(breath.breath);
+    const breath=this.breathing.update(dt,{stamina:info.stamina??1,winded:info.winded??false});
+    if(breath.breath&&awake&&now>this.wakeBreathUntil)this.playerBreath(breath.breath);
     if (now >= this.waterAt) this.waterPosition(info,now);
     if (info.step !== undefined) {
       if (info.step) this.footstep(info.surface, info.speed, info.crouching);

@@ -22,13 +22,13 @@ test('one camera dip per landing across frame rates, with longer steps when runn
 
 test("the scale is the design's table: each row heard within its range", () => {
   const within = (name, lo, hi) => { const m = heardWithin(NOISE[name]); assert.ok(m >= lo && m <= hi, `${name}: ${m} m, wanted ${lo}-${hi}`); };
-  for (const n of ['crouchStep', 'whisper', 'bicyclePath']) within(n, 5, 8);
+  for (const n of ['whisper', 'bicyclePath']) within(n, 5, 8);
   for (const n of ['walkStep', 'door', 'loadedBicyclePath']) within(n, 20, 25);
   for (const n of ['talk', 'sprintStep', 'bicycleRough']) within(n, 40, 50);
   for (const n of ['bell', 'alarm', 'crateBreak']) within(n, 60, 80);
   for (const n of ['generator', 'pump', 'hammering']) within(n, 150, 150);
   assert.ok(heardWithin(NOISE.island) >= 1500, 'the whole island');
-  within('breath', 3, 3);
+  within('crouchStep', 2, 2);
 });
 
 test('grades follow how far a sound carries, and anything kept up is very loud', () => {

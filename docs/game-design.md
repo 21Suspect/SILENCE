@@ -45,7 +45,7 @@ back at midnight would make anyone caught after it wait a whole day.
 | Very loud or kept up (generator, hammering, an engine) | Runs, and stays for as long as it goes on |
 | A second noise while it searches | It turns to the new one. This is how you lead it away, and how you give yourself away |
 
-- **Close up** (3 m) it hears your breathing. Hold your breath (8 seconds, less when winded) and it passes.
+- Standing still makes no sound. A crouched step can give you away at about two metres.
 - **After searching** it goes back to its round: the day's noisy places, then the roads and paths.
 - **The island's size is your time.** It runs at twice your sprint, so a noise 300 m from it buys about 40 seconds.
 - It leaves at the same hour every night. A search lasts five seconds longer each night.
@@ -56,7 +56,8 @@ back at midnight would make anyone caught after it wait a whole day.
 
 | Action | Heard within |
 | --- | --- |
-| Crouch-walk, whisper, bicycle on a path | 5 to 8 m |
+| Crouch-walk | About 2 m |
+| Whisper, bicycle on a path | 5 to 8 m |
 | Walking, a door, a loaded bicycle on a path | 20 to 25 m |
 | Talking, sprinting, bicycle on rough ground | 40 to 50 m |
 | Bicycle bell, alarm clock, breaking a crate | 60 to 80 m |

@@ -49,7 +49,7 @@ test('each foot that lands is heard from where it landed: all eight legs, louder
   s.frame({ hours: 23.5 });
   s.encounters.hear({ loudness: 20, source: 'siren', x: 0, z: 0 });
   let status;
-  for (let i = 0; i < 30 * 60 && s.calls.filter(c => c.kind === 'creatureStep').length < 200; i++) { s.lookAway(); status = s.frame({ breathHeld: true }); }
+  for (let i = 0; i < 30 * 60 && s.calls.filter(c => c.kind === 'creatureStep').length < 200; i++) { s.lookAway(); status = s.frame({ }); }
   const steps = s.calls.filter(c => c.kind === 'creatureStep');
   assert.ok(steps.length >= 60, `${steps.length} footfalls (${status.brain.behaviour})`);
   assert.deepEqual([...new Set(steps.map(c => c.args[1]))].sort(), [0, 1, 2, 3, 4, 5, 6, 7], 'every leg');
@@ -59,9 +59,9 @@ test('each foot that lands is heard from where it landed: all eight legs, louder
   }
   assert.ok(Math.max(...steps.map(c => c.args[2])) > 5, 'a run is fast');
   assert.ok(new Set(steps.map(c => c.args[3])).size >= 1);
-  // The creature's own sounds are not noises it listens for: the only thing it ever heard is the siren (and, close, the breath).
+  // The creature's own sounds are not noises it listens for: the only thing it ever heard is the siren.
   const heard = s.trace.filter(e => e.type === 'heard');
-  assert.ok(heard.length >= 1 && heard.every(e => e.source === 'siren' || e.source === 'breath'), `heard: ${[...new Set(heard.map(e => e.source))]}`);
+  assert.ok(heard.length >= 1 && heard.every(e => e.source === 'siren'), `heard: ${[...new Set(heard.map(e => e.source))]}`);
 });
 
 test('a guest hears one reveal from their own view and local ground sounds from the replicated rig', async () => {
@@ -86,7 +86,7 @@ test('a running source on the host: it comes to a generator and the source is it
   const at = s.creature();
   s.encounters.source('generator', { x: at.x * .5, z: at.z * .5, loudness: 1.5 });
   let status;
-  for (let i = 0; i < 30 * 10; i++) { s.lookAway(); status = s.frame({ breathHeld: true }); }
+  for (let i = 0; i < 30 * 10; i++) { s.lookAway(); status = s.frame({ }); }
   assert.ok(['run', 'search'].includes(status.brain.behaviour) || status.brain.lead?.source === 'generator', `it took the generator up (${status.brain.behaviour})`);
   assert.equal(status.brain.sources.length, 1);
   s.encounters.source('generator', null);
@@ -110,7 +110,7 @@ test('a building under siege: it comes, scratches and knocks at the shut door, f
   for (let i = 0; i < 30 * 100 && !d.forced.length; i++) {
     s.lookAway();
     if (i % 15 === 0) s.encounters.hear({ loudness: .45, source: 'footstep', x: 0, z: 0 });
-    status = s.frame({ breathHeld: true, indoors: true });
+    status = s.frame({ indoors: true });
     if (status.presence === 'body' && status.brain.siege?.phase !== 'cross') { const c = s.creature(); nearest = Math.min(nearest, Math.max(Math.abs(c.x) - CABIN.hx, Math.abs(c.z) - CABIN.hz)); }
   }
   assert.equal(status.brain.behaviour === 'siege' || d.forced.length > 0, true, `besieging (${status.brain.behaviour})`);
@@ -132,7 +132,7 @@ test('closing a solid door during the intake cancels the grab before the opening
   const step = () => {
     s.lookAway();
     s.encounters.hear({ loudness: .45, source: 'footstep', x: s.player.x, z: s.player.z });
-    return s.frame({ breathHeld:true, indoors:true });
+    return s.frame({ indoors:true });
   };
   for(let i=0;i<30*10&&!s.encounters.feedback().contact;i++)step();
   assert.ok(s.encounters.feedback().contact,'armed through the open doorway');
@@ -157,7 +157,7 @@ test('through the open doorway: a player within 2.5 m of it, making a noise, is 
   for (let i = 0; i < 30 * 45 && !grabbed; i++) {
     s.lookAway();
     if (i % 15 === 0) s.encounters.hear({ loudness: .45, source: 'footstep', x: s.player.x, z: s.player.z });
-    status = s.frame({ breathHeld: true, indoors: true });
+    status = s.frame({ indoors: true });
     grabbed = s.encounters.takeStrike();
   }
   assert.equal(grabbed, false, 'deep inside, it cannot reach them');
@@ -168,7 +168,7 @@ test('through the open doorway: a player within 2.5 m of it, making a noise, is 
   for (let i = 0; i < 30 * 20 && !grabbed; i++) {
     s.lookAway();
     if (i % 15 === 0) s.encounters.hear({ loudness: .45, source: 'footstep', x: s.player.x, z: s.player.z });
-    s.frame({ breathHeld: true, indoors: true });
+    s.frame({ indoors: true });
     grabbed = s.encounters.takeStrike();
   }
   assert.equal(grabbed, true, 'its arms reached in');

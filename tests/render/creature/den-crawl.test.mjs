@@ -13,7 +13,7 @@ async function watch(t, below) {
   const x = lair.x, z = lair.z - below;
   const player = new THREE.Vector3(x,heightAt(x,z),z);
   world.streamForest(player);
-  const senses = {day:1,vx:0,vz:0,sprinting:false,crouching:false,flashlightOn:false,inWater:false,onLadder:false,indoors:false,breathHeld:true,untouchable:false};
+  const senses = {day:1,vx:0,vz:0,sprinting:false,crouching:false,flashlightOn:false,inWater:false,onLadder:false,indoors:false,untouchable:false};
   const up = new THREE.Vector3(0,1,0), dt = 1/30;
   let time = 0;
   function frame(hour) {

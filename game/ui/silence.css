@@ -137,7 +137,7 @@
 .sl-goal::before {inset:-86px -54px -116px -65px}
 .sl-tape::before {inset:-57px -106px -63px -65px}
 .sl-tape::after {content:'';position:absolute;left:0;top:.4em;width:.6em;height:.6em;border-radius:50%;background:#e57055;box-shadow:0 0 6px #ed684740}
-.sl-prompt::before, .sl-breath::before {
+.sl-prompt::before, .sl-threat::before {
   content:'';position:absolute;inset:-7px -30px;pointer-events:none;z-index:-1;
   background:radial-gradient(ellipse,#060a0ce0 0%,#060a0c88 45%,transparent 72%);
 }
@@ -150,12 +150,8 @@
   color:#fff9e8;background:#080e10ad;
   font:600 12px/1.53 Consolas,monospace;text-transform:uppercase;letter-spacing:.07em;
 }
-.sl-breath>div:first-child {font:600 clamp(12px,.85vw,16px)/1.6 Consolas,monospace;letter-spacing:.13em}
-.sl-breath.sl-held>div:first-child::before,.sl-breath.sl-held>div:first-child::after {
-  display:inline-block;content:'';margin:0 10px -2px 6px;width:4px;height:12px;border-block:1px solid currentColor;border-left:1px solid currentColor;
-}
-.sl-breath.sl-held>div:first-child::after {margin:0 6px -2px 10px;transform:rotate(180deg)}
-.sl-breath.sl-light>div:nth-child(2) {color:#eddba5}
+.sl-threat>div:first-child {font:600 clamp(12px,.85vw,16px)/1.6 Consolas,monospace;letter-spacing:.13em}
+.sl-threat.sl-light>div:nth-child(2) {color:#eddba5}
 @media (max-width:680px) {.sl-goal {width:65vw}.sl-goal,.sl-tape{margin:0}}
 .sl-rescue {
   position:absolute;z-index:3;right:3vw;top:5vh;pointer-events:none;

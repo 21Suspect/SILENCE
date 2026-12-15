@@ -5,24 +5,24 @@ import { catchLesson } from '../../../game/sim/creature/catch-lesson.ts';
 const { world } = await import('../../helpers/creature-world.mjs');
 
 const contact = { reach: 1, move: false };
-function approach(breathHeld) {
+function approach() {
   const w = world();
-  w.player = { x: 2, z: 0, hiker: 'guest', breathHeld };
+  w.player = { x: 2, z: 0, hiker: 'guest' };
   return w;
 }
 
-test('the last sound it pursued and the cue that identified this hiker are different facts', () => {
-  const w = approach(false);
+test('the last heard step identifies its hiker', () => {
+  const w = approach();
   w.brain.hear({ source:'footstep', loudness:.45, x:2, z:0, hiker:'guest' });
   assert.equal(w.step(contact).behaviour, 'strike');
-  assert.equal(w.brain.lastSound, 'breath');
+  assert.equal(w.brain.lastSound, 'footstep');
   assert.equal(catchLesson(w.brain.cause), 'It followed your footsteps.');
   w.brain.struck();
   assert.equal(w.brain.cause, undefined);
 });
 
 test('the warning owns the cause even if a friend or a machine calls out during the attempt', () => {
-  const w = approach(true);
+  const w = approach();
   w.brain.hear({ source:'door', loudness:.22, x:2, z:0, hiker:'guest' });
   const slow = { ...contact, warningSeconds:.8 };
   w.step(slow);
@@ -34,23 +34,22 @@ test('the warning owns the cause even if a friend or a machine calls out during 
 });
 
 test('a running generator, decoy or another player never identifies a silent hiker', () => {
-  const w = approach(true);
+  const w = approach();
   w.brain.hear({ source:'generator', sustained:true, loudness:1.5, x:2, z:0, hiker:'guest' });
   w.brain.hear({ source:'stone', loudness:.7, x:2, z:0, hiker:'guest' });
   w.brain.hear({ source:'outboard', loudness:20, x:2, z:0, hiker:'local' });
   assert.notEqual(w.step(contact).behaviour, 'strike');
   assert.equal(w.brain.cause, undefined);
-  w.player.breathHeld = false;
+  w.brain.hear({ source:'footstep', loudness:.22, x:2, z:0, hiker:'guest' });
   assert.equal(w.step(contact).behaviour, 'strike');
-  assert.equal(catchLesson(w.brain.cause), 'It heard you breathe.');
+  assert.equal(catchLesson(w.brain.cause), 'It followed your footsteps.');
 });
 
 test('a confirmed action at contact can name the machine, unknown events use neutral advice', () => {
-  const w = approach(true);
+  const w = approach();
   w.brain.hear({ source:'pump-start', loudness:20, x:2, z:0, hiker:'guest' });
   assert.equal(w.step(contact).behaviour, 'strike');
   assert.equal(catchLesson(w.brain.cause), 'It heard the pump.');
-  assert.equal(catchLesson('gasp'), 'It heard you gasp.');
   assert.equal(catchLesson('water'), 'It heard you splash.');
   assert.equal(catchLesson('not-a-cue'), catchLesson());
   assert.equal(catchLesson('generator'), catchLesson());

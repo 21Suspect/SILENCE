@@ -25,7 +25,7 @@ test('a late joiner sees the winner of a pickup race and can retrieve their gear
   });
   const changed=()=>changes.emit('change');
   const until=async condition=>{while(!condition())await once(changes,'change');};
-  const p={x:0,y:0,z:0,pitch:0,yaw:0,breath:false};
+  const p={x:0,y:0,z:0,pitch:0,yaw:0};
   const join=async url=>{
     globalThis.location=new URL(url);
     const channel=createCoop(7741);

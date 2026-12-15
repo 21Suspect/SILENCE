@@ -3,8 +3,6 @@
  * Listener close, but neither proves how it found this hiker. */
 export function catchLesson(cause?: string): string {
   switch (cause) {
-    case 'breath': return 'It heard you breathe.';
-    case 'gasp': return 'It heard you gasp.';
     case 'footstep': return 'It followed your footsteps.';
     case 'landing': return 'It heard you land.';
     case 'water': return 'It heard you splash.';

@@ -32,22 +32,15 @@ function graph() {
   return { audio, sources, pans, connections };
 }
 
-test('holding my breath mutes my bus alone and another hiker still gasps in the world', () => {
+test('stamina breathing stays local and releases both sound sources', async () => {
+  const { makeBreath } = await import('../../game/sim/player/breathing.ts');
   const { audio, sources, connections, pans } = graph();
-  audio.gasp();
-  assert.equal(pans.length, 0);
-  assert.equal(connections.filter(([,to])=>to===audio.breathBus).length, 4);
-  assert.equal(audio.ownBreaths.size,4);
-  connections.length = 0;
-  audio.gasp({x:4,y:1.6,z:-2});
-  assert.equal(pans.length, 1);
-  assert.equal(audio.ownBreaths.size,4);
-  assert.equal(connections.some(([,to])=>to===audio.breathBus), false);
-  assert.equal(connections.filter(([,to])=>to===audio.master).length, 1);
-  assert.deepEqual(pans.map(p=>[p.positionX.value,p.positionY.value,p.positionZ.value]), [[4,1.6,-2]]);
+  audio.playerBreath(makeBreath(1));
+  assert.equal(pans.length,0);
+  assert.equal(connections.filter(([,to])=>to===audio.breathBus).length,2);
+  assert.equal(audio.ownBreaths.size,2);
   for (const s of sources) s.onended();
-  assert.ok(pans.every(p=>p.closed));
-  assert.equal(audio.sources.size, 0);
+  assert.equal(audio.sources.size,0);
   assert.equal(audio.ownBreaths.size,0);
 });
 
@@ -85,7 +78,6 @@ test('a rescue has one emitter per nearby action, with no waking breath for the 
 test('the revived hiker hears one close breathing cycle and exits the capture mix',()=>{
   const {audio,sources,pans,connections}=graph();
   audio.caughtUntil=audio.impactUntil=audio.focusUntil=10;
-  audio.wasHolding=true;
   audio.rescueCue('kit',0,0,0,true);
   assert.equal(audio.ownBreaths.size,0);
   audio.rescueCue('revive',0,0,0,true);
@@ -95,7 +87,6 @@ test('the revived hiker hears one close breathing cycle and exits the capture mi
   assert.equal(connections.filter(([,to])=>to===audio.breathBus).length,2);
   assert.equal(audio.caughtUntil+audio.impactUntil+audio.focusUntil,0);
   assert.ok(audio.wakingUntil>audio.context.currentTime+.4);
-  assert.equal(audio.wasHolding,false);
   for(const src of sources)src.onended();
   assert.equal(audio.sources.size,0);
   assert.equal(audio.ownBreaths.size,0);

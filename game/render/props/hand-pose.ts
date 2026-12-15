@@ -5,7 +5,7 @@ import { UPPER_ARM, FOREARM } from './crew-arm';
 import { isHeavy, type ItemKind } from '../../sim/objectives/objectives';
 
 type HandPose = {
-  phase: number; motion: number; running: number; landing: number; grip: number;
+  phase: number; motion: number; running: number; landing: number;
   rack: boolean; reduced: boolean; slot: number;
   bodyYaw: number; height: number; mounted: boolean; along?: number;
   leftShoulder?: THREE.Vector3; rightShoulder?: THREE.Vector3;
@@ -153,9 +153,8 @@ export function createCarryingHand(scene:THREE.Scene,camera:THREE.PerspectiveCam
     const can=kind==='jerry';
     const weight=can ? .66 : kind==='bulbs' ? .75 : 1;
     const motion=still?0:(f?.motion??0), run=f?.running??0, phase=f?.phase??0;
-    const hold=1-.8*(f?.grip??0);
     // At left heel strike the left hand is back and the right hand forward.
-    const stride=-motion*cfg.swing*(1+run*.72)*hold*Math.cos(phase)*(f?.along??1);
+    const stride=-motion*cfg.swing*(1+run*.72)*Math.cos(phase)*(f?.along??1);
     if(!same||still){swing=stride;turn=0;}
     else {
       swing=THREE.MathUtils.damp(swing,stride,16*weight,dt);
@@ -163,7 +162,7 @@ export function createCarryingHand(scene:THREE.Scene,camera:THREE.PerspectiveCam
     }
     previous=time;oldYaw=yaw;last=model;
     const landing=still?0:(f?.landing??0);
-    const breath=still?0:hold*Math.sin(time*1.52)*.002;
+    const breath=still?0:Math.sin(time*1.52)*.002;
     const shoulder=arm.origin();
     position.copy(cfg.hand).sub(LEFT).applyAxisAngle(UP,turn)
       .applyQuaternion(wrist.setFromEuler(angles.set(swing,0,0))).add(shoulder);
@@ -220,7 +219,7 @@ export function createTorchHand(scene:THREE.Scene,camera:THREE.PerspectiveCamera
     const dt=clamp(time-previous,0,.06),same=last===model&&time-previous<.2&&time>=previous;
     previous=time;last=model;
     const run=f?.running??0,motion=reduced?0:(f?.motion??0);
-    const steady=reduced?0:1-(f?.grip??0)*.8;
+    const steady=reduced?0:1;
     if(!same||reduced)lagX=lagY=0;
     else if(dt>0){
       delta.copy(old).applyQuaternion(inverse.copy(camera.quaternion).invert());

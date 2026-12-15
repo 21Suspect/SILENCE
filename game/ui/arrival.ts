@@ -27,7 +27,7 @@ export function createArrival(container: HTMLElement, party: Coop, settings: Set
   else {
     for (const [label, action] of [
       [[keys.forward, keys.left, keys.back, keys.right].map(keyLabel).join(''), 'Move'],
-      [keyLabel(keys.interact), 'Interact'], [keyLabel(keys.breath), 'Hold breath'], [keyLabel(keys.map), 'Map'],
+      [keyLabel(keys.interact), 'Interact'], [keyLabel(keys.crouch), 'Crouch'], [keyLabel(keys.map), 'Map'],
     ]) {
       const pair = document.createElement('span'), key = document.createElement('kbd');
       key.textContent = label;

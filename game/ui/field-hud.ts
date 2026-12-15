@@ -1,17 +1,15 @@
-import type { BreathHoldState } from '../sim/player/breath-hold';
 import { keyLabel, type Settings } from '../core/settings';
 import { createListeningCue } from './listening-cue';
 
 type Frame = {
-  active: boolean; dt: number; now: number; breath: BreathHoldState; capacity: number;
+  active: boolean; dt: number; now: number;
   threat: number; phase: string; pin: number; left: number; assisting?: boolean;
   listening: boolean; heldLight: boolean; bike: boolean; bikeSpeed: number; online: boolean; pebbles: number; cooldown: number; impact: number; hint: boolean;
 };
 
-/** The two traces are deliberately separate. Holding your breath never silences your boots. */
 export function createFieldHud(container: HTMLElement, settings: Settings, touch: boolean,
   actions: { map(): void; inventory(): void; menu(): void; mark(): void; jump(): void; bell(): void;
-    pebble(): void; crouch(on: boolean): void; breath(on: boolean): void; leave(): void }) {
+    pebble(): void; crouch(on: boolean): void; leave(): void }) {
   const doc = container.ownerDocument;
   const hearing = createListeningCue();
   const make = (css: string, parent: HTMLElement = container) => {
@@ -23,7 +21,7 @@ export function createFieldHud(container: HTMLElement, settings: Settings, touch
   const message = make('text-transform:uppercase;white-space:pre-line', center);
   const rail = make('width:108px;height:2px;margin:9px auto 0;background:#e6ead846;box-shadow:0 1px 3px #0008', center);
   const bar = make('width:100%;height:100%;background:#dfdfce;transform-origin:left center', rail);
-  center.className = 'sl-breath';
+  center.className = 'sl-threat';
   const meter = make('position:absolute;left:max(18px,env(safe-area-inset-left));bottom:max(22px,env(safe-area-inset-bottom));display:flex;align-items:center;gap:8px;transition:opacity .22s;font-size:10px', root);
   const slots = make('display:flex;align-items:center;gap:2px;height:15px;filter:drop-shadow(0 1px 2px #000)', meter);
   const ticks = Array.from({ length: 11 }, (_, i) => make(`height:${4 + i}px;width:2px;background:#d6d5bd`, slots));
@@ -45,7 +43,7 @@ export function createFieldHud(container: HTMLElement, settings: Settings, touch
     const mark = tap(menu, 'Mark', actions.mark); tap(menu, 'Menu', actions.menu);
     const pebble = tap(controls, 'Pebble · 0', actions.pebble), jump = tap(controls, 'Jump', actions.jump);
     const bell = tap(controls, 'Bell', actions.bell), leave = tap(controls, 'Dismount', actions.leave);
-    const crouch = button(controls, 'Crouch', actions.crouch); button(controls, 'Breath', actions.breath);
+    const crouch = button(controls, 'Crouch', actions.crouch);
     touchState = (bike, online, pebbles) => {
       write(pebble, 'Pebble · ' + pebbles);
       if (mark.hidden === online) mark.hidden = !online;
@@ -55,7 +53,7 @@ export function createFieldHud(container: HTMLElement, settings: Settings, touch
       }
     };
   }
-  let level = 0, peak = 0, note = '', noteFor = 0, pressure = 0, count = -1, recovery = 0;
+  let level = 0, peak = 0, note = '', noteFor = 0, pressure = 0, count = -1;
   const key = (action: keyof Settings['bindings']) => keyLabel(settings.bindings[action]);
   const write = (node: HTMLElement, words: string) => { if (node.textContent !== words) node.textContent = words; };
   return {
@@ -67,11 +65,8 @@ export function createFieldHud(container: HTMLElement, settings: Settings, touch
     heard: hearing.sound,
     update(f: Frame) {
       const direction = hearing.tick(f.dt, f.active && f.hint);
-      const b = f.breath, low = b.held && b.left < 1.65;
-      const strain = b.held ? 1 - b.left / f.capacity : 0;
-      recovery = b.recovering ? Math.max(recovery, b.recovering) : 0;
       const pulse = settings.reducedMotion ? 0 : .5 + .5 * Math.sin(f.now * (.006 + .0045 * f.threat));
-      const amount = f.active ? (b.held ? .34 + Math.max(0, strain) * .38 : 0) + f.threat * (.21 + pulse * .13) : 0;
+      const amount = f.active ? f.threat * (.21 + pulse * .13) : 0;
       pressure += (amount - pressure) * (1 - Math.exp(-f.dt * 6));
       mask.style.opacity = String(Math.min(1, Math.max(f.impact, pressure)).toFixed(2));
       root.style.display = f.active ? 'block' : 'none';
@@ -83,15 +78,10 @@ export function createFieldHud(container: HTMLElement, settings: Settings, touch
         count = n;
         ticks.forEach((t, i) => { t.style.opacity = i >= n ? '.16' : '1'; t.style.background = i > 7 ? '#ee956b' : '#d6d5bd'; });
       }
-      write(sound, n ? (peak > 150 ? 'ISLAND' : peak + ' m') : b.held ? 'HELD' : 'STILL');
-      meter.style.opacity = n || b.held || f.threat > .1 ? '.92' : '0';
+      write(sound, n ? (peak > 150 ? 'ISLAND' : peak + ' m') : 'STILL');
+      meter.style.opacity = n || f.threat > .1 ? '.92' : '0';
       let label = '', fill = -1, danger = false;
-      if (b.held) {
-        label = low ? 'Release before you gasp' : 'Breath held'; fill = 1 - strain; danger = low;
-      } else if (b.recovering > 0) {
-        label = b.recovering > 2 ? 'Gasp · move away' : 'Recovering';
-        fill = 1 - b.recovering / recovery; danger = b.recovering > 2;
-      } else if (f.phase === 'held' || f.phase === 'slowing') {
+      if (f.phase === 'held' || f.phase === 'slowing') {
         label = f.left > 0 && f.left < .8 ? 'It’s breaking free' : 'Pinned · back away';
         fill = f.phase === 'held' ? f.left / 3.2 : 1; danger = f.left > 0 && f.left < .8;
       } else if (f.phase === 'starting') {
@@ -99,15 +89,15 @@ export function createFieldHud(container: HTMLElement, settings: Settings, touch
       } else if (f.pin > 0) {
         label = 'Keep the beam on its face'; fill = f.pin;
       } else if (f.threat > .54 && f.hint && !f.bike && !f.assisting) {
-        label = touch ? 'Hold Breath · stay still' : `Hold [${key('breath')}] · stay still`;
+        label = f.pebbles > 0 && f.cooldown <= 0 ? (touch ? 'Stay still · Tap Pebble to distract' : `Stay still · [${key('lure')}] Toss a pebble away`) : 'Stay still · it hears your steps';
       } else if (f.threat > .2 && f.hint && !f.bike && !f.assisting) {
         if (f.listening && f.pebbles > 0) {
           if (f.cooldown <= 0) label = touch ? 'Tap Pebble to throw' : `[${key('lure')}] Toss a pebble away`;
         } else label = f.heldLight ? 'Aim the light at its face' : touch ? 'Crouch to quiet your steps' : `Hold [${key('crouch')}] · move quietly`;
       }
       center.style.opacity = label ? '1' : '0'; center.style.color = danger ? '#ffab7b' : '#faf7ea';
-      const state = b.held ? 'held' : b.recovering ? 'recover' : f.pin > 0 || f.phase === 'held' ? 'light' : '';
-      const css = 'sl-breath' + (state ? ' sl-' + state : '');
+      const state = f.pin > 0 || f.phase === 'held' ? 'light' : '';
+      const css = 'sl-threat' + (state ? ' sl-' + state : '');
       if (center.className !== css) center.className = css;
       write(message, label);
       rail.style.display = fill >= 0 ? 'block' : 'none';

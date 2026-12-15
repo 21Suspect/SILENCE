@@ -58,7 +58,7 @@ export type WorldV2Options = {
   /** The board needs the physical code to close on the same key the prompts show. */
   interactCode?: () => string;
   remembered?: typeof foundInCases;
-  breath?: { held(): boolean; label(): string };
+  crouch?: { held(): boolean; label(): string };
   scene: THREE.Scene; camera: THREE.PerspectiveCamera; container: HTMLElement;
   heightAt: (x: number, z: number) => number;
   /** The island-wide sun shadow (far-shadow.ts), for the props past the sun's own map. */
@@ -215,7 +215,7 @@ export function createWorldV2(o: WorldV2Options) {
   const audio = createRunAudio();
   audio.onMachine(o.onMachine);
   const objectives = createObjectivesRuntime({ scene: o.scene, camera: o.camera, heightAt: o.heightAt, pois, interaction,
-    localPlayer: o.localPlayer, submit: o.submit, boat: SKIFF, breath: o.breath, firstAid: o.firstAid, waterAt: riverSurfaceAt,
+    localPlayer: o.localPlayer, submit: o.submit, boat: SKIFF, crouch: o.crouch, firstAid: o.firstAid, waterAt: riverSurfaceAt,
     newState: () => {
       const gear = partsToItems(layout);
       return initialState({ ...gear, ...salvage(POI_PLACEMENTS, WORLD_SEED, gear) });

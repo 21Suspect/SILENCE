@@ -51,14 +51,14 @@ async function stage({ seed = 3, places, solids = [], opening = false, doorAt, t
 test('persistent: far and unseen it travels with no body, and gains one only out of view', async () => {
   const s = await stage();
   // 21:00 on day 1: it is out of its lair. The whole island hears a siren at the player, so it comes, running.
-  let status = s.frame({ hours: 21, darkness: .5, breathHeld: true });
+  let status = s.frame({ hours: 21, darkness: .5 });
   assert.equal(status.presence, 'unseen');
   assert.ok(s.creature().length() >= 150, `starts far away (${s.creature().length().toFixed(0)} m)`);
   s.encounters.hear({ loudness: 20, source: 'siren', x: 0, z: 0 });
   // Watching the place it comes from: it never appears there. Unseen it holds at the edge, or comes in from the side,
   // out of view, and walks into view from there.
   let closest = Infinity;
-  for (let i = 0; i < 30 * 120 && status.presence === 'unseen'; i++) { s.lookAt(); status = s.frame({ hours: 21, darkness: .5, breathHeld: true }); if (status.presence === 'unseen') closest = Math.min(closest, s.creature().length()); }
+  for (let i = 0; i < 30 * 120 && status.presence === 'unseen'; i++) { s.lookAt(); status = s.frame({ hours: 21, darkness: .5 }); if (status.presence === 'unseen') closest = Math.min(closest, s.creature().length()); }
   assert.ok(closest >= 50 - 1e-6, `unseen, held at the edge (${closest.toFixed(1)} m)`);
   assert.ok(closest < 110, 'but it did come');
   if (status.presence === 'body') {
@@ -67,7 +67,7 @@ test('persistent: far and unseen it travels with no body, and gains one only out
     return;
   }
   // Look away and it arrives.
-  for (let i = 0; i < 30 * 5 && status.presence === 'unseen'; i++) { s.lookAway(); status = s.frame({ hours: 21, darkness: .5, breathHeld: true }); }
+  for (let i = 0; i < 30 * 5 && status.presence === 'unseen'; i++) { s.lookAway(); status = s.frame({ hours: 21, darkness: .5 }); }
   assert.equal(status.presence, 'body');
   const arrival = status.transitions.find(t => t.kind === 'arrive');
   assert.ok(arrival && !arrival.inView, 'placed out of view');
@@ -79,7 +79,7 @@ test('a call from beyond earshot waits for the approach and a side arrival rejoi
   s.encounters.hear({loudness:20,source:'pump-start',x:0,z:165});
   let closest=Infinity,status;
   for(let i=0;i<30*44;i++){
-    status=s.frame({hours:21,breathHeld:true});
+    status=s.frame({hours:21});
     closest=Math.min(closest,s.creature().length());
   }
   const calls=trace.filter(e=>e.type==='sound'&&e.kind==='call');
@@ -132,14 +132,15 @@ test('a departing charge sheds its rig only after leaving the whole party and co
   s.encounters.dispose();
 });
 
-test('a loud noise brings it running to the player, who is caught while breathing; mid-grab its limbs stop pushing', async () => {
+test('a loud noise brings it running to the player, who keeps moving; mid-grab its limbs stop pushing', async () => {
   const s = await stage();
   let status, grabbed = false, frames = 0;
-  // It starts ~200 m off. A siren at the player: it calls, runs in, and takes the one who stands there breathing.
+  // It starts ~200 m off. A siren at the player: it calls, runs in, and homes in on more footsteps.
   s.frame({ hours: 23.5, darkness: 1 });
   s.encounters.hear({ loudness: 20, source: 'siren', x: 0, z: 0 });
   for (; frames < 30 * 90 && !grabbed; frames++) {
     s.lookAway();
+    if (frames % 12 === 0) s.encounters.hear({ loudness:.45, source:'footstep', hiker:'local', x:0, z:0 });
     status = s.frame({ hours: 23.5, darkness: 1 });
     grabbed = s.encounters.takeStrike();
   }
@@ -162,14 +163,14 @@ test('a loud noise brings it running to the player, who is caught while breathin
   assert.equal(status.brain.lead, undefined, 'and it has forgotten what it was following');
 });
 
-test('holding the breath, still and silent, the player is passed by even when it stands over them', async () => {
+test('standing still and silent, the player is passed by even when it stands over them', async () => {
   const s = await stage();
-  s.frame({ hours: 23.5, darkness: 1, breathHeld: true });
+  s.frame({ hours: 23.5, darkness: 1 });
   s.encounters.hear({ loudness: 20, source: 'siren', x: 0, z: 0 });
   let closest = Infinity, status;
   for (let i = 0; i < 30 * 70; i++) {
     s.lookAway();
-    status = s.frame({ hours: 23.5, darkness: 1, breathHeld: true });
+    status = s.frame({ hours: 23.5, darkness: 1 });
     if (status.presence === 'body') closest = Math.min(closest, s.creature().distanceTo(s.player));
     assert.equal(s.encounters.takeStrike(), false, `no grab at ${(i / 30).toFixed(1)} s`);
   }
@@ -177,23 +178,18 @@ test('holding the breath, still and silent, the player is passed by even when it
   assert.ok(status.brain.clock > 60);
 });
 
-test('a charge brakes at the hiker, giving a quiet breath hold room to work', async () => {
+test('a charge drawn by a pebble cannot identify a still hiker beside the landing spot', async () => {
   const s = await stage({ lair: { x: 0, z: 30 }, round: () => [] });
   s.frame();
-  s.encounters.hear({ loudness: 20, source: 'siren', x: 0, z: 0 });
-  let warning, closest = Infinity, atRelease;
-  for (let frame = 0; frame < 30 * 14; frame++) {
-    if (s.sounds.includes('warning')) warning ??= s.elapsed;
-    const since = warning === undefined ? -1 : s.elapsed - warning;
-    if (since >= 6) atRelease ??= s.creature().length();
-    s.frame({ breathHeld: since >= .2 && since < 6 });
-    closest = Math.min(closest, s.creature().length());
-    assert.equal(s.encounters.takeStrike(), false);
+  s.encounters.hear({ loudness:.7, source:'stone', hiker:'local', x:0, z:0 });
+  let closest=Infinity;
+  for (let frame=0;frame<30*14;frame++) {
+    s.frame();
+    closest=Math.min(closest,s.creature().length());
+    assert.equal(s.encounters.takeStrike(),false);
   }
-  assert.ok(warning < 5);
-  assert.ok(closest > 1, `the Listener came no closer than ${closest} m`);
-  assert.ok(atRelease > 4, `it cleared the hiker by ${atRelease} m while listening`);
-  assert.equal(s.sounds.filter(k => k === 'warning').length, 1);
+  assert.ok(closest<6);
+  assert.ok(!s.sounds.includes('warning'));
   s.encounters.dispose();
 });
 
@@ -204,6 +200,7 @@ test('a torch raised after hearing the warning can stop the charge and force a r
   let warning, pinned, heldAt, closest = Infinity;
   const head = new THREE.Vector3();
   for (let frame = 0; frame < 30 * 8; frame++) {
+    if (frame % 6 === 0 && s.creature().length() < 5 && !warning) s.encounters.hear({ loudness:.45, source:'footstep', hiker:'local', x:0, z:0 });
     if (s.sounds.includes('warning')) warning ??= s.elapsed;
     const lamp = warning !== undefined && s.elapsed - warning > .24;
     if (lamp) {
@@ -233,14 +230,14 @@ test('a guest beam needs a clear path through the remote forest and pushes back 
   const forest={origin:{x:380,z:0},trees:()=>trees,radius:()=>.6};
   const s=await stage({lair:{x:0,z:12},round:()=>[],forest});
   s.view.position.set(380,1.69,0);
-  s.frame({breathHeld:true});
+  s.frame({});
   const guest={x:-10,y:0,z:12,torch:true},others=new Map([['guest',guest]]),head=new THREE.Vector3(),hisses=new Set();
   const step = () => {
     s.encounters.headPosition(head);
     const dx=head.x-guest.x,dz=head.z-guest.z;
     guest.yaw=Math.atan2(-dx,-dz);
     guest.pitch=Math.atan2(head.y-1.69,Math.hypot(dx,dz));
-    const status=s.frame({breathHeld:true,others,hiker:'guest'});
+    const status=s.frame({others,hiker:'guest'});
     for(const cue of s.encounters.snapshot().cues??[])if(cue.kind==='hiss')hisses.add(cue.id);
     return status;
   };
@@ -256,13 +253,17 @@ test('a guest beam needs a clear path through the remote forest and pushes back 
   s.encounters.dispose();
 });
 
-test('co-op contact favors a reachable breathing hiker and stays on them throughout the warning', async () => {
+test('co-op contact favors a reachable hiker it heard and stays on them throughout the warning', async () => {
   const s = await stage({ lair: { x: 0, z: 12 }, round: () => [] });
-  s.frame({ breathHeld: true });
+  s.frame({ });
   const body = s.creature(), a = body.clone().add(new THREE.Vector3(-2, 0, 0)), b = body.clone().add(new THREE.Vector3(2.6, 0, 0));
-  const score = (id, p, holding = false) => s.encounters.hikerScore(id, p, holding, false);
+  const score = (id, p) => s.encounters.hikerScore(id, p, false);
   assert.ok(score('local', a) < score('guest', b));
-  assert.ok(score('local', a, true) > score('guest', b), 'quiet body does not shield a noisy friend');
+  const step = (hiker,p) => s.encounters.hear({source:'footstep',loudness:.22,x:p.x,z:p.z,hiker});
+  step('guest',b);s.frame();
+  assert.ok(score('local', a) > score('guest', b), 'quiet body does not shield a noisy friend');
+  step('local',a);s.frame();
+  assert.ok(score('local', a) < score('guest', b));
   const head = s.encounters.headPosition(new THREE.Vector3());
   const tree = a.clone().lerp(head, .35);
   s.world.solids.push({ kind: 'capsule', ax: tree.x, az: tree.z, bx: tree.x, bz: tree.z, minY: 0, maxY: 10, radius: .28, tag: 'tree' });
@@ -273,8 +274,8 @@ test('co-op contact favors a reachable breathing hiker and stays on them through
   assert.equal(s.encounters.feedback().contact, true);
   assert.equal(s.encounters.snapshot().warning,true);
   assert.ok(score('guest', b) < score('local', a), 'the warning owns this catch');
-  assert.ok(score('guest', b, true) > score('local', a), 'silence breaks a warning immediately');
-  s.frame({ hiker: 'guest', breathHeld: true });
+  s.player.set(24,0,24);
+  s.frame({ hiker: 'guest' });
   assert.equal(s.encounters.snapshot().warning,undefined);
   s.encounters.dispose();
 });
@@ -291,6 +292,7 @@ test('a guest far from the host hears a real call, sees no placement and gets a 
   assert.ok(!s.sounds.includes('cue'),'the host on the other shore is out of earshot');
   let warned,heardWarning=false;
   for(let i=0;i<30*10&&!status.grabbing;i++){
+    if(i%12===0)s.encounters.hear({loudness:.45,source:'footstep',hiker:'guest',x:0,z:0});
     status=frame();
     if(s.encounters.snapshot().warning)warned??=s.elapsed;
     heardWarning ||= !!s.encounters.snapshot().cues?.some(c=>c.kind==='warning');
@@ -301,7 +303,7 @@ test('a guest far from the host hears a real call, sees no placement and gets a 
   assert.ok(!s.sounds.some(k=>['warning','screech','creatureStep','creatureCreak'].includes(k)));
   assert.ok(s.elapsed-warned>.88,'at least one round-trip more than a local warning');
   assert.equal(s.encounters.snapshot().warning,undefined);
-  assert.equal(s.encounters.snapshot().cause,'breath','the same explanation reaches the guest');
+  assert.equal(s.encounters.snapshot().cause,'footstep','the same explanation reaches the guest');
   s.encounters.dispose();
 });
 
@@ -345,7 +347,7 @@ test('it hears the noise stream from where it really is, by the noise scale', as
 test('by day even an island-wide siren leaves it asleep in its lair', async () => {
   const lair = { x: 160, z: 0 };
   const s = await stage({ lair });
-  const day = { hours: 12, darkness: 0, day: 1, breathHeld: true };
+  const day = { hours: 12, darkness: 0, day: 1 };
   // It starts wherever it starts; by day it goes (unseen) to its lair and goes to sleep there.
   for (let i = 0; i < 30 * 150 && s.encounters.visibilityStatus().brain.behaviour !== 'asleep'; i++) { s.lookAway(); s.frame(day); }
   let status = s.encounters.visibilityStatus();
@@ -475,10 +477,10 @@ test('during the opening it cannot chase or grab, even at midnight with the torc
 test('every sound has a cause: one call as it takes up a loud noise, clicks while it searches, nothing at random', async () => {
   const events = [];
   const s = await stage({ trace: e => events.push(e) });
-  s.frame({ hours: 23.5, darkness: 1, breathHeld: true });
+  s.frame({ hours: 23.5, darkness: 1 });
   const heardAt = s.elapsed;
   s.encounters.hear({ loudness: 20, source: 'siren', x: 0, z: 0 });
-  for (let i = 0; i < 30 * 100; i++) { s.lookAway(); s.frame({ hours: 23.5, darkness: 1, breathHeld: true }); }
+  for (let i = 0; i < 30 * 100; i++) { s.lookAway(); s.frame({ hours: 23.5, darkness: 1 }); }
   const sounds = kind => events.filter(e => e.type === 'sound' && e.kind === kind);
   assert.equal(sounds('call').length, 1, 'one call');
   assert.ok(sounds('call')[0].t - heardAt < 1, 'at the moment it heard');
@@ -502,7 +504,7 @@ test('every sound means something once: a run of stuns hisses once, and again on
         if (away.length() < 18) s.player.copy(creature.add(away.normalize().multiplyScalar(18))).setY(0);
       }
       if (look && s.encounters.probe().visible) s.lookAt(); else s.lookAway();
-      s.frame({ hours: 23.5, darkness: 1, flashlightOn: beam, breathHeld: true });
+      s.frame({ hours: 23.5, darkness: 1, flashlightOn: beam });
       // Taken: black, and it is moved far off and left to start again (as the engine does).
       if (s.encounters.takeStrike()) { s.frame({ untouchable: true, blackout: true }); s.encounters.relocate(s.player, s.elapsed); return true; }
     }

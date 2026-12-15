@@ -6,7 +6,7 @@ import type { AidReceipt, RescueRequest } from './rescue';
 
 export type Riding = { heading: number; slope: number; lean: number; wheel: number; crank: number; steer?: number };
 export type Parked = Point & { y: number; yaw: number; slope: number; loaded?: boolean };
-export type Pose = Point & { y: number; yaw: number; pitch: number; crouch: boolean; torch: boolean; torchOwned?: boolean; breath: boolean; bike: boolean; riding?: Riding; parked?: Parked; slot?: number };
+export type Pose = Point & { y: number; yaw: number; pitch: number; crouch: boolean; torch: boolean; torchOwned?: boolean; bike: boolean; riding?: Riding; parked?: Parked; slot?: number };
 export type Sound = Point & { source: string; loudness: number; hiker?: string };
 export type Mark = Point & { by: string };
 export type DoorUpdate = { id: string; bar?: boolean; open?: boolean };
@@ -22,7 +22,7 @@ export const near = (a: Point, b: Point | undefined, radius: number) => !!b && M
 export const validPoint = (p: Point) => !!p && Number.isFinite(p.x) && Number.isFinite(p.z) && Math.abs(p.x) < 1500 && Math.abs(p.z) < 1500;
 export function readPose(p: Pose): Pose | undefined {
   if (!validPoint(p) || ![p.y, p.yaw, p.pitch].every(Number.isFinite) || Math.abs(p.y) > 1000 || Math.abs(p.pitch) > 1.6) return;
-  const pose: Pose = { x: p.x, y: p.y, z: p.z, yaw: p.yaw % (2 * Math.PI), pitch: p.pitch, crouch: !!p.crouch, torch: !!p.torch, breath: !!p.breath, bike: !!p.bike };
+  const pose: Pose = { x: p.x, y: p.y, z: p.z, yaw: p.yaw % (2 * Math.PI), pitch: p.pitch, crouch: !!p.crouch, torch: !!p.torch, bike: !!p.bike };
   if(p.torchOwned===true)pose.torchOwned=true;
   if (pose.bike && p.riding) {
     const { heading, slope, lean, wheel, crank, steer } = p.riding;
@@ -83,7 +83,7 @@ export function guestAction(a: ObjectiveAction, player: string, p: Pose, locate:
   switch (a?.type) {
     case 'search': return isCase(a.site) && close('case:' + a.site) ? { type: 'search', player, site: a.site } : undefined;
     case 'pickup': return typeof a.item === 'string' && a.item !== 'backpack-cabin' && close('pickup:' + a.item) ?
-      { type: a.type, player, item: a.item, ...(p.breath && a.quiet && a.item === 'cord' ? { quiet: true } : {}) } : undefined;
+      { type: a.type, player, item: a.item, ...(p.crouch && a.quiet && a.item === 'cord' ? { quiet: true } : {}) } : undefined;
     case 'drop': {
       if (!slot(a.slot) || !a.at || !validPoint(a.at) || !near(p, a.at, 1.4)) return;
       const { x, y, z } = a.at;

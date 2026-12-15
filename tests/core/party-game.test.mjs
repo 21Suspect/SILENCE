@@ -32,7 +32,7 @@ function crew() {
       doors: { get: () => door, set: (id, on) => { door.target = on ? 1 : 0; }, setBar: (id, on) => { door.barred = on; }, list: () => [door] },
       indoors: () => true,
     }, {
-      pose: () => ({ ...p, breath:stats.hold, torch:stats.hold }), heard: n => sounds.push(n), remoteSound() {}, note:m=>notes.push(m),
+      pose: () => ({ ...p, torch:stats.hold }), heard: n => sounds.push(n), remoteSound() {}, note:m=>notes.push(m),
       roster:ids=>stats.roster?.(ids),incapacitatedAt:id=>stats.downed?.(id),
       disconnected:()=>{stats.closed=true;},
       host: () => ({ run: { day: 2 }, wake: stats.wake, body: { x: 40, warning: stats.warning }, hours: 10, paused: stats.paused }), receive: s => observed.push(s),
@@ -153,19 +153,16 @@ test('a late or reconnecting guest waits through deltas and old rosters without 
   assert.equal(b.game.waiting,false);
 });
 
-test('frozen frames do not hold the beam or breath, and actions from before dawn are ignored', () => {
+test('frozen frames do not hold the beam, and actions from before dawn are ignored', () => {
   const [a,b]=crew();
   a.game.tick(0,true);
   b.stats.hold=true;
   b.game.tick(0,true);
-  assert.equal(a.game.others.get(guest).breath,true);
   assert.equal(a.game.others.get(guest).torch,true);
   b.game.tick(40,false);
-  assert.equal(a.game.others.get(guest).breath,false);
   assert.equal(a.game.others.get(guest).torch,false);
   b.game.tick(80,true);
   a.game.tick(performance.now()+3000,true);
-  assert.equal(a.game.others.get(guest).breath,false);
   assert.equal(a.game.others.get(guest).torch,false);
   a.stats.wake++;
   a.game.tick(performance.now()+3500,true);
