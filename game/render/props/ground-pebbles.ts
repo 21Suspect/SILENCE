@@ -37,8 +37,8 @@ function stoneTexture() {
     const x = Math.sin(b) * Math.cos(a), y = Math.cos(b), z = Math.sin(b) * Math.sin(a);
     seed = (Math.imul(seed, 1664525) + 1013904223) >>> 0;
     const grain = seed / 4294967296, fold = Math.sin(7 * x + 5 * y - 3 * z) + .42 * Math.sin(17 * z - 11 * x);
-    const vein = 1 - THREE.MathUtils.smoothstep(Math.abs(x + .24 * z - .19 * y + .09 * fold), .018, .095);
-    const l = 142 + 15 * fold + 65 * vein + 48 * (grain - .5) - (grain < .08 ? 53 : 0);
+    const vein = 1 - THREE.MathUtils.smoothstep(Math.abs(x + .24 * z - .19 * y + .09 * fold), .065, .22);
+    const l = 184 + 15 * fold + 76 * vein + 48 * (grain - .5) - (grain < .08 ? 53 : 0);
     const k = (j * w + i) * 4;
     pixels[k] = l + 15; pixels[k + 1] = l + 7; pixels[k + 2] = l - 8; pixels[k + 3] = 255;
   }
@@ -57,7 +57,7 @@ function seat(p: PebbleSite, floor: Options['heightAt']) {
   const scale = new THREE.Vector3(r, r * (.57 + .09 * Math.cos(yaw * 4)), r * (.8 + .12 * Math.sin(yaw * 3)));
   const ground = new THREE.Vector3(x, floor(x, z), z);
   const position = ground.clone().addScaledVector(normal, scale.y * .48);
-  const tint = new THREE.Color().setRGB(1 + .09 * Math.sin(yaw), .97, .94 + .13 * Math.cos(yaw)).multiplyScalar(.79 + .18 * Math.sin(yaw * 5));
+  const tint = new THREE.Color().setRGB(1 + .09 * Math.sin(yaw), .99, 1 + .12 * Math.cos(yaw)).multiplyScalar(.96 + .11 * Math.sin(yaw * 5));
   return { ground, position, rotation, scale, tint };
 }
 
@@ -77,7 +77,8 @@ export function createGroundPebbles({ scene, interaction, heightAt, taken, count
   function offer(s: Stone, position: THREE.Vector3) {
     const id = s.site.id;
     return interaction.register({
-      id: s.key, position, range: 2.24,
+      id: s.key, position, range: 2.48,
+      get groundPickup(): 'available' | 'full' { return count() < PEBBLE_CAPACITY ? 'available' : 'full'; },
       label: () => count() >= PEBBLE_CAPACITY ? `Pebbles full · ${PEBBLE_CAPACITY}/${PEBBLE_CAPACITY}` : 'Left click to pocket pebble',
       enabled: () => !taken(id) && !interaction.progress,
       activate: () => { if (!taken(id) && count() < PEBBLE_CAPACITY) collect(id); },

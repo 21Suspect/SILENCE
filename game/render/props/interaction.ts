@@ -5,6 +5,8 @@ export type Interactable = {
   id: string; position: THREE.Vector3;
   /** Metres from the eye. Default 2.4, as with the old flashlight pickup. */
   range?: number;
+  /** Loose stones allow a glance down and yield to an aimed interaction such as a tool case. */
+  groundPickup?: 'available' | 'full';
   /**
    * The line as written for a mouse ("Left click to pick up"); touch devices get "Tap to ..." instead.
    * Text that does not start with that phrase is shown as it is ("Hands full").
@@ -83,9 +85,12 @@ export function createInteraction(container: HTMLElement, camera: THREE.Perspect
       if (distance > range || !item.enabled()) continue;
       // Inside arm's reach any glance down at it is enough; a hand-length away it is still a point-blank target.
       const dot = distance < .35 ? 1 : toItem.divideScalar(distance).dot(direction);
-      if (dot < THREE.MathUtils.lerp(CONE_NEAR, CONE_FAR, distance / range)) continue;
+      const groundPickup = item.groundPickup;
+      if (groundPickup === 'available') {
+        if (direction.y > -.17 || dot < .84) continue;
+      } else if (dot < THREE.MathUtils.lerp(CONE_NEAR, CONE_FAR, distance / range)) continue;
       // Prefer what the player is looking at, then what is nearer; line of sight is only paid for when it could win.
-      const score = dot - distance / range * .08;
+      const score = dot - distance / range * .08 - (groundPickup ? .2 : 0);
       if (score > bestScore && (item.seeThrough || lineOfSight(world, eye, item.position))) { best = item; bestScore = score; }
     }
     return best;

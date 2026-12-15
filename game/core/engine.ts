@@ -594,7 +594,7 @@ export async function createGame(container:HTMLElement,hud?:LoadingHud):Promise<
   const toss=()=>{
     if(!isActive()||grab||rescue.mine()||rescue.carried()||rescue.attending!==undefined||bike.mounted||world2?.climbing)return;
     if(pebble.flying||pebble.cooling>0||mapOpen||inventoryOpen||reading)return;
-    if(!party?.pebbles.toss()){field.note('No pebbles · look on the ground',1.45);return;}
+    if(!party?.pebbles.toss()){field.note('No pebbles · look for pale stones on trails and beaches',2.6);return;}
     pebble.toss(camera.position,camera.getWorldDirection(forward));audio.foley('throw');
     field.note(`Pebbles · ${pebbleCount()}/${PEBBLE_CAPACITY}`,.95);
   };

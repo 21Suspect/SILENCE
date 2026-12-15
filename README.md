@@ -35,7 +35,7 @@ After dark it searches the day's noisy places and roams the roads and trails. Th
 Listen for rustling brush, claws, clicks and a sudden intake of breath. A short caption gives the direction you heard the sound from. The Listener can move on while you turn. Press **O** to hide hints.
 
 - When it’s close, **stop moving**. Standing still is silent. Crouched footsteps carry about two metres.
-- Look down near the cabin steps and along the trails. Press **E** to pocket a loose pebble. You can carry three. Aim away from your escape line, press **R** to throw one and use the sound of the impact to draw it away.
+- Look for pale, white-veined pebbles by the cabin steps, on trails, along road edges and on the beach. Look down and press **E** to pocket one. You can carry three. Aim away from your escape line and press **R** to draw the Listener toward the impact.
 - Keep the flashlight on its face. When it recoils, back away. It recovers sooner with repeated exposure. A steady beam during the final warning can buy you time.
 - On your own, a catch costs the rest of the day. You wake by the bed with your gear. You can also bar the cabin and try to sleep through a quiet night. The sixth dawn ends the run.
 

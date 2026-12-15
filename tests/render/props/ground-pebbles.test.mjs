@@ -27,8 +27,23 @@ function setup(t) {
   camera.lookAt(interaction.position(key)); camera.updateMatrixWorld();
   interaction.update();
   t.after(() => { stones.dispose(); interaction.dispose(); });
-  return { scene, stones, interaction, mesh: scene.children[0], taken, calls, player, setCount(n) { pocket = n; } };
+  return { scene, camera, stones, interaction, mesh: scene.children[0], taken, calls, player, setCount(n) { pocket = n; } };
 }
+
+test('a glance down finds a stone from a walking stride away without interrupting a level view', t => {
+  const { camera, interaction, setCount } = setup(t);
+  const at = interaction.position(key);
+  camera.position.copy(at).add(new THREE.Vector3(0, 1.65, 1.7));
+  camera.rotation.set(0,0,0);
+  interaction.update();
+  assert.equal(interaction.focused, undefined);
+  camera.rotation.x = -.3;
+  interaction.update();
+  assert.equal(interaction.focused?.id, key);
+  setCount(3);
+  interaction.update();
+  assert.equal(interaction.focused, undefined, 'full pockets need a deliberate look');
+});
 
 test('looking at a loose pebble pockets only that stone and remote changes work without walking', t => {
   const { stones, interaction, mesh, taken, player } = setup(t);
@@ -64,6 +79,8 @@ test('a full pocket leaves the stone in place and the nearby case wins a shared 
   interaction.update(true, .2, true);
   assert.equal(interaction.focused?.id, 'case:well');
   assert.ok(interaction.progress > 0);
+  setCount(3); interaction.update(true, .2, false);
+  assert.equal(interaction.focused?.id, 'case:well');
 });
 
 test('one local batch follows the slope, caches seating, and releases registrations and GPU resources', t => {

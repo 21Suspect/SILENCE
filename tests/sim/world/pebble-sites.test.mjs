@@ -4,7 +4,7 @@ import assert from 'node:assert/strict';
 
 globalThis.location = { search: '?seed=' + (process.env.WORLD_SEED || 7741) };
 const { pebbleSites } = await import('../../../game/sim/world/pebble-sites.ts');
-const { POI_PLACEMENTS, ROAD_CROSSING, SCATTER_PLACEMENTS, placeLocal } = await import('../../../game/sim/world/world-layout.ts');
+const { POI_PLACEMENTS, ROAD_CROSSING, SCATTER_PLACEMENTS, TRAIL_LINES, placeLocal } = await import('../../../game/sim/world/world-layout.ts');
 const { default: assets } = await import('../../../game/data/world-assets.json');
 const { caseSite } = await import('../../../game/sim/run/field-cases.ts');
 const { cabinBikeBay } = await import('../../../game/sim/player/bicycle.ts');
@@ -19,7 +19,7 @@ test('the same island gives each client one stable list without generating terra
   assert.strictEqual(pebbleSites(), sites);
   const other = await import('../../../game/sim/world/pebble-sites.ts?second-client');
   assert.deepEqual(other.pebbleSites(), sites);
-  assert.ok(sites.length >= 150 && sites.length <= 300, sites.length);
+  assert.ok(sites.length >= 600 && sites.length <= 1200, sites.length);
   assert.equal(new Set(sites.map(p => p.id)).size, sites.length);
   for (const p of sites) {
     assert.match(p.id, /^[a-z0-9]{1,8}$/);
@@ -53,17 +53,26 @@ test('stones sit on dry walkable ground with room to pick them up', () => {
   }
 });
 
-test('mostly single stones with a few clusters cover paths, cases, the strand and road verges', () => {
+test('most side-trail points have a loose stone within six metres', () => {
+  let samples = 0, close = 0;
+  for (const line of TRAIL_LINES) for (const [x, z] of line) {
+    samples++;
+    if (sites.some(p => (p.x - x) ** 2 + (p.z - z) ** 2 <= 6 ** 2)) close++;
+  }
+  assert.ok(close / samples > .75, `${close} of ${samples} trail points within six metres`);
+});
+
+test('single stones and small clusters cover paths, cases, the strand and road verges', () => {
   let grouped = 0;
   for (const p of sites) {
     const nearby = sites.filter(q => q !== p && distance(p, q) < 1.3);
     assert.ok(nearby.length <= 2 && nearby.every(q => distance(p, q) >= .26), p.id);
     if (nearby.length) grouped++;
   }
-  assert.ok(grouped > 3 && grouped < sites.length / 2);
-  assert.ok(sites.filter(p => trailDistanceV2(p.x, p.z) < 1).length > 70);
-  assert.ok(sites.filter(p => coastDistance(p.x, p.z) < beachWidth(p.x, p.z)).length >= 10);
-  assert.ok(sites.filter(p => Math.abs(roadDistance(p.x, p.z) - 3) < .5).length >= 20);
+  assert.ok(grouped > .2 * sites.length && grouped < .6 * sites.length);
+  assert.ok(sites.filter(p => trailDistanceV2(p.x, p.z) < 1).length > 400);
+  assert.ok(sites.filter(p => coastDistance(p.x, p.z) < beachWidth(p.x, p.z)).length >= 25);
+  assert.ok(sites.filter(p => Math.abs(roadDistance(p.x, p.z) - 3) < .7).length >= 45);
   const cases = POI_PLACEMENTS.map(caseSite).filter(Boolean);
   assert.ok(cases.filter(c => sites.some(p => distance(p, c) < 10)).length >= 6);
 });

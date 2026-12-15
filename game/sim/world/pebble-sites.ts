@@ -50,12 +50,13 @@ function scatter() {
     for (const p of out) if ((p.x - x) ** 2 + (p.z - z) ** 2 < spacing * spacing) return false;
     return true;
   };
-  const stone = (x: number, z: number, size = .06 + .021 * roll()) =>
+  const stone = (x: number, z: number, size = .075 + .023 * roll()) =>
     out.push({ id: 'p' + out.length.toString(36), x, z, size, yaw: roll() * Math.PI * 2 });
   const scatterAt = (x: number, z: number, road = false) => {
     if (!clear(x, z, 5) || (!road && landSlope(x, z, 1.5) > .36)) return;
     stone(x, z);
-    const group = roll(), extra = group < .015 ? 2 : group < .08 ? 1 : 0;
+    // Occasional pairs let two hikers each take a lure without stripping a whole trail.
+    const group = roll(), extra = group < .04 ? 2 : group < .24 ? 1 : 0;
     for (let i = 0; i < extra; i++) {
       const a = roll() * Math.PI * 2, d = .29 + .31 * roll();
       const u = x + d * Math.cos(a), v = z + d * Math.sin(a);
@@ -66,19 +67,19 @@ function scatter() {
   // On the board side of the steps, in the gap between the door and the parked bicycles.
   for (const [lx, lz] of [[-1.02, 6.62], [-.56, 6.94], [-.91, 7.42], [-.34, 7.82], [-.72, 8.32]]) {
     const [x, z] = placeLocal(cabin, lx + (roll() - .5) * .14, lz + (roll() - .5) * .15);
-    if (clear(x, z, .3)) stone(x, z, .067 + .017 * roll());
+    if (clear(x, z, .3)) stone(x, z, .085 + .013 * roll());
     if (out.length === 3) break;
   }
 
-  for (let z = MAIN_TRAIL_BOUNDS.south + 10; z < MAIN_TRAIL_BOUNDS.north - 8; z += 12 + roll() * 20) {
-    scatterAt(pathX(z) + side() * pathWidth(z) * (.28 + roll() * .39), z);
+  for (let z = MAIN_TRAIL_BOUNDS.south + 5; z < MAIN_TRAIL_BOUNDS.north - 5; z += 6 + roll() * 7) {
+    scatterAt(pathX(z) + side() * pathWidth(z) * (.14 + roll() * .45), z);
   }
   const [east, west] = ROAD_ENDS;
-  for (let s = roadArc(west.u) + 30; s < roadArc(east.u) - 25; s += 20 + roll() * 39) {
-    const p = roadBeside(roadUAtArc(s), side() * (ROAD.half - .17 + roll() * .47));
+  for (let s = roadArc(west.u) + 24; s < roadArc(east.u) - 24; s += 8 + roll() * 10) {
+    const p = roadBeside(roadUAtArc(s), side() * (ROAD.half - .65 + roll() * .9));
     scatterAt(p.x, p.z, true);
   }
-  for (let x = -355; x < 355; x += 13 + roll() * 29) {
+  for (let x = -355; x < 355; x += 6 + roll() * 8) {
     const z = coastZ(x) + 5 + roll() * 5;
     if (coastDistance(x, z) < beachWidth(x, z)) scatterAt(x, z);
   }
@@ -88,9 +89,9 @@ function scatter() {
     for (let i = line.length - 1; i > 0; i--) {
       const [x, z] = line[i], dx = line[i - 1][0] - x, dz = line[i - 1][1] - z, len = Math.hypot(dx, dz);
       while (next < len) {
-        const across = side() * branchPathWidth(x, z) * (.25 + roll() * .42);
+        const across = side() * branchPathWidth(x, z) * (.12 + roll() * .48);
         scatterAt(x + (dx * next - dz * across) / len, z + (dz * next + dx * across) / len);
-        next += 26 + roll() * 48;
+        next += 6 + roll() * 10;
       }
       next -= len;
     }
