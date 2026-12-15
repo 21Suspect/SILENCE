@@ -11,7 +11,7 @@
  */
 import { landform } from './world-landform';
 import { coastDistance, beachWidth, mountainFoot } from './coastal-geography';
-import { ROAD_PLAN, roadZ, roadSlope } from './world-noise';
+import { ROAD_PLAN, roadZ, roadRate } from './world-noise';
 import { WORLD_V2 } from './world-flags';
 import { LEG_FROM, PLAN_X0, PLAN_N, PLAN_DX, type LegPoint } from './road-plan';
 
@@ -34,14 +34,14 @@ const natural = (x: number, z: number) => landform(x, z, Math.hypot(x, z));
 const southern = (x: number) => { const cz = (px: number) => natural(px, roadZ(px)); return (cz(x - 16) + cz(x - 8) + cz(x) + cz(x + 8) + cz(x + 16)) / 5; };
 
 export interface PortalSite {
-  side: number; x: number; z: number;
+  side: number; u: number; x: number; z: number;
   /** Arc length from the junction at which the mouth stands, and the level of the floor there. */
   s: number; level: number;
   /** How far the natural ground at the mouth, and 14 m behind it, stands above the floor. */
   cutAt: number; riseBehind: number;
 }
 export interface GradeLeg {
-  side: number; points: { s: number; x: number; z: number }[]; natural: number[]; y: number[]; portal: PortalSite;
+  side: number; points: { s: number; u: number; x: number; z: number }[]; natural: number[]; y: number[]; portal: PortalSite;
   /** The climb: where it starts and tops out (arc length from the junction), how far it rises and the highest bank it needs under the road. */
   ramp: { from: number; to: number; rise: number; fill: number };
 }
@@ -59,10 +59,10 @@ function smoothed(values: number[], radius: number, passes: number) {
 /** The points of one end of the road, from the first one before the junction. Arc length is zero at the junction. */
 function legSamples(side: number, points: LegPoint[]) {
   // Behind the junction the road is the southern course: walk back along it a short way in equal steps of arc.
-  const back: { s: number; x: number; z: number }[] = [];
+  const back: { s: number; u: number; x: number; z: number }[] = [];
   let x = side * LEG_FROM;
-  for (let k = 1; k <= 40; k++) { const m = roadSlope(x), step = DS / Math.hypot(1, m); x -= side * step; back.push({ s: -k * DS, x, z: roadZ(x) }); }
-  return [...back.reverse(), ...points.filter(p => p.s % DS === 0).map(p => ({ s: p.s, x: p.x, z: p.z }))];
+  for (let k = 1; k <= 40; k++) { x -= side * DS / roadRate(x); back.push({ s: -k * DS, u: x, x, z: roadZ(x) }); }
+  return [...back.reverse(), ...points];
 }
 
 /** Natural ground that has to stand above the floor behind a mouth, and the part of the hillside that counts. */
@@ -79,13 +79,18 @@ function designLeg(side: number, points: LegPoint[]): GradeLeg {
   const natu = samples.map(p => natural(p.x, p.z));
   const body = smoothed(natu, 14, 3);
   // Where the road meets the southern course it keeps that course's own height, then hands over to the land.
-  const start = samples.map((p, i) => i < first ? southern(p.x) : mix(southern(p.x), body[i], ss(p.s, 0, 70)));
+  const start = samples.map((p, i) => i < first ? southern(p.x) : p.s >= 70 ? body[i] : mix(southern(p.x), body[i], ss(p.s, 0, 70)));
   const heading = (i: number) => points[Math.min(points.length - 1, Math.max(0, Math.round(samples[i].s / DS)))].heading;
-  const sites: { i: number; a: number; level: number; cut: number; rise: number; far: number; ok: boolean; fill: number }[] = [];
+  // Solve the expensive ramp only as far as the nearest usable mouth.
+  // The target is already on an inward tangent facing the mountain.
+  const aim = ROAD_PLAN!.targets[side > 0 ? 0 : 1];
+  const candidates = samples.map((p, i) => ({ i, d: (p.x - aim.x) ** 2 + (p.z - aim.z) ** 2 }))
+    .filter(({ i }) => i >= first + 300 / DS && i < samples.length - 12 && Math.abs(samples[i].u) <= -PLAN_X0 - 12)
+    .sort((a, b) => a.d - b.d);
+  let chosen: { i: number; a: number; level: number; rise: number; fill: number; cover: number } | undefined;
   const rampCells = RAMP_LENGTH / DS, mouthCells = MOUTH_LEVEL / DS, longest = 360 / DS;
-  for (let i = first + Math.round(300 / DS); i < samples.length - 12; i++) {
+  for (const { i } of candidates) {
     const p = samples[i];
-    if (Math.abs(p.x) > -PLAN_X0 - 28) break;
     // Well inland of the beach (which is wider in some coves than others).
     if (coastDistance(p.x, p.z) < beachWidth(p.x, p.z) + 48) continue;
     // A mouth is reached on a straight: the heading has hardly changed over the last 60 m (the gate, the lamp and the barrier stand there).
@@ -105,11 +110,14 @@ function designLeg(side: number, points: LegPoint[]): GradeLeg {
     }
     if (!best) continue;
     const hill = hillBehind(p.x, p.z, heading(i), side, best.level);
-    sites.push({ i, a: best.a, level: best.level, cut: natu[i] - best.level, rise: hill.rise, far: hill.far, ok: natu[i] - best.level >= 5 && hill.rise >= 12 && hill.far >= 20 && best.fill <= 5.6 && p.z > mountainFoot(p.x) + 6, fill: best.fill });
+    const cut = natu[i] - best.level, site = { i, a: best.a, level: best.level, rise: hill.rise, fill: best.fill, cover: hill.rise + cut };
+    if (cut >= 5 && hill.rise >= 12 && hill.far >= 20 && best.fill <= 5.6 && p.z > mountainFoot(p.x) + 6) {
+      chosen = site;
+      break;
+    }
+    if (!chosen || site.cover > chosen.cover) chosen = site;
   }
-  // Of the places that qualify, the one nearest where this end of the road was steered to.
-  const aim = ROAD_PLAN!.targets[side > 0 ? 0 : 1], away = (s: { i: number }) => Math.hypot(samples[s.i].x - aim.x, samples[s.i].z - aim.z);
-  const chosen = sites.filter(s => s.ok).sort((a, b) => away(a) - away(b))[0] ?? sites.reduce((best, s) => (s.rise + s.cut > best.rise + best.cut ? s : best), sites[0]);
+  if (!chosen) throw new Error('No tunnel approach could be graded');
   const i = chosen.i, a = chosen.a, valley = start[a], top = i - mouthCells;
   // The profile: the land, then the ramp, then the level floor of the mouth, all rounded off by smoothing so no vertical kink remains.
   const lead = 24;
@@ -144,26 +152,26 @@ function designLeg(side: number, points: LegPoint[]): GradeLeg {
   const level = profile[i];
   const p = samples[i];
   return { side, points: samples.slice(0, i + lead + 1), natural: natu.slice(0, i + lead + 1), y: profile,
-    portal: { side, x: p.x, z: p.z, s: p.s, level, cutAt: natu[i] - level, riseBehind: chosen.rise },
+    portal: { side, u: p.u, x: p.x, z: p.z, s: p.s, level, cutAt: natu[i] - level, riseBehind: chosen.rise },
     ramp: { from: samples[a].s, to: samples[top].s, rise: chosen.level - valley, fill: chosen.fill } };
 }
 
 let GRADE: { legs: GradeLeg[]; table: Float32Array } | undefined;
 function build() {
   const legs = ROAD_PLAN!.legs.map((points, k) => designLeg(k === 0 ? 1 : -1, points));
-  // One table for the whole road, a height at every metre of x.
+  // One table for the whole road, a height at every unit of the plan parameter.
   const table = new Float32Array(GRID_N);
   for (let g = 0; g < GRID_N; g++) {
     const x = PLAN_X0 + g * GRID_DX, side = x >= 0 ? 1 : -1;
     if (Math.abs(x) <= LEG_FROM - 80) { table[g] = southern(x); continue; }
     const leg = legs[side > 0 ? 0 : 1], pts = leg.points, u = Math.abs(x);
     // Beyond the mouth the floor of the tunnel runs on level.
-    const lastU = Math.abs(pts[pts.length - 1].x);
+    const lastU = Math.abs(pts[pts.length - 1].u);
     if (u >= lastU) { table[g] = leg.y[leg.y.length - 1]; continue; }
     let lo = 0, hi = pts.length - 1;
-    while (hi - lo > 1) { const mid = (lo + hi) >> 1; if (Math.abs(pts[mid].x) <= u) lo = mid; else hi = mid; }
-    const span = Math.abs(pts[hi].x) - Math.abs(pts[lo].x) || 1;
-    table[g] = mix(leg.y[lo], leg.y[hi], Math.max(0, Math.min(1, (u - Math.abs(pts[lo].x)) / span)));
+    while (hi - lo > 1) { const mid = (lo + hi) >> 1; if (Math.abs(pts[mid].u) <= u) lo = mid; else hi = mid; }
+    const span = Math.abs(pts[hi].u) - Math.abs(pts[lo].u) || 1;
+    table[g] = mix(leg.y[lo], leg.y[hi], Math.max(0, Math.min(1, (u - Math.abs(pts[lo].u)) / span)));
   }
   return { legs, table };
 }
@@ -171,9 +179,9 @@ const grade = () => GRADE ??= build();
 
 /** The two ends of the road, east first. */
 export const roadPortals = (): PortalSite[] => WORLD_V2 ? grade().legs.map(l => l.portal) : [];
-/** The designed height of the road at x (the centre line's height; the carriageway is level across). */
-export function roadGradeAt(x: number) {
-  const g = grade().table, u = (x - PLAN_X0) / GRID_DX;
+/** The designed height of the road at parameter u (the centre line's height; the carriageway is level across). */
+export function roadGradeAt(parameter: number) {
+  const g = grade().table, u = (parameter - PLAN_X0) / GRID_DX;
   if (u <= 1) return g[1]; if (u >= GRID_N - 3) return g[GRID_N - 3];
   const i = Math.floor(u), t = u - i, p0 = g[i - 1], p1 = g[i], p2 = g[i + 1], p3 = g[i + 2];
   return p1 + .5 * t * (p2 - p0 + t * (2 * p0 - 5 * p1 + 4 * p2 - p3 + t * (3 * (p1 - p2) + p3 - p0)));

@@ -1,3 +1,4 @@
+import {presetAA,type Device} from '../core/device';
 import {defaults,bindKey,keyLabel,type Settings,type Action,type VolumeKey} from '../core/settings';
 import {WORLD_DESTINATIONS, COASTAL_DESTINATIONS, pathX} from '../sim/world/world';
 import {WORLD_V2} from '../sim/world/world-flags';
@@ -7,6 +8,7 @@ import {LIGHT_TUNING,LIGHT_DEFAULTS,setLightTuning,resetLightTuning,type LightKe
 import {renderSize,pixelCostVs1080,resolutionLabel,autoResolution,RESOLUTIONS} from '../core/quality';
 type CreatureMode='natural'|'hunt'|'idle'|'walk'|'run'|'tree';
 type AdminOptions={
+  device:Device;
   getState:()=>{hours:number;cycleSpeed:number;flying:boolean;position:number[];fps:number;solids:number};
   setHours:(hours:number)=>void;setSpeed:(speed:number)=>void;setFlying:(flying:boolean)=>void;
   spawn:(mode:CreatureMode)=>void;dismiss:()=>void;teleport:(x:number,z:number)=>void;
@@ -74,7 +76,7 @@ export function createAdmin(container:HTMLElement,options:AdminOptions){
   const quality=panel.querySelector('#silence-quality') as unknown as HTMLSelectElement;
   const graphics=Array.from(panel.querySelectorAll('[data-graphics]')) as unknown as (HTMLInputElement|HTMLSelectElement)[];
   function refreshGraphics(){quality.value=options.settings.quality;for(const input of graphics){const key=input.dataset.graphics as keyof Settings;input.value=String(options.settings[key]);}panel.querySelector('[data-value="fov"]')!.textContent=options.settings.fov+'°';}
-  quality.onchange=()=>{const q=quality.value as Settings['quality'];options.settings.quality=q;if(q!=='custom'){const low=q==='low',mid=q==='medium';Object.assign(options.settings,{shadows:low?1024:mid?2048:4096,shadowRate:low?30:0,waterDetail:low?0:mid?1:2,fog:low?.5:mid?.75:1,ambientOcclusion:low?0:mid?1:2,reflections:low?256:mid?512:768,aa:low?1:mid?2:4,anisotropy:low?4:mid?8:16});}refreshGraphics();options.settingsChanged();};
+  quality.onchange=()=>{const q=quality.value as Settings['quality'];options.settings.quality=q;if(q!=='custom'){const low=q==='low',mid=q==='medium';Object.assign(options.settings,{shadows:low?1024:mid?2048:4096,shadowRate:low?30:0,waterDetail:low?0:mid?1:2,fog:low?.5:mid?.75:1,ambientOcclusion:low?0:mid?1:2,reflections:low?256:mid?512:768,aa:presetAA(options.device,q),anisotropy:low?4:mid?8:16});}refreshGraphics();options.settingsChanged();};
   for(const input of graphics)input.onchange=()=>{(options.settings as unknown as Record<string,unknown>)[input.dataset.graphics!]=Number(input.value);options.settings.quality='custom';refreshGraphics();options.settingsChanged();};refreshGraphics();
   // Resolution is the one choice that decides the cost of a frame (it is per-pixel bound), so it is its own setting: the presets
   // leave it alone, and so does the game. The note says what it renders and warns when Native is a lot of pixels.

@@ -1,67 +1,36 @@
-import { idsKey, ringedPlaceIds, type MapItem } from '../sim/world/map-shapes';
-import { routeTabs, type RoutePicker } from './routes';
+import { idsKey, ringedPlaceIds } from '../sim/world/map-shapes';
 import { placeOf } from '../sim/world/places';
-import type { Goal, Point } from '../sim/objectives/guide';
+import type { RoutePicker } from './routes';
+import { createMapJournal, type MapFrame } from './map-journal';
 import { loadMapData, renderMap, runSliced, paintPencil, paintHere, type MapSheet } from './map-art';
 
-/** Seconds the sheet takes to unfold and fade in or out. */
-export const MAP_FADE = .4;
-/** The sheet is about 70% of the window's height (a map on the table, not the whole screen); its width is the island's own shape plus the legend strip (map-art.ts). */
-export const SHEET_HEIGHT = .7, SHEET_MIN_HEIGHT = 480, STRIP = 236, ISLAND_ASPECT = 1.11;
+const coats = ['#b4721c', '#205f76', '#913925', '#475423'];
+const ASPECT = 1.12;
+
+/** Keep the entire coast visible, with the notes beside it on landscape displays
+ * and underneath on a phone. Only the notes and the key can scroll. */
 export function sheetBox(cw: number, ch: number) {
-  let h = Math.max(SHEET_MIN_HEIGHT, ch * SHEET_HEIGHT), w = h * ISLAND_ASPECT + STRIP;
-  if (w > cw * .94) { w = cw * .94; h = (w - STRIP) / ISLAND_ASPECT; }
-  if (h > ch * .94) { h = ch * .94; w = h * ISLAND_ASPECT + STRIP; }
-  return { w: Math.round(w), h: Math.round(h) };
+  const stacked = cw < 730 && ch > cw * .89;
+  const room = Math.floor(cw * (cw < 900 ? .97 : .94));
+  const high = Math.floor(ch * (ch < 740 || stacked ? .96 : .9));
+  const bar = cw < 960 || ch < 570 ? 40 : 48;
+  const notes = stacked ? 0 : Math.min(Math.max(286, Math.round(cw * .25)), 420, Math.floor(room * .49));
+  const w = Math.floor(Math.min(room - notes, (stacked ? high * .54 : high - bar) * ASPECT, 1140));
+  const h = Math.round(w / ASPECT);
+  return { w, h, bar, notes: stacked ? w : notes, height: stacked ? high : h + bar, stacked };
 }
 
 export type IslandMapOptions = {
-  routes?: RoutePicker;
-  /** Called as it opens and closes, so the engine can free the mouse and take it back. */
+  routes: RoutePicker;
+  mapKey: () => string;
   onOpenChange?: (open: boolean) => void;
 };
-type Friend = Point & { down?: boolean; slot?: number };
-const coats = ['#b4721c', '#205f76', '#913925', '#475423'];
 
-/**
- * The paper map: opened and closed with M. It is the survey sheet of game/ui/map-art.ts, drawn from this run's layout, in slices after
- * start. Opening a little early leaves the survey in its slices. What is shown is that picture and what changes: the pencil
- * rings round places you searched and left gear at and a red cross where the player stands, wherever that is (it once showed only
- * inside a named place, and the user could not tell where they were going). The game goes on while it is open.
- */
-export function createIslandMap(container: HTMLElement, o: IslandMapOptions = {}) {
-  const style = document.createElement('style');
-  style.textContent = `
-  .sl-map{position:absolute;inset:0;z-index:26;display:flex;flex-direction:column;align-items:center;justify-content:center;background:rgba(6,6,5,.79);opacity:0;pointer-events:none;transition:opacity ${MAP_FADE}s ease}
-  .sl-map.open{opacity:1;pointer-events:auto}
-  .sl-map canvas{display:block;transform:rotate(-.5deg) scale(.96);transition:transform ${MAP_FADE}s cubic-bezier(.2,.8,.2,1);filter:drop-shadow(0 12px 28px rgba(0,0,0,.75))}
-  .sl-map.open canvas{transform:rotate(-.5deg) scale(1)}`;
-  document.head.appendChild(style);
-  const root = document.createElement('div'); root.className = 'sl-map'; root.setAttribute('aria-hidden', 'true'); root.inert = true;
-  const view = document.createElement('canvas'), frame = document.createElement('div');
-  frame.style.cssText = 'position:relative;overflow:hidden;touch-action:none;flex:none;user-select:none';
-  frame.appendChild(view);
-  const tabs = o.routes && routeTabs(document, o.routes, () => { drawnKey = '#'; }, true);
-  const top = document.createElement('div');
-  top.style.cssText = 'display:flex;align-items:center;justify-content:center;gap:6px;max-width:98vw;margin-bottom:8px;flex-wrap:wrap';
-  if (tabs) { tabs.el.style.padding = '0'; top.append(tabs.el); }
-  const zoom = document.createElement('button'), close = document.createElement('button');
-  for (const [btn, title, symbol] of [[zoom, 'Zoom to my position', '+'], [close, 'Close map', '×']] as const) {
-    btn.style.cssText = 'width:34px;height:34px;font:18px system-ui;color:#e7dfc9;border:1px solid #e7dfc966;background:#191a16;cursor:pointer';
-    btn.type = 'button'; btn.title = title; btn.setAttribute('aria-label', title); btn.textContent = symbol;
-    top.append(btn);
-  }
-  root.append(top);
-  const note = document.createElement('div'); note.style.cssText = 'text-align:center;max-width:92vw;color:#e3ddca;font:500 13px/1.45 system-ui;letter-spacing:.04em;margin-top:14px';
-  const checklist = document.createElement('div');
-  checklist.style.cssText = 'text-align:center;max-width:94vw;color:#b1bfaf;font:11px/1.45 ui-monospace,monospace;margin-top:5px';
-  root.append(frame, note, checklist); container.appendChild(root);
-
+export function createIslandMap(container: HTMLElement, o: IslandMapOptions) {
+  const journal = createMapJournal(container, o.routes, () => { zoomAt(false); });
+  const { root, book, frame, view, tabs, zoom, close } = journal;
   let sheet: MapSheet | undefined, sheetKey = '', building: string | undefined, open = false, disposed = false;
-  let ringKey = '', ringIds: Set<string> = new Set(), drawnKey = '#', started = false;
-  const here = { x: 0, z: 0 };
-  let heading = 0, goal: Goal | undefined, friends: readonly Friend[] = [], ping: Point | undefined;
-  let dropped: readonly Point[] = [], progress: string[] = [], checked: readonly string[] = [], slip = '';
+  let data: MapFrame | undefined, drawnKey = '', started = false;
   let magnified = false, shiftX = 0, shiftY = 0;
   let pan: { id: number; x: number; y: number; ox: number; oy: number } | undefined;
   const zoomBy = () => frame.clientWidth < 540 ? 2.8 : 2;
@@ -69,58 +38,55 @@ export function createIslandMap(container: HTMLElement, o: IslandMapOptions = {}
     const z = magnified ? zoomBy() : 1;
     shiftX = Math.max(frame.clientWidth * (1 - z), Math.min(0, x));
     shiftY = Math.max(frame.clientHeight * (1 - z), Math.min(0, y));
-    view.style.transformOrigin = '0 0';
     view.style.transform = magnified ? `translate(${shiftX}px,${shiftY}px) scale(${z})` : '';
   }
-  function zoomToPlayer(on: boolean) {
-    if (on && !sheet) return;
+  function zoomAt(on: boolean, point?: MouseEvent) {
+    if (on && (!sheet || !data)) return;
     magnified = on; pan = undefined;
-    zoom.textContent = on ? '−' : '+';
-    zoom.title = on ? 'View island' : 'Zoom to my position'; zoom.setAttribute('aria-label', zoom.title);
+    zoom.textContent = on ? '−  Full island' : '+  Zoom to me';
+    zoom.title = on ? 'View the full island' : 'Zoom to my position'; zoom.setAttribute('aria-label', zoom.title);
     view.style.cursor = on ? 'grab' : 'zoom-in';
-    const [x, y] = sheet?.proj.toCanvas(here.x, here.z) ?? [0, 0];
-    panTo(frame.clientWidth * (.5 - zoomBy() * x / view.width), frame.clientHeight * (.5 - zoomBy() * y / view.height));
+    if (!on || !sheet || !data) return panTo(0, 0);
+    const [px, py] = sheet.proj.toCanvas(data.x, data.z), rect = frame.getBoundingClientRect();
+    const x = point ? (point.clientX - rect.left) / rect.width : px / view.width;
+    const y = point ? (point.clientY - rect.top) / rect.height : py / view.height;
+    panTo(frame.clientWidth * (.5 - zoomBy() * x), frame.clientHeight * (.5 - zoomBy() * y));
   }
-  const sheetSize = () => {
-    const cw = Math.max(320, container.clientWidth || innerWidth), ch = Math.max(240, container.clientHeight || innerHeight);
-    const side = Math.floor(Math.min(cw * .94, Math.max(135, ch - 163)));
-    const compact = cw < 640 || ch < 560;
-    const { w, h } = compact ? { w: Math.max(side, 680), h: Math.max(side, 680) } : sheetBox(cw, Math.max(135, ch - 152));
-    // At 2× zoom the lettering needs two samples per CSS pixel, including
-    // on a normal desktop monitor. Keep the existing three-megapixel ceiling.
-    const dpr = Math.min(Math.sqrt(3e6 / (w * h)), compact ? Math.min(devicePixelRatio || 1, 1.45) : 2);
-    return { w: Math.round(w), h: Math.round(h), side: compact ? side : 0, dpr, style: compact ? 'board' as const : 'sheet' as const };
-  };
-  const keyOf = (s: ReturnType<typeof sheetSize>) => `${s.style}${s.w}x${s.h}@${s.dpr.toFixed(2)}`;
-  const sizeFrame = (s: ReturnType<typeof sheetSize>) => {
-    frame.style.width = view.style.width = (s.side || s.w) + 'px';
-    frame.style.height = view.style.height = (s.side || s.h) + 'px';
-  };
-  const install = (s: ReturnType<typeof sheetSize>, made: MapSheet) => {
-    sheet = made; sheetKey = keyOf(s);
-    view.width = made.canvas.width; view.height = made.canvas.height; drawnKey = '#';
-    sizeFrame(sheetSize()); zoomToPlayer(magnified);
-  };
-
   function ensure() {
-    const s = sheetSize(), key = keyOf(s);
-    sizeFrame(s);
+    const box = sheetBox(container.clientWidth || innerWidth, container.clientHeight || innerHeight);
+    book.classList.toggle('stacked', box.stacked);
+    for (const [param, value] of Object.entries(box)) {
+      if (typeof value === 'number') book.style.setProperty('--' + param, value + 'px');
+    }
+    // A small screen still needs a legible print to zoom into. Cap the backing
+    // canvas at three megapixels and let the browser fit it to the frame.
+    const w = Math.max(530, box.w), h = Math.round(w / ASPECT);
+    const s = { w, h, dpr: Math.min(2, Math.sqrt(3e6 / (w * h))), style: 'field' as const };
+    const key = w + 'x' + h;
     if (sheet && key === sheetKey) { building = undefined; return; }
     if (building === key) return;
-    if (!sheet) note.textContent = 'Unfolding the survey…';
     building = key;
-    void loadMapData().then(data => runSliced(g => renderMap(data, s, g))).then(made => { if (!disposed && building === key) { building = undefined; install(s, made); if (open) paint(); } });
+    void loadMapData().then(map => runSliced(g => renderMap(map, s, g))).then(made => {
+      if (disposed || building !== key) return;
+      sheet = made; sheetKey = key; building = undefined; drawnKey = '';
+      view.width = made.canvas.width; view.height = made.canvas.height;
+      journal.loading.hidden = true;
+      if (open) { zoomAt(magnified); paint(); }
+    });
   }
 
-  /** The picture on show: the cached sheet, the rings, the cross. One blit and a few strokes, and only when they change. */
+  /** Stamp only public leads and discoveries. The changing heading doesn't
+   * invalidate the print, and a new hint doesn't require a new chart. */
   function paint() {
+    if (!data) return;
+    const { x, z, yaw, items, searched: checked = [], crew: friends, mark: ping, dropped } = data;
+    const ringIds = ringedPlaceIds(items);
+    journal.update(data, !!ringIds.size);
     if (!sheet) return;
-    // The cross to the nearest sheet pixel: standing still draws nothing again.
-    const [px, py] = sheet.proj.toCanvas(here.x, here.z), key = `${ringKey}@${Math.round(px)},${Math.round(py)},${Math.round(heading * 32)},${friends.map(f => (f.slot ?? 1) + '/' + Math.round(f.x) + '/' + Math.round(f.z) + (f.down ? '+' : ''))}`;
-    const line = slip || goal?.title || '';
-    if (line !== note.textContent) note.textContent = line;
-    const list = progress.join('  ·  ');
-    if (checklist.textContent !== list) checklist.textContent = list;
+    const [px, py] = sheet.proj.toCanvas(x, z);
+    const positions = (points: readonly {x:number; z:number}[]) => points.map(p => Math.round(p.x) + '/' + Math.round(p.z));
+    const key = [Math.round(px), Math.round(py), Math.round(yaw * 32), idsKey(ringIds), checked.join('|'),
+      positions(friends), friends.map(f => (f.slot ?? 1) + (f.down ? '+' : '-')), ping?.x, ping?.z, positions(dropped)].join(';');
     if (key === drawnKey) return;
     drawnKey = key;
     const g = view.getContext('2d')!;
@@ -155,7 +121,7 @@ export function createIslandMap(container: HTMLElement, o: IslandMapOptions = {}
       g.fillRect(-6 * k, -6 * k, 12 * k, 12 * k); g.strokeRect(-6 * k, -6 * k, 12 * k, 12 * k);
       g.restore();
     }
-    paintHere(g, sheet, here, heading);
+    paintHere(g, sheet, data, yaw);
     // Draw the first-aid symbol last so the hiker's own distress mark or a
     // teammate standing over their jacket can't conceal the rescue.
     for (const p of friends) if (p.down) {
@@ -171,13 +137,15 @@ export function createIslandMap(container: HTMLElement, o: IslandMapOptions = {}
     get isOpen() { return open; },
     shortcut(code: string) {
       if (!open) return false;
-      if (code === 'Equal' || code === 'NumpadAdd') { zoomToPlayer(true); return true; }
-      if (code === 'Minus' || code === 'NumpadSubtract') { zoomToPlayer(false); return true; }
-      return !!tabs?.key(code);
+      if (code === 'Equal' || code === 'NumpadAdd') { zoomAt(true); return true; }
+      if (code === 'Minus' || code === 'NumpadSubtract') { zoomAt(false); return true; }
+      return tabs.key(code);
     },
     open() {
       if (open || disposed) return;
-      tabs?.refresh(); ensure(); zoomToPlayer(false); paint();
+      tabs.refresh(); ensure(); zoomAt(false); paint();
+      journal.pages.scrollTop = 0;
+      close.title = 'Close map (' + o.mapKey() + ' or Esc)';
       open = true; root.inert = false; root.classList.add('open'); root.setAttribute('aria-hidden', 'false'); o.onOpenChange?.(true);
     },
     close() {
@@ -185,17 +153,8 @@ export function createIslandMap(container: HTMLElement, o: IslandMapOptions = {}
       open = false; root.inert = true; root.classList.remove('open'); root.setAttribute('aria-hidden', 'true'); o.onOpenChange?.(false);
     },
     toggle() { if (open) api.close(); else api.open(); },
-    /** The player's ground position and what the run holds; call a few times a second. Draws only when the rings change or the cross moves. */
-    update(x: number, z: number, items?: Record<string, MapItem>, yaw = 0, next?: Goal, crew: readonly Friend[] = [], mark?: Point, gear: readonly Point[] = [], steps: string[] = [], searched: readonly string[] = [], lastNote = '') {
-      if (checked.length !== searched.length || searched.some((id, i) => checked[i] !== id)) drawnKey = '#';
-      checked = searched; slip = lastNote;
-      if (ping?.x !== mark?.x || ping?.z !== mark?.z) drawnKey = '#';
-      if (gear.length !== dropped.length || gear.some((p, i) => p.x !== dropped[i].x || p.z !== dropped[i].z)) drawnKey = '#';
-      ping = mark; dropped = gear; progress = steps;
-      heading = yaw; goal = next; friends = crew;
-      const ids = ringedPlaceIds(items), key = idsKey(ids);
-      if (key !== ringKey) { ringKey = key; ringIds = ids; }
-      here.x = x; here.z = z;
+    update(next: MapFrame) {
+      data = next;
       if (!started && !disposed) { started = true; ensure(); }
       if (open) paint();
     },
@@ -203,24 +162,28 @@ export function createIslandMap(container: HTMLElement, o: IslandMapOptions = {}
       disposed = true;
       window.removeEventListener('resize', resized);
       if (open) o.onOpenChange?.(false);
-      root.remove(); style.remove();
+      root.remove();
     },
   };
-  function resized() { if (open) { ensure(); zoomToPlayer(magnified); } }
+  function resized() { if (open) { ensure(); zoomAt(magnified); } }
   window.addEventListener('resize', resized);
-  frame.addEventListener('click', e => { e.stopPropagation(); if (!magnified) zoomToPlayer(true); });
+  frame.addEventListener('click', e => { if (!magnified) zoomAt(true, e); });
   frame.addEventListener('pointerdown', e => {
     if (!magnified || !e.isPrimary) return;
     frame.setPointerCapture(e.pointerId);
     pan = { id: e.pointerId, x: e.clientX, y: e.clientY, ox: shiftX, oy: shiftY };
-    view.style.transition = 'none'; view.style.cursor = 'grabbing';
+    view.style.cursor = 'grabbing';
   });
   frame.addEventListener('pointermove', e => {
     if (pan && e.pointerId === pan.id) panTo(pan.ox + e.clientX - pan.x, pan.oy + e.clientY - pan.y);
   });
-  frame.addEventListener('lostpointercapture', () => { pan = undefined; view.style.transition = ''; view.style.cursor = magnified ? 'grab' : 'zoom-in'; });
-  frame.addEventListener('wheel', e => { e.preventDefault(); if ((e.deltaY < 0) !== magnified) zoomToPlayer(!magnified); }, { passive: false });
-  zoom.addEventListener('click', e => { e.stopPropagation(); zoomToPlayer(!magnified); });
-  root.addEventListener('click', () => api.close());
+  frame.addEventListener('lostpointercapture', () => { pan = undefined; view.style.cursor = magnified ? 'grab' : 'zoom-in'; });
+  frame.addEventListener('wheel', e => {
+    e.preventDefault();
+    if (e.deltaY && (e.deltaY < 0) !== magnified) zoomAt(!magnified, e);
+  }, { passive: false });
+  zoom.addEventListener('click', () => zoomAt(!magnified));
+  close.addEventListener('click', api.close);
+  root.addEventListener('click', e => { if (e.target === root) api.close(); });
   return api;
 }

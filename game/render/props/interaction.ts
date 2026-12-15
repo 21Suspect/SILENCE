@@ -97,12 +97,16 @@ export function createInteraction(container: HTMLElement, camera: THREE.Perspect
       const work = item.work?.();
       const key = !touch && options.keyLabel ? keyName() : undefined;
       const label = work ? work.verb : labelOf(item);
-      const text = work ? `Hold ${touch ? 'here' : keyName()} to ${label}` : promptText(label, touch, key ?? (item.keyOnly ? keyName() : undefined));
+      // Changing actions mid-hold (including starting to hold your breath) needs a fresh press.
+      // Otherwise the prompt looks ready even though the progress bar cannot move.
+      const retry = work && wasDown && !working;
+      const text = retry ? `${touch ? 'Lift your finger, then hold again' : `Release ${keyName()}, then hold it again`} to ${label}`
+        : work ? `Hold ${touch ? 'here' : keyName()} to ${label}` : promptText(label, touch, key ?? (item.keyOnly ? keyName() : undefined));
       if (text !== shown) {
         shown = text;
         // A click remains a shortcut for pickups. Use the same key on the
         // next door, tool case and held repair so it can be learned once.
-        const cap = key && (work || CLICK_PREFIX.test(label)) ? (work ? 'Hold ' : '') + key : '';
+        const cap = key && !retry && (work || CLICK_PREFIX.test(label)) ? (work ? 'Hold ' : '') + key : '';
         const verb = work ? label : label.replace(CLICK_PREFIX, '');
         el.textContent = cap ? verb.charAt(0).toUpperCase()+verb.slice(1) : text;
         el.setAttribute('data-control',cap);

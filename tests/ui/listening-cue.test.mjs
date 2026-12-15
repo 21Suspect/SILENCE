@@ -17,6 +17,11 @@ test('directions come from the sound and the view at that instant',()=>{
   assert.equal(cue.tick(.02,true),'Call · right');
   assert.equal(cue.tick(.01,false),'');
   assert.equal(cue.tick(.01,true),'');
+  cue.sound('call',0,510,0);
+  assert.equal(cue.tick(.1,true),'Distant call · behind');
+  assert.equal(cue.tick(1.6,true),'');
+  cue.sound('call',0,990,0);
+  assert.equal(cue.tick(.1,true),'');
 });
 
 test('a rush of footsteps cannot drown out the warning or track a moving animal',()=>{

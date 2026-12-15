@@ -5,6 +5,7 @@
  */
 import { createLoadingHud } from './ui/loading-hud';
 import './ui/silence.css';
+import './ui/island-map.css';
 import { perfOn } from './core/perf-flags';
 import { modelUrl } from './core/model-url';
 import { WORLD_V2 } from './sim/world/world-flags';

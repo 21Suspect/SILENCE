@@ -30,6 +30,7 @@ export const game = await quietly(async () => ({
   placement: await import('../../game/sim/world/placement.ts'),
   collision: await import('../../game/sim/world/collision.ts'),
   v2: await import('../../game/render/props/world-v2.ts'),
+  lair: await import('../../game/sim/world/lair.ts'),
   layout: await import('../../game/sim/world/world-layout.ts'),
   encounters: await import('../../game/render/creature/encounters.ts'),
   brain: await import('../../game/sim/creature/creature-brain.ts'),
@@ -53,10 +54,11 @@ const smoothstep = (v, a, b) => { const t = Math.max(0, Math.min(1, (v - a) / (b
 export const darknessAt = hours => 1 - smoothstep(game.sky.solarDirection(hours).y, -.14, .16);
 
 /** The world the creature and the bot share. One per run. */
-/** `opening`: play the old scripted opening (it was built for a 16:00 start; the game now has it off, so the default is off). */
+/** The game uses a first outing. True selects the old scripted opening for its own tests. */
 export async function createHeadlessWorld({ creatureSeed = 7741, trace, opening = false, creature = true,
   collectTorch = false, routes, breath, watch, onMachine } = {}) {
   const scene = new THREE.Scene(), collisions = game.collision.createCollisionWorld();
+  collisions.replace('lair', [game.lair.lairRock()]);
   // The forest's trunks exactly as game/render/world/forest.ts streams them: every tree within 94 m, rebuilt every 4.5 m walked.
   const layout = game.placement.naturalLayout({ heightAt, exclusion: W.vegetationExclusion, biomeAt: W.biomeAt, riverX: W.riverX, riverPresence: W.riverPresence, roadZ: W.roadZ, radius: W.WORLD_RADIUS });
   const lastForest = { x: Infinity, z: Infinity };
@@ -111,7 +113,7 @@ export async function createHeadlessWorld({ creatureSeed = 7741, trace, opening 
   };
   const places = game.layout.POI_PLACEMENTS.filter(p => ['cabin', 'hut', 'generator', 'mast', 'lookout', 'logstack', 'camp', 'chapel', 'mine'].includes(p.asset)).map(p => ({ x: p.x, z: p.z }));
   // The lair and the round as the engine builds them (game/core/engine.ts): asleep in the lair by day; at night the day's noisy places, then the island's routes.
-  const lairPoi = game.layout.POI_PLACEMENTS.find(p => p.id === game.layout.LAIR_ID), lair = lairPoi && { x: lairPoi.x, z: lairPoi.z };
+  const lair = game.lair.MOUNTAIN_LAIR;
   const dayNoise = game.dayNoise.createDayNoise();
   let patrol;
   const round = () => [...dayNoise.places(6).map(p => ({ x: p.x, z: p.z })), ...(patrol ??= game.routes.islandRoutes(lair))];
@@ -120,7 +122,7 @@ export async function createHeadlessWorld({ creatureSeed = 7741, trace, opening 
     const { creatureBuildings } = await import('../../game/sim/creature/buildings.ts');
     const { default: assets } = await import('../../game/data/world-assets.json');
     const e = game.encounters.createEncounters(scene, heightAt, audio, collisions, () => view, W.riverSurfaceAt, {
-      places, seed: creatureSeed, doorAt: game.v2.doorAt, trace, opening: opening ? undefined : false, lair, round,
+      places, seed: creatureSeed, doorAt: game.v2.doorAt, trace, opening, lair, den: lair, round,
       buildings: creatureBuildings(game.layout.POI_PLACEMENTS, assets), doors: world2.debug.doors,
     });
     for (let i = 0; i < 200 && !e.modelStatus().ready; i++) await new Promise(r => setTimeout(r, 25));

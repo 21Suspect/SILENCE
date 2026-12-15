@@ -14,12 +14,12 @@ export function createListeningCue() {
     sound(kind: CreatureCue, dx: number, dz: number, yaw: number) {
       if (kind === 'step' && (feetIn > 0 || left > 0)) return;
       const distance = Math.hypot(dx, dz);
-      if (distance > (kind === 'call' ? 100 : kind === 'step' ? 22 : 38)) return;
+      if (distance > (kind === 'call' ? 950 : kind === 'step' ? 22 : 38)) return;
       const side = dx * Math.cos(yaw) - dz * Math.sin(yaw);
       const front = -(dx * Math.sin(yaw) + dz * Math.cos(yaw));
       const where = distance < .75 ? 'close' : front < -.6 * distance ? 'behind' :
         Math.abs(side) < .52 * distance ? 'ahead' : side < 0 ? 'left' : 'right';
-      text = label[kind] + ' · ' + where;
+      text = (kind === 'call' && distance > 100 ? 'Distant call' : label[kind]) + ' · ' + where;
       left = kind === 'step' ? .92 : 1.48;
       feetIn = 3.2;
     },

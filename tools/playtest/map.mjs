@@ -7,9 +7,9 @@ import os from 'node:os';
 const root = process.cwd();
 await import(root + '/tests/helpers/register-ts-hooks.mjs');
 globalThis.location = { search: '?world-v2' + (process.env.WORLD_SEED ? '&seed=' + process.env.WORLD_SEED : '') };
-const W = await import(root + '/game/world.ts');
-const L = await import(root + '/game/world-layout.ts');
-const C = await import(root + '/game/coastal-geography.ts');
+const W = await import(root + '/game/sim/world/world.ts');
+const L = await import(root + '/game/sim/world/world-layout.ts');
+const C = await import(root + '/game/sim/world/coastal-geography.ts');
 const out = path.resolve(process.argv[2] ?? 'work/map/layout.png');
 const R = 800, PX = 2400, S = PX / (2 * R), CELL = 3;
 const X = x => (x + R) * S, Y = z => (R - z) * S;      // north (+z) is up
@@ -33,7 +33,7 @@ for (let x = -R; x < R; x += CELL) for (let z = -R; z < R; z += CELL) {
   cells += `<rect x="${X(x).toFixed(1)}" y="${Y(z+CELL).toFixed(1)}" width="${(CELL*S+.4).toFixed(1)}" height="${(CELL*S+.4).toFixed(1)}" fill="${shade(cx,cz,h,dx,dz,water)}"/>`;
 }
 const line = (pts, stroke, width, dash = '') => `<polyline points="${pts.map(p => X(p[0]).toFixed(1) + ',' + Y(p[1]).toFixed(1)).join(' ')}" fill="none" stroke="${stroke}" stroke-width="${width}" stroke-linejoin="round" stroke-linecap="round" ${dash ? `stroke-dasharray="${dash}"` : ''}/>`;
-const road = []; for (let x = L.ROAD_ENDS[1].x; x <= L.ROAD_ENDS[0].x; x += 3) road.push([x, W.roadZ(x)]);
+const road = L.roadLine(3);
 const trails = []; let trail = [];
 for (let z = L.MAIN_TRAIL_BOUNDS.south; z <= L.MAIN_TRAIL_BOUNDS.north; z += 3) {
   if (W.trailPresence(W.pathX(z),z)>.2 && C.coastDistance(W.pathX(z),z)>2 && C.lakeDistance(W.pathX(z),z)>2) trail.push([W.pathX(z), z]);
@@ -41,6 +41,10 @@ for (let z = L.MAIN_TRAIL_BOUNDS.south; z <= L.MAIN_TRAIL_BOUNDS.north; z += 3) 
 }
 if (trail.length) trails.push(trail);
 let svg = `<g shape-rendering="crispEdges">${cells}</g>` + line(road, '#1d1d1f', 7) + line(road, '#d8d2b6', 1, '8 10') + trails.map(t=>line(t, '#c9a25e', 3.2)).join('');
+for (const {x,z,yaw} of L.ROAD_ENDS) {
+  const dx = 10 * Math.cos(yaw), dz = -10 * Math.sin(yaw);
+  svg += line([[x - dx, z - dz], [x + dx, z + dz]], '#1d1d1f', 5);
+}
 const KIND_COLOUR = { loop: '#ff7a3d', spur: '#e8c98a', onward: '#e8c98a', link: '#e8c98a', cross: '#f2dfae' };
 L.TRAIL_LINES.forEach((t, i) => { const kind = L.TRAIL_META?.[i]?.kind ?? 'spur'; svg += kind === 'loop' ? line(t, '#ff7a3d', 3.4) : line(t, KIND_COLOUR[kind], 2.2, '7 4'); });
 for (const f of L.FORDS ?? []) svg += `<circle cx="${X(f.x).toFixed(1)}" cy="${Y(f.z).toFixed(1)}" r="7" fill="#7fd0e8" stroke="#0b3d52" stroke-width="2.4"/><circle cx="${X(f.x).toFixed(1)}" cy="${Y(f.z).toFixed(1)}" r="2.4" fill="#0b3d52"/>`;

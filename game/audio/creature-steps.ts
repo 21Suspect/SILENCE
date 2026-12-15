@@ -123,6 +123,9 @@ export function footfallPlan(req: FootfallRequest, random: () => number = Math.r
   // No two steps alike. A big spider's feet do not come down with one weight: some carry the body, some only touch, and a light
   // touch is more claw than thump. Heard one after another, the same recipe at the same weight is what made it sound like a machine.
   const weight = .55 + random() * .8, light = (1.35 - weight) / .8;
+  // On bare rock each claw is clear. Only one pair bears the full weight,
+  // or eight closely spaced impacts turn the approach into a low roll.
+  const load = req.surface==='rock' && req.leg%4!==1 ? .33 : 1;
   const thumpDecay = r.thumpDecay * lerp(1.15, .85, run) * (.9 + random() * .2);
   const bedLength = lerp(.17, .11, run) * (.9 + random() * .2);
   const rustleLength = r.rustleLength * (.85 + random() * .3);
@@ -160,7 +163,7 @@ export function footfallPlan(req: FootfallRequest, random: () => number = Math.r
   return {
     surface: req.surface, gain,
     distanceCut: 2000 + 16000 * Math.pow(Math.max(0, 1 - req.distance / FOOTFALL.maxDistance), 1.6),
-    thump: { from: r.thump[0] * pitch * (.9 + .2 * random()), to: r.thump[1] * pitch, decay: thumpDecay, gain: r.thumpGain * lerp(.7, 1.3, run) * weight, thud: r.thud ?? 0 },
+    thump: { from: r.thump[0] * pitch * (.9 + .2 * random()), to: r.thump[1] * pitch, decay: thumpDecay, gain: r.thumpGain * lerp(.7, 1.3, run) * weight * load, thud: r.thud ?? 0 },
     tip: { frequency: lerp(r.tip[0], r.tip[1], random()) * pitch, length: lerp(.016, .008, run), gain: r.tipGain * lerp(.5, 1.2, run) * lerp(.7, 1.5, light) },
     bed: r.bed, take: Math.floor(random() * 1000), rate: lerp(FOOTFALL.rate[0], FOOTFALL.rate[1], random()) * pitch, bedGain: r.bedGain * lerp(.65, 1.2, random()), bedLowpass: r.bedLowpass, bedLength,
     rustle: { frequency: lerp(r.rustle[0], r.rustle[1], random()) * pitch, q: r.rustleQ * (.8 + random() * .4), length: rustleLength, gain: r.rustleGain * lerp(.6, 1, run) },

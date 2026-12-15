@@ -1,20 +1,20 @@
 # SILENCE • Island survey
 
-This is a design check for the desktop game. The paper map in play shows the geography, your position, checked cases, gear you left behind and deliberate crew marks. The checklist names the missing parts. Only the separate developer atlas can draw solutions.
+The map opens on the whole island. Each player can choose an escape on the map or at the cabin notice board. A plan records parts, repairs and packing slips. The map shows your position, searched cases, gear you left behind and deliberate crew marks. Only the separate developer atlas draws a solution.
 
 ## Size and travel time
 
 These are estimates from the paths on the survey. They assume flat travel at constant speed. They exclude searching, acceleration, turns, dismounts, detours, hiding, sprinting, stamina recovery and repairs. A player can also cut across the woods.
 
-| Island | Seed | Sweep of four early sites | Walking at 1.8 m/s | Cycling at 7 m/s |
-| --- | ---: | ---: | ---: | ---: |
-| Stillfold | 7741 | 694 m | 6 min 26 s | 1 min 39 s |
-| Kettle Holm | 1842 | 789 m | 7 min 18 s | 1 min 53 s |
-| Cairn Isle | 3903 | 685 m | 6 min 21 s | 1 min 38 s |
+| Island | Seed | Previous sweep | Compact island | Walking at 1.8 m/s | Cycling at 7 m/s |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| Stillfold | 7741 | 694 m | 576 m | 5 min 20 s | 1 min 22 s |
+| Kettle Holm | 1842 | 789 m | 484 m | 4 min 29 s | 1 min 9 s |
+| Cairn Isle | 3903 | 685 m | 544 m | 5 min 2 s | 1 min 18 s |
 
 The sweep starts at the porch, checks four plausible sites on the cabin side of the water, and ends at the launch. The bicycle reaches 8.4 m/s on the road and about 5.8 m/s on rough ground. A heavy load reduces the cap by a fifth. A sprint reaches 5.6 m/s for up to nine seconds. Speeds come from [bicycle.ts](../game/sim/player/bicycle.ts) and [stamina.ts](../game/sim/player/stamina.ts).
 
-The island keeps its original dimensions. The first pair of repairs stays on the cabin side of the water. In a scripted browser walk on Stillfold, the player opened the door, took the pack and light, read all three plans and searched a case by the trail after 61 seconds and 60 m. The longest stretch of movement between recorded decisions on this short trip was 16.5 seconds. The driver knew the route. An unfamiliar player can take much longer. This serves as a timing check, with room for a separate bike trip or for friends to split up.
+Stillfold's coastline encloses about 0.86 km², down from 1.02 km². A two-metre grid inside the coast, excluding the lake and the land beyond the mountain foot, covers about 0.52 km², down from 0.68 km². That second figure includes rivers, beaches and steep ground. The two road approaches bend inland independently before reaching a tunnel. Look at each portal from the road and from the side to check the rock behind the arch.
 
 ## Developer measurements
 
@@ -22,9 +22,9 @@ These distances assume the player knows the hiding places. Each trip is one plau
 
 | Seed | Launch | Mine | Helicopter |
 | ---: | ---: | ---: | ---: |
-| 7741 | 734 m | 1,943 m | 2,797 m |
-| 1842 | 540 m | 1,773 m | 3,091 m |
-| 3903 | 437 m | 1,553 m | 2,917 m |
+| 7741 | 554 m | 1,357 m | 2,874 m |
+| 1842 | 356 m | 1,576 m | 2,727 m |
+| 3903 | 344 m | 1,405 m | 1,924 m |
 
 The planner joins the nearest trail for each leg, follows the shortest connected sequence of trail samples and adds the unmarked approaches. It uses direct distances on short or disconnected legs. Changing the stops changes where you enter the trail network. An extra stop can sometimes produce a shorter estimate. The boat and mine comparisons use the shorter of two pickup orders. The flight estimate visits the fuses, radio, fuel and lights in stages, with the final heavy carry last. Earlier drafts in the atlas come from this design pass.
 
@@ -34,11 +34,11 @@ For each of three layouts the site checker sampled 39 standing positions at each
 
 The canvas package is optional and installed in ignored scratch space. There is no runtime dependency on it. Run from the repository root, one island at a time. Use a fresh tag when preserving earlier results.
 
-```powershell
-rtk npm install --prefix work/map/renderer --no-save --ignore-scripts @napi-rs/canvas@0.1.80
-rtk node --experimental-strip-types --no-warnings tools/playtest/survey.mjs 7741 review
-rtk node --experimental-strip-types --no-warnings tools/playtest/chart.mjs 7741 review
-rtk node tools/playtest/atlas.mjs review 7741
+```sh
+npm install --prefix work/map/renderer --no-save --ignore-scripts @napi-rs/canvas@0.1.80
+node --experimental-strip-types --no-warnings tools/playtest/survey.mjs 7741 review
+node --experimental-strip-types --no-warnings tools/playtest/chart.mjs 7741 review
+node tools/playtest/atlas.mjs review 7741
 ```
 
 The output is in `work/map`. The paper PNG is the actual canvas drawing. The sites PNG and the route overlays are diagnostic. To compare two saved layouts, give `chart.mjs` the older tag as its third argument. To bundle multiple islands, draw each with the same tag and give `atlas.mjs` their seeds after the tag. The generated `silence-atlas.html` is self-contained and keeps solutions hidden until requested. The tools do not start a web server, browser, renderer or game loop.

@@ -1,6 +1,6 @@
 # SILENCE: game design
 
-One document. Numbers are starting values to be tuned in play; nothing here has been playtested yet.
+Design notes include future ideas. See the [player guide](../README.md) for what is in the current build.
 
 ## The pitch
 
@@ -20,10 +20,9 @@ survive the loudest thing you will do all week: leaving.
 
 ## A run
 
-- **Five days.** A day is 24 minutes, as now. The days are scratched on the wall by the bed.
-- **By day it sleeps** in its lair. Scout, collect, do loud work. Very loud noise, or noise near the lair, wakes it for a
-  while.
-- **By night it walks**, starting at the loudest place of your day.
+- **Five days.** Wake at 13:00 on the first day and 06:00 thereafter. The first afternoon usually lasts 3 minutes 54 seconds.
+- **By day it sleeps** in a cave above the mountain paths. Loud actions can draw a distant warning after an initial 65 to 85 seconds of quiet.
+- **At 19:00 it climbs out**, listens on the ledge, then descends to investigate the day's noisy places and patrol the island.
 - **Caught, alone:** the screen fades to black, as now, and you wake by the bed at the next dawn with everything you
   carried. The rest of that night is gone.
 - **Caught, with friends:** you are out until the next dawn. Until then you watch through a friend's eyes and can talk to
@@ -49,8 +48,8 @@ back at midnight would make anyone caught after it wait a whole day.
 - **Close up** (3 m) it hears your breathing. Hold your breath (8 seconds, less when winded) and it passes.
 - **After searching** it goes back to its round: the day's noisy places, then the roads and paths.
 - **The island's size is your time.** It runs at twice your sprint, so a noise 300 m from it buys about 40 seconds.
-- **Each day it is worse:** it leaves the lair earlier, searches longer, and from day 4 it sleeps lightly.
-- **Tells:** its call when it hears you, clicks while it listens, crows lifting where it moves.
+- It leaves at the same hour every night. A search lasts five seconds longer each night.
+- Listen for the call, vegetation shifting as it moves, claws on the ground and clicks when it stops to listen.
 - It cannot be killed or hunted. You mislead it, hold it with light, or are somewhere else.
 
 ## Sound and light
@@ -72,10 +71,9 @@ back at midnight would make anyone caught after it wait a whole day.
 
 ## The whole island, and getting across it
 
-- **Parts are spread over the whole island.** Every way out needs parts from at least three different quarters of it, and
-  one lies in the lair. Long hauls are part of the game: the far end of the island must be worth the trip.
-- **The board at the cabin** says which area holds each part this run ("spark plugs: around the camp"), never the exact
-  spot.
+- **Parts are spread over the island.** The seed deals supplies among reachable sites. Players cannot enter the cave.
+- **The board and map** show your escape options, the gear you need, the repairs already made and the clues you found.
+  You decide where to look and can change plans at any time.
 - **The bicycle.** One each, at the cabin. Three times walking speed and nearly silent on roads and paths; slow and loud
   off them. The bell is a lure: ring it and ride. When you wake by the bed, it is back at the cabin.
 - **Small parts** go in the backpack. **Heavy parts** (a motor, a battery, fuel) are carried in the hands at a walk, or
@@ -101,7 +99,7 @@ later; none is planned.
 No crafting tree and no building: things are found and used, parts are fitted at their site. (If that turns out too thin
 in play, a few things made from found parts can be added without changing anything else here.)
 
-- **Lures:** wind-up radio, alarm clock (rings after a minute), firecrackers, the bicycle bell.
+- Pocket up to three loose pebbles and throw them as distractions. The bicycle bell is another lure.
 - **Light:** torch and batteries, oil lantern, flares.
 - **Quiet:** felt wraps for boots, an oil can for doors.
 - **Doors:** a bar (silent, weak) or boards and nails (strong, loud to put up).
@@ -130,7 +128,8 @@ in play, a few things made from found parts can be added without changing anythi
 | Logging yard | Boards and nails, fuel |
 | Chapel, water tower | The bell and the siren: the two biggest lures, once a day each |
 | Lookout, deer stand | See the crows lift where it walks; binoculars |
-| Camp, ruin, well, shrine, graves, effigy | Where parts and things lie; a lair on some runs |
+| Camp, ruin, well, shrine, graves, effigy | Possible supply sites |
+| Mountain cave | The Listener’s sleeping place, out of reach |
 
 ## Questions this settles
 

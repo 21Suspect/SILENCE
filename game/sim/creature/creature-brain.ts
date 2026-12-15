@@ -20,9 +20,12 @@
  * A second noise redirects it (see `take`): that is how a player leads it away. Within 3 m it hears breathing unless it is held.
  * It catches only a player it perceives right now: one who made a heard noise in the last 1.5 s or is breathing within 3 m.
  *
- * By day it sleeps in its lair (the only place it rests); at dusk it leaves, earlier each day, for the loudest place of the
- * day and then makes its round. Worse each day: it leaves earlier, searches longer, and from day 4 wakes to any loud noise.
+ * By day it stays in its lair. A commotion can draw a distant answer.
+ * At dusk it visits the day's loudest place and begins its round. Later
+ * nights have longer searches and shorter warning windows.
  */
+import { createLairWarning } from './lair-warning';
+import { RUN, openingGrace } from '../run/run';
 import { STAMINA } from '../player/stamina';
 import { NOISE, hears, noiseGrade, footstepNoise, type NoiseGrade, type WeatherCover } from '../noise/noise-scale';
 import { buildingAt, bearingOf, ringPoint, standAt, toLocal, type Building, type Opening } from './buildings';
@@ -60,12 +63,14 @@ export type BrainInput = {
   hours: number;
   /** How dark it is, 0-1. The blind Listener does not use it; kept so hosts need not change. */
   darkness?: number;
-  /** Which day of the run, 1 to 5 (default 1): it leaves the lair earlier, searches longer, from day 4 sleeps lightly. */
+  /** Which day of the run, 1 to 5 (default 1). Searches grow longer each night. */
   day?: number;
+  /** Active time since the run began, including time away from the hunt. */
+  elapsed?: number;
   /** Weather is cover: it shortens every distance a noise carries (default still). */
   weather?: WeatherCover;
   /** Where it is, which way it faces, and (if the host knows) how fast its body is really moving, m/s. */
-  creature: { x: number; z: number; yaw: number; speed?: number };
+  creature: { x: number; y?: number; z: number; yaw: number; speed?: number };
   player: PlayerPercept;
   /** The torch is on, aimed at its head and close enough to dazzle. */
   beamOnIt: boolean;
@@ -163,6 +168,9 @@ export const CREATURE_TUNING = {
 
   // --- Loud: call once, trot, search. 4 m/s is more than a walk (1.8) and under a sprint (5.6): a sprinter can still outrun it.
   trotSpeed: 4, trotArrive: 3,
+  // At dusk the far side of the island can be 700 m away. Cover open
+  // country at a lope, then slow to listen. A live sound still sets its own pace.
+  forageSpeed: 8.8,
   /** Searching the spot, listening: seconds on day 1 and the extra each later day. */
   searchSeconds: 20, searchPerDay: 5,
   /** While it searches it clicks: the first after this long, then every so many seconds (drawn between the two). */
@@ -210,14 +218,9 @@ export const CREATURE_TUNING = {
 
   // --- The lair and the day. By day it sleeps in the lair; it walks back from dawnReturn (05:30) and rests on arrival.
   returnSpeed: 5, lairArrive: 3, dawnReturn: 5.5,
-  /** Woken by day it goes back to sleep after this many seconds of quiet. */
+  /** A developer encounter staged in daylight ends after this much quiet. */
   sleepQuiet: 90,
-  /** It leaves the lair at 19:00 on day 1 and half an hour earlier each day (17:00 on day 5). */
-  leaveHour: 19, leaveEarlier: .5,
-  /** Asleep: a loud noise within this far of the lair wakes it (a very loud one wakes it anywhere it is heard)... */
-  lairWakeRadius: 60,
-  /** ...and from this day it sleeps lightly: any loud noise it hears wakes it. */
-  lightSleepDay: 4,
+  leaveHour: RUN.duskHour,
 
   // --- The round, when it has nothing to follow: a place, a pause to listen, the next. Slow near, brisk when far.
   roundSpeed: 2.2, roundFar: 110, roundFarSpeed: 4.5, roundArrive: 3, roundPause: [5, 9] as readonly number[],
@@ -282,8 +285,8 @@ export function nightness(hours: number) {
   return 1 - smoothstep(h, 4.5, 7);
 }
 
-/** The hour it leaves the lair on a day of the run: 19:00 on day 1, half an hour earlier each day. */
-export function leaveHour(day: number, tuning: CreatureTuning = CREATURE_TUNING) { return tuning.leaveHour - tuning.leaveEarlier * (clamp(Math.round(day), 1, 99) - 1); }
+/** Every hunt starts after sunset, even on the fifth night. */
+export function leaveHour(_day: number, tuning: CreatureTuning = CREATURE_TUNING) { return tuning.leaveHour; }
 /** Its night: from the hour it leaves the lair to dawnReturn. The rest is its day, spent asleep. */
 export function isNight(hours: number, day = 1, tuning: CreatureTuning = CREATURE_TUNING) {
   const h = ((hours % 24) + 24) % 24;
@@ -295,6 +298,7 @@ export function searchSeconds(day: number, tuning: CreatureTuning = CREATURE_TUN
 // ------------------------------------------------------------------------------------------------------------
 
 export type CreatureBrainOptions = {
+  seed?: number;
   random: () => number;
   /** Places worth patrolling between (the cabin, the relay, the mine...): the default round. */
   places?: readonly Vec2[];
@@ -316,9 +320,11 @@ export function createCreatureBrain(options: CreatureBrainOptions) {
   const tuning: CreatureTuning = { ...CREATURE_TUNING, ...options.tuning };
   const random = options.random, places = options.places ?? [];
   const queue: NoiseEvent[] = [];
+  const seed = options.seed ?? 7741;
+  const warning = createLairWarning(createRandom(seed * 19 + 3));
   let lair: Vec2 | undefined = options.lair && { x: options.lair.x, z: options.lair.z };
   let now = 0, mode: BehaviourId = 'round', modeAt = 0, started = false, wasNight: boolean | undefined, day = 1;
-  // Woken by day: it stays up (responding, then waiting out the quiet) until the lair takes it back.
+  // Developer commands can still stage a hunt at noon for lighting and gait checks.
   let awakeByDay = false;
   let target: Vec2 | undefined, respRank = 0, lastSoundAt = -Infinity, lead: Lead | undefined;
   let probeAfterBreath: Vec2 | undefined, searchBearing = 0, searchSide = 1;
@@ -391,12 +397,17 @@ export function createCreatureBrain(options: CreatureBrainOptions) {
     if (rank >= 1 && !loudBefore && call) events.push({ type: 'call' });
     return true;
   }
-  /** Asleep, does this heard noise wake it: a very loud one anywhere it carries; a loud one near the lair, or any from day 4. */
-  const wakes = (n: NoiseEvent, grade: NoiseGrade) => grade === 'veryLoud' || (grade === 'loud' && (day >= tuning.lightSleepDay || dist(n, lair!) <= tuning.lairWakeRadius));
-
   function listen(input: BrainInput, events: BrainEvent[]) {
     const p = input.player, self = input.creature, weather = input.weather ?? 'still';
     breathing = false;
+    // Keep the real sources for dusk. One-shot noises belong to the day
+    // log, so they cannot all play back as one burst when the den opens.
+    if (!night(input) && !awakeByDay && !alerts.length) {
+      const quiet = mode !== 'asleep' || input.hours < RUN.dawnHour || openingGrace(day, input.hours, input.elapsed ?? now, seed);
+      if (warning.update(now,day,quiet,queue,sources.size > 0)) events.push({ type: 'call' });
+      queue.length = 0;
+      return;
+    }
     for (const al of alerts.splice(0)) {
       if (mode === 'asleep') wake('alert', events);
       if (mode !== 'strike') take(al.at, 'loud', 'alert', input, events, al.uncertainty, al.call);
@@ -443,7 +454,7 @@ export function createCreatureBrain(options: CreatureBrainOptions) {
       if (!hears(n.loudness, d, weather)) continue;
       const grade = noiseGrade(n.loudness, !!n.sustained);
       events.push({ type: 'heard', source: n.source, grade, distance: d });
-      if (mode === 'asleep') { if (!wakes(n, grade)) continue; wake(grade === 'veryLoud' ? 'very loud noise' : 'loud noise', events); }
+      if (mode === 'asleep') continue;
       if (mode === 'strike') continue;
       // The sound of a machine, a distraction or the friend next to you is not proof of
       // your presence. Remember each hiker separately so changing targets cannot transfer a catch.
@@ -625,8 +636,12 @@ export function createCreatureBrain(options: CreatureBrainOptions) {
       wasNight = isNightNow;
     }
     if (wasNight !== isNightNow) {
-      awakeByDay = false; wasNight = isNightNow;
-      if (!isNightNow && mode !== 'asleep' && mode !== 'strike') { target = undefined; roundGoal = undefined; respRank = 0; setMode('return', events); }
+      awakeByDay = now < provokedUntil; wasNight = isNightNow;
+      if (!isNightNow && mode !== 'strike' && !awakeByDay) {
+        // Drop the contact timer and the last sounds of the hunt at dawn.
+        forget(); resetStun(); plan = []; pendingStart = undefined;
+        if (mode !== 'asleep') setMode('return', events);
+      }
     }
     if (mode === 'strike') return;
     if (isNightNow && (mode === 'asleep' || mode === 'return' || mode === 'wait')) { if (mode === 'asleep') wake('dusk', events); else setMode('round', events); }
@@ -725,7 +740,10 @@ export function createCreatureBrain(options: CreatureBrainOptions) {
         }
         return { intent: { target, speed: now < turnUntil ? 0 : tuning.faintSpeed, arrive: tuning.faintArrive }, gaze: target };
       }
-      case 'trot': return { intent: { target, speed: tuning.trotSpeed, arrive: tuning.trotArrive * ARRIVE }, gaze: target };
+      case 'trot': {
+        const far = !lead && target && dist(self, target) > tuning.roundFar;
+        return { intent: { target, speed: far ? tuning.forageSpeed : tuning.trotSpeed, arrive: tuning.trotArrive * ARRIVE }, gaze: target };
+      }
       case 'run': return { intent: { target, speed: runSpeed(), arrive: tuning.runArrive * ARRIVE }, gaze: target };
       case 'prowl': {
         if (!target) return { intent: { speed: 0 }, gaze: sweep(now) };
@@ -863,10 +881,10 @@ export function createCreatureBrain(options: CreatureBrainOptions) {
       listen(input, events);
       // A noise may have taken it up or woken it; settle what that means before it moves.
       advance(input, events);
-      if (mode !== 'asleep') stun(input, events); else beamTime = 0;
+      if (mode !== 'asleep' && mode !== 'return') stun(input, events); else beamTime = 0;
       const p = input.player;
       for (const [id, point] of heardAt) if (now >= point.at + tuning.catchWindow) heardAt.delete(id);
-      const perceives = mode !== 'asleep' && !p.untouchable && (now < provokedUntil || breathing || now < perceivedUntil || (!!p.hiker && heardHiker(p.hiker, p)));
+      const perceives = mode !== 'asleep' && mode !== 'return' && !p.untouchable && (now < provokedUntil || breathing || now < perceivedUntil || (!!p.hiker && heardHiker(p.hiker, p)));
       // The catch: only a player it perceives right now, in reach, and it is not held by the light.
       // Besieging a building it cannot get its head into: a wall is between it and anyone inside, so only an open doorway lets it reach.
       if (perceives && mode !== 'strike' && input.clearReach !== false && !stunning() && inReach(p, input.creature, input.reach, input.openings)) {
@@ -884,17 +902,21 @@ export function createCreatureBrain(options: CreatureBrainOptions) {
       let gaze = action.gaze;
       // Close enough to hear the breath, its face finds it: the breath is at the player's place, which it has heard. Never otherwise.
       if (breathing && mode !== 'strike') gaze = { x: p.x, y: p.y + 1.3, z: p.z };
-      if (flinching) {
-        // Pinned by the beam: its face turns aside from the light.
-        const from = lamp ?? p;
-        const ax = input.creature.x - from.x, az = input.creature.z - from.z, l = Math.hypot(ax, az) || 1;
-        gaze = { x: input.creature.x + (-az / l) * 6 + ax / l * 3, y: lamp?.y !== undefined ? lamp.y + 2.4 : p.y + 4, z: input.creature.z + (ax / l) * 6 + az / l * 3 };
+      if (flinching && stunPhase !== 'starting') {
+        // Flinch to one side of the beam. A target behind the shoulders
+        // made the head twist backwards as the legs braced on a slope.
+        const from = lamp ?? p, self = input.creature;
+        const dx = from.x - self.x, dz = from.z - self.z, l = Math.hypot(dx,dz) || 1;
+        const eye = (self.y ?? p.y) + 1.6, slope = clamp(((from.y ?? p.y + 1.6) - eye) / l, -1.5, 1.5);
+        gaze = { x: self.x + (9 * dx + 6 * dz) / l, y: eye + 9 * slope + .8, z: self.z + (9 * dz - 6 * dx) / l };
       }
       last = { behaviour: mode, intent: shaped.intent, gaze, events, flinching, stun: shaped.stun, asleep: mode === 'asleep', perceives };
       return last;
     },
     /** The night's start: the loudest place of the day (null for none). It goes there first, once, when it has nothing to follow. */
     dusk(start: Vec2 | null) { pendingStart = start ? { x: start.x, z: start.z } : undefined; },
+    /** Give an idle patrol a distant trail to visit. A real sound still has priority. */
+    visit(at: Vec2) { if (mode === 'round' && !pendingStart) pendingStart = { x: at.x, z: at.z }; },
     /** Where it sleeps by day. */
     setLair(at: Vec2) { lair = { x: at.x, z: at.z }; },
     /** The player was taken and woke elsewhere: it forgets what it was following and starts again from nothing. */
@@ -907,7 +929,7 @@ export function createCreatureBrain(options: CreatureBrainOptions) {
     forget,
     /** Developer hunt: it knows exactly where the player is, and runs at them. */
     provoke() { provokedUntil = now + tuning.provokeSeconds; awakeByDay = true; },
-    /** The morning search calls out. A developer "natural" spawn starts silently. */
+    /** A deliberate patrol point or developer encounter. Normal hearing can divert it. */
     alert(at: Vec2, uncertainty = 8, call = false) { alerts.push({ at: { x: at.x, z: at.z }, uncertainty, call }); },
     /** Run a behaviour now, whatever it was doing (hosts and tests). */
     force(id: BehaviourId) {

@@ -1,5 +1,6 @@
 import * as THREE from 'three';
 import { loadMapData, renderMap, runSliced, paintPencil, type MapSheet } from '../../ui/map-art';
+import { placeOf } from '../../sim/world/places';
 import { idsKey, ringedPlaceIds, type MapItem } from '../../sim/world/map-shapes';
 
 /** Where the old baked poster hangs, in the noticeboard model's frame (tools/assets/world-v2/models_small.py noticeboard(): poster at (-.42, 1.62, .027), 1.18 m square, facing +z). */
@@ -36,7 +37,7 @@ export function createBoardMaps(o: BoardMapOptions) {
 
   // Without a document (the world built under node for tests and the playtest bot) there is nothing to print on: the boards keep
   // their baked poster, and no slice is left running after a test has ended.
-  if (typeof document !== 'undefined') void loadMapData().then(data => runSliced(g => renderMap(data, { w: SIZE, h: SIZE, dpr: 1, style: 'board' }, g))).then(made => {
+  if (typeof document !== 'undefined') void loadMapData().then(data => runSliced(g => renderMap(data, { w: 600, h: 600, dpr: SIZE / 600, style: 'board' }, g))).then(made => {
     if (disposed) return;
     sheet = made;
     ringCanvas = document.createElement('canvas'); ringCanvas.width = made.canvas.width; ringCanvas.height = made.canvas.height;
@@ -46,12 +47,12 @@ export function createBoardMaps(o: BoardMapOptions) {
 
   function paintRings() {
     if (!sheet || !ringCanvas) return;
-    const items = o.items(), ids = ringedPlaceIds(items), key = idsKey(ids);
+    const ids = ringedPlaceIds(o.items()), key = idsKey(ids);
     if (key === ringKey) return;
     ringKey = key;
     const g = ringCanvas.getContext('2d')!;
     g.clearRect(0, 0, ringCanvas.width, ringCanvas.height); g.drawImage(sheet.canvas, 0, 0);
-    paintPencil(g, sheet, ids, undefined);
+    paintPencil(g, sheet, ids, placeOf('cabin'));
     const t = textures.get(o.ringBoard); if (t) t.needsUpdate = true;
   }
 

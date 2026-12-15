@@ -13,18 +13,18 @@ if (process.argv[2] === '--child') {
   globalThis.location = { search: `?world-v2&seed=${seed}` };
   const w = await import(path.join(root, 'game/sim/world/world.ts'));
   const l = await import(path.join(root, 'game/sim/world/world-layout.ts'));
-  const n = await import(path.join(root, 'game/sim/world/world-noise.ts'));
   const { naturalLayout } = await import(path.join(root, 'game/sim/world/placement.ts'));
-  const STEP = 3, SIDE = 340, h = [], tree = [];
+  const road = l.roadLine();
+  const extent = Math.max(510, ...road.map(([x, z]) => Math.max(Math.abs(x), Math.abs(z)) + 25));
+  const STEP = 3, SIDE = 2 * Math.ceil(extent / STEP), h = [], tree = [];
   for (let j = 0; j < SIDE; j++) for (let i = 0; i < SIDE; i++) h.push(+w.rawHeight((i - SIDE / 2) * STEP, (j - SIDE / 2) * STEP).toFixed(2));
   const layout = naturalLayout({ heightAt: w.rawHeight, exclusion: w.vegetationExclusion, biomeAt: w.biomeAt, riverX: w.riverX, riverPresence: w.riverPresence, roadZ: w.roadZ, radius: w.WORLD_RADIUS });
   for (let cx = -16; cx < 16; cx++) for (let cz = -16; cz < 16; cz++) for (const t of layout.cell(cx, cz).trees) tree.push(Math.round(t.x), Math.round(t.z));
-  const river = [], road = [], main = [];
+  const river = [], main = [];
   for (let z = -470; z <= 470; z += 6) { river.push([w.riverX(z), z]); main.push([w.pathX(z), z]); }
   const noise = await import('../game/sim/world/world-noise.ts');
   const branches = noise.BRANCHES.map(b => { const out = []; for (let z = b.z0; z <= b.z1; z += 4) out.push([noise.branchX(b, z), z]); return { kind: b.kind, line: out }; });
-  for (let x = -470; x <= 470; x += 6) road.push([x, w.roadZ(x)]);
-  fs.writeFileSync(out, JSON.stringify({ seed, STEP, SIDE, h, tree, river, branches, road, main, trails: l.TRAIL_LINES, pois: l.POI_PLACEMENTS, scatter: l.SCATTER_PLACEMENTS.map(p => [p.asset, Math.round(p.x), Math.round(p.z)]), spawn: l.SPAWN }));
+  fs.writeFileSync(out, JSON.stringify({ seed, STEP, SIDE, h, tree, river, branches, road, ends: l.ROAD_ENDS, main, trails: l.TRAIL_LINES, pois: l.POI_PLACEMENTS, scatter: l.SCATTER_PLACEMENTS.map(p => [p.asset, Math.round(p.x), Math.round(p.z)]), spawn: l.SPAWN }));
   process.exit(0);
 }
 const outDir = path.resolve(process.argv[2]);
@@ -53,6 +53,10 @@ for (const seed of seeds) {
   const line=(p,col,w,dash)=>{c.beginPath();p.forEach((q,i)=>i?c.lineTo(X(q[0]),Z(q[1])):c.moveTo(X(q[0]),Z(q[1])));c.strokeStyle=col;c.lineWidth=w;c.setLineDash(dash||[]);c.stroke();c.setLineDash([]);};
   for(const b of D.branches??[])line(b.line,'#3f7fa6',b.kind==='braid'?4.4:3.6);
   line(D.river,'#3f7fa6',6);line(D.road,'#24211d',4.5);line(D.road,'#8a8474',1.4,[9,8]);line(D.main,'#e3d5ac',2,[6,4]);
+  for (const {x,z,yaw} of D.ends) {
+    const dx = 8 * Math.cos(yaw), dz = -8 * Math.sin(yaw);
+    line([[x - dx, z - dz], [x + dx, z + dz]], '#24211d', 3);
+  }
   D.trails.forEach(t=>line(t,'#f3e3b4',2.4));
   const colors={rock_a:'#a39e93',rock_b:'#a39e93',rock_c:'#a39e93',rock_d:'#a39e93',pole:'#222',deerstand:'#ffb45e',canline:'#ff7a7a',totem:'#ff4f4f',trailmarker:'#fff3c9',cairn:'#d6d2c4',roadsign:'#ffe05c',mailbox:'#7fd77f',guardrail:'#ddd'};
   for(const [a,x,z] of D.scatter){c.fillStyle=colors[a]||'#c9b48c';c.beginPath();c.arc(X(x),Z(z),a.startsWith('rock')?4.2:2.3,0,6.3);c.fill();}

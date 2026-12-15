@@ -5,7 +5,7 @@ import { createListeningCue } from './listening-cue';
 type Frame = {
   active: boolean; dt: number; now: number; breath: BreathHoldState; capacity: number;
   threat: number; phase: string; pin: number; left: number; assisting?: boolean;
-  listening: boolean; heldLight: boolean; bike: boolean; online: boolean; cooldown: number; impact: number; hint: boolean;
+  listening: boolean; heldLight: boolean; bike: boolean; bikeSpeed: number; online: boolean; pebbles: number; cooldown: number; impact: number; hint: boolean;
 };
 
 /** The two traces are deliberately separate. Holding your breath never silences your boots. */
@@ -28,8 +28,8 @@ export function createFieldHud(container: HTMLElement, settings: Settings, touch
   const slots = make('display:flex;align-items:center;gap:2px;height:15px;filter:drop-shadow(0 1px 2px #000)', meter);
   const ticks = Array.from({ length: 11 }, (_, i) => make(`height:${4 + i}px;width:2px;background:#d6d5bd`, slots));
   const sound = make('', meter);
-  const cue = make('position:absolute;bottom:25%;left:50%;transform:translateX(-50%);text-align:center;font-size:11px;width:86%;color:#e2d9bf;transition:opacity .18s', root);
-  let touchState: ((bike: boolean, online: boolean) => void) | undefined;
+  const cue = make('position:absolute;bottom:max(25%,calc(17% + 62px));left:50%;transform:translateX(-50%);text-align:center;font-size:12px;width:86%;color:#f5efdf;text-shadow:0 1px 3px #000,0 0 5px #000,0 0 12px #000;transition:opacity .18s', root);
+  let touchState: ((bike: boolean, online: boolean, pebbles: number) => void) | undefined;
   if (touch) {
     const pad = 'position:absolute;right:max(12px,env(safe-area-inset-right));display:grid;grid-template-columns:repeat(2,auto);gap:6px';
     const menu = make(pad + ';top:max(12px,env(safe-area-inset-top))', root);
@@ -43,10 +43,11 @@ export function createFieldHud(container: HTMLElement, settings: Settings, touch
     const tap = (parent: HTMLElement, text: string, run: () => void) => button(parent, text, down => { if (down) run(); });
     tap(menu, 'Map', actions.map); tap(menu, 'Pack', actions.inventory);
     const mark = tap(menu, 'Mark', actions.mark); tap(menu, 'Menu', actions.menu);
-    const pebble = tap(controls, 'Pebble', actions.pebble), jump = tap(controls, 'Jump', actions.jump);
+    const pebble = tap(controls, 'Pebble · 0', actions.pebble), jump = tap(controls, 'Jump', actions.jump);
     const bell = tap(controls, 'Bell', actions.bell), leave = tap(controls, 'Dismount', actions.leave);
     const crouch = button(controls, 'Crouch', actions.crouch); button(controls, 'Breath', actions.breath);
-    touchState = (bike, online) => {
+    touchState = (bike, online, pebbles) => {
+      write(pebble, 'Pebble · ' + pebbles);
       if (mark.hidden === online) mark.hidden = !online;
       if (bell.hidden === bike) {
         bell.hidden = leave.hidden = !bike;
@@ -55,7 +56,7 @@ export function createFieldHud(container: HTMLElement, settings: Settings, touch
     };
   }
   let level = 0, peak = 0, note = '', noteFor = 0, pressure = 0, count = -1, recovery = 0;
-  const key = (action: keyof Settings['bindings']) => keyLabel(settings.bindings[action]).replace(' left', '');
+  const key = (action: keyof Settings['bindings']) => keyLabel(settings.bindings[action]);
   const write = (node: HTMLElement, words: string) => { if (node.textContent !== words) node.textContent = words; };
   return {
     noise(n: number) {
@@ -75,7 +76,7 @@ export function createFieldHud(container: HTMLElement, settings: Settings, touch
       mask.style.opacity = String(Math.min(1, Math.max(f.impact, pressure)).toFixed(2));
       root.style.display = f.active ? 'block' : 'none';
       if (!f.active) return;
-      touchState?.(f.bike, f.online);
+      touchState?.(f.bike, f.online, f.pebbles);
       level = Math.max(0, level - f.dt * .94); noteFor -= f.dt;
       const n = Math.round(level * ticks.length);
       if (n !== count) {
@@ -100,8 +101,9 @@ export function createFieldHud(container: HTMLElement, settings: Settings, touch
       } else if (f.threat > .54 && f.hint && !f.bike && !f.assisting) {
         label = touch ? 'Hold Breath · stay still' : `Hold [${key('breath')}] · stay still`;
       } else if (f.threat > .2 && f.hint && !f.bike && !f.assisting) {
-        label = f.listening ? (f.cooldown > 0 ? `Pebble · ${Math.ceil(f.cooldown)}s` : touch ? 'Toss a pebble away from you' : `[${key('lure')}] Toss a pebble away`)
-          : f.heldLight ? 'Aim the light at its face' : touch ? 'Crouch to quiet your steps' : `Hold [${key('crouch')}] · move quietly`;
+        if (f.listening && f.pebbles > 0) {
+          if (f.cooldown <= 0) label = touch ? 'Tap Pebble to throw' : `[${key('lure')}] Toss a pebble away`;
+        } else label = f.heldLight ? 'Aim the light at its face' : touch ? 'Crouch to quiet your steps' : `Hold [${key('crouch')}] · move quietly`;
       }
       center.style.opacity = label ? '1' : '0'; center.style.color = danger ? '#ffab7b' : '#faf7ea';
       const state = b.held ? 'held' : b.recovering ? 'recover' : f.pin > 0 || f.phase === 'held' ? 'light' : '';
@@ -110,7 +112,13 @@ export function createFieldHud(container: HTMLElement, settings: Settings, touch
       write(message, label);
       rail.style.display = fill >= 0 ? 'block' : 'none';
       if (fill >= 0) { bar.style.transform = 'scaleX(' + Math.max(0, Math.min(1, fill)).toFixed(3) + ')'; bar.style.background = 'currentColor'; }
-      const words = direction || (noteFor > 0 ? note : f.bike && f.hint && !touch ? `[${key('bell')}] Ring bell   [${key('interact')}] Dismount` : '');
+      let words = direction || (noteFor > 0 ? note : '');
+      if (!words && f.bike && f.hint) {
+        const riding = f.bikeSpeed > .5;
+        const tip = riding ? 'Ride slowly on trails to stay quiet'
+          : touch ? 'Drag down and hold to reverse' : `Hold [${key('back')}] to reverse`;
+        words = touch ? tip : `${tip}   ·   [${key('bell')}] Bell   ·   [${key('interact')}] Dismount`;
+      }
       write(cue, words); cue.style.opacity = words ? '1' : '0';
     },
     get message() { return message.textContent; },

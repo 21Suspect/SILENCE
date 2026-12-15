@@ -10,7 +10,7 @@ const round = (v: number) => Math.round(v * 10) / 10;
  * seconds, so fast-forwarding the clock at the pad does not count as a long journey. */
 export function createTravelLog(me: string) {
   let total = counts(), leg = counts(), last: Point | undefined, from: Point | undefined;
-  let start = 'Start', route: Exit = 'boat', danger = false;
+  let start = 'Start', route: Exit | undefined, danger = false;
   const row = (end: string) => ({
     route, start, end, from, to: last && point(last),
     travelSeconds: round(leg.walking + leg.riding), metres: round(leg.metres),
@@ -21,7 +21,7 @@ export function createTravelLog(me: string) {
     if (leg.metres > 0) legs.push(row(end));
     leg = counts(); start = end; from = point(last);
   }
-  function tick(dt: number, p: Point, next: Exit, mode: Mode) {
+  function tick(dt: number, p: Point, next: Exit | undefined, mode: Mode) {
     if (mode === 'away') {
       if (last) mark('Break');
       last = undefined; danger = false;
@@ -35,7 +35,7 @@ export function createTravelLog(me: string) {
       last = { x: p.x, z: p.z }; from = point(p);
       d = 0;
     }
-    if (next !== route) { mark('Plan changed'); route = next; }
+    if (next !== route) { if (leg.metres > 0) mark('Plan changed'); route = next; }
     if (danger !== (mode === 'danger')) {
       danger = mode === 'danger'; mark(danger ? 'Listener close' : 'Clear');
     }

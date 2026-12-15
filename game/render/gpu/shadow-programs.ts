@@ -32,7 +32,7 @@ export function createShadowProgramWarmer(renderer: THREE.WebGLRenderer) {
     const instanced = !!mesh.isInstancedMesh, coloured = instanced && !!mesh.instanceColor;
     const key = [custom?.uuid ?? 'base', side, !!m.map, !!m.alphaMap, alphaTest > 0, displaced, instanced, coloured, !!mesh.isSkinnedMesh,
       Object.keys(mesh.geometry.morphAttributes).length, m.visible].join('|');
-    if (standIns.has(key) || mesh.isSkinnedMesh || !m.visible) return key;
+    if (standIns.has(key) || !m.visible) return key;
     const source = custom ?? base;
     const depth = source.clone() as THREE.MeshDepthMaterial;
     // clone() does not carry these over, and they are what makes a custom depth material's program its own.
@@ -44,6 +44,10 @@ export function createShadowProgramWarmer(renderer: THREE.WebGLRenderer) {
       const im = new THREE.InstancedMesh(mesh.geometry, depth, 1);
       if (coloured) im.instanceColor = mesh.instanceColor!;
       standIn = im;
+    } else if (mesh.isSkinnedMesh) {
+      // The hidden Listener can be outside every shadow pass at spawn. Use
+      // its actual shader variant without posing or cloning a skeleton.
+      standIn = new THREE.SkinnedMesh(mesh.geometry, depth);
     } else standIn = new THREE.Mesh(mesh.geometry, depth);
     standIn.frustumCulled = false;
     standIns.set(key, standIn);
@@ -68,6 +72,14 @@ export function createShadowProgramWarmer(renderer: THREE.WebGLRenderer) {
       const fog = scene.fog; scene.fog = null;
       try { if (group.children.length) renderer.compile(group, camera, scene); } finally { scene.fog = fog; group.children.length = 0; }
       return keys.size;
+    },
+    warmSkinnedUniforms() {
+      // Even a linked program waits on its first uniform lookup. Do this
+      // behind the loading screen, after the parallel compiler has finished.
+      for (const mesh of standIns.values()) if (mesh instanceof THREE.SkinnedMesh) {
+        const props = renderer.properties.get(mesh.material) as { currentProgram?: { getUniforms(): unknown } };
+        props.currentProgram?.getUniforms();
+      }
     },
     get variants() { return standIns.size; },
   };

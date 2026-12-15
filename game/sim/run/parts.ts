@@ -1,11 +1,11 @@
 /**
  * Where the helicopter's parts lie this run, laid out by the seed (docs/game-design.md, "The whole island, and getting across
- * it"). Pure and deterministic: the same places, lair and seed always give the same layout, and a different seed a different one.
+ * it"). Pure and deterministic: the same places, cache and seed always give the same layout, and a different seed a different one.
  *
  * Seven parts: for the call, a can of fuel and three fuses (carried to the relay hut); for the pad, bulbs, a cable and a can of
  * fuel for its lights. The rules, which every layout meets whenever the island offers the places to meet them:
  *   - they come from at least three different quarters of the island (north-east, north-west, south-west, south-east of its centre),
- *   - one lies in the lair,
+ *   - a fuse lies at the supply cache,
  *   - no place holds more than two,
  *   - a part goes on a prop's hook when the prop has one for it ('fuse' on the mine, lookout, logging camp, chapel and deer stand;
  *     'jerrycan' on the camp), and otherwise on the ground by the place's door.
@@ -53,13 +53,13 @@ export type PartPlacement = {
   hook?: string;
   ground?: { x: number; z: number };
   quarter: Quarter;
-  inLair: boolean;
+  inCache: boolean;
 };
-export type PartsLayout = { parts: PartPlacement[]; lairId: string; quarters: Quarter[]; seed: number };
+export type PartsLayout = { parts: PartPlacement[]; cacheId: string; quarters: Quarter[]; seed: number };
 export type PlacePartsOptions = {
   seed: number;
-  /** The id of the lair's place. One part lies there. */
-  lairId: string;
+  /** Landmark reserved for the first part drawn, a fuse on a complete island. */
+  cacheId: string;
   center?: { x: number; z: number };
   /** Hook names per asset; defaults to game/data/world-assets.json. */
   hooks?: Record<string, readonly string[]>;
@@ -114,7 +114,7 @@ function expeditionCost(draw: Draw, cabin: PartsPoi, hut: PartsPoi, pad: PartsPo
   const fuses = sites('fuse');
   const call = via(cabin, fuses.slice(), hut) + 2.45 * distance(hut, cans[0]);
   const lights = via(hut, [...sites('bulbs'), ...sites('cable')], cans[1]) + 1.45 * distance(cans[1], pad);
-  // Keep the lair and at least three quarters in play. Reward hooks and distinct fuse
+  // Keep the cache and at least three quarters in play. Reward hooks and distinct fuse
   // locations so a lucky draw can't reduce a whole search to loose items in one pile.
   const repeated = 3 - new Set(fuses.map(p => p.id)).size;
   const repeatedStop = draw.filter(d => d.part.group === 'pad' && fuses.includes(d.at)).length;
@@ -125,8 +125,8 @@ function expeditionCost(draw: Draw, cabin: PartsPoi, hut: PartsPoi, pad: PartsPo
 
 export function placeParts(pois: readonly PartsPoi[], opts: PlacePartsOptions): PartsLayout {
   const hooks = opts.hooks ?? ASSET_HOOKS, sites = opts.sites ?? PART_SITES, center = opts.center ?? ISLAND_CENTER;
-  const lair = pois.find(p => p.id === opts.lairId);
-  const candidates = pois.filter(p => sites.includes(p.asset) || p.id === opts.lairId);
+  const cache = pois.find(p => p.id === opts.cacheId);
+  const candidates = pois.filter(p => sites.includes(p.asset) || p.id === opts.cacheId);
   if (!candidates.length) throw new Error('placeParts: no places to put parts at');
   const hookedFor = (poi: PartsPoi, kind: ItemKind) => { const name = HOOK_OF[kind]; return name !== undefined && (hooks[poi.asset] ?? []).includes(name); };
 
@@ -147,15 +147,15 @@ export function placeParts(pois: readonly PartsPoi[], opts: PlacePartsOptions): 
   for (let attempt = 0; attempt < TRIES; attempt++) {
     const random = rng(opts.seed * 1000 + attempt);
     const order = PARTS.map(p => ({ p, k: random() })).sort((x, y) => x.k - y.k).map(x => x.p);
-    // Visit the lair while looking for a fuse, when it is still possible to travel quietly.
+    // Stock the cache with a fuse so it is useful before the radio call.
     if (staged) {
       const i = order.findIndex(p => p.kind === 'fuse');
       [order[0], order[i]] = [order[i], order[0]];
     }
     const draw: Draw = [], held = new Map<string, number>(), hookTaken = new Set<string>();
     for (const [i, part] of order.entries()) {
-      // The first part drawn goes to the lair; the rest are weighted towards places with a hook for them.
-      let pick: PartsPoi | undefined = i === 0 ? lair : undefined;
+      // The first part drawn goes to the cache; the rest are weighted towards places with a hook for them.
+      let pick: PartsPoi | undefined = i === 0 ? cache : undefined;
       if (!pick && part.id === 'call-fuel') pick = reserve;
       if (!pick) {
         const open = candidates.filter(c => c !== reserve && (part.group === 'pad' || c.asset !== 'busstop') && (held.get(c.id) ?? 0) < MAX_PER_PLACE);
@@ -195,9 +195,9 @@ export function placeParts(pois: readonly PartsPoi[], opts: PlacePartsOptions): 
     const nth = onGround.get(at.id) ?? 0;
     const ground = hook ? undefined : at === reserve && mast ? local(mast, 0, 3.8) : groundBeside(at, nth, random);
     if (!hook) onGround.set(at.id, nth + 1);
-    return { part: part.id, kind: part.kind, group: part.group, poiId: at.id, asset: at.asset, ...(hook ? { hook } : {}), ...(ground ? { ground } : {}), quarter: quarterOf(at, center), inLair: at.id === opts.lairId };
+    return { part: part.id, kind: part.kind, group: part.group, poiId: at.id, asset: at.asset, ...(hook ? { hook } : {}), ...(ground ? { ground } : {}), quarter: quarterOf(at, center), inCache: at.id === opts.cacheId };
   });
-  return { parts, lairId: opts.lairId, quarters: [...new Set(parts.map(p => p.quarter))].sort(), seed: opts.seed };
+  return { parts, cacheId: opts.cacheId, quarters: [...new Set(parts.map(p => p.quarter))].sort(), seed: opts.seed };
 }
 
 /**

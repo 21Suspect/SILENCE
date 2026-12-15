@@ -10,6 +10,7 @@
  * the dev catch starts the same rescue without waiting for the Listener.
  * --hour 16 stages the grab in daylight after provoking a night hunt.
  * --close frames the bite side.
+ * --pebbles checks a shared ground pickup and a guest distraction through the real controls.
  * --aid searches a case for a shared kit (seed 7741).
  * --wipe also catches both hikers to check the shared dawn and gear.
  * --cargo adds a loaded ride, dismount, disconnect and recovery at the cabin.
@@ -551,6 +552,32 @@ async function wipe(host,guest){
   stage('Full crew wipe, shared dawn and retained gear');
 }
 
+async function pebbleCheck(host,guest) {
+  const spot=await host.evaluate(async()=>{
+    const {pebbleSites}=await import('/game/sim/world/pebble-sites.ts');
+    return pebbleSites()[0];
+  });
+  const key='pebble:'+spot.id;
+  for(const page of [host,guest]){
+    assert.equal((await state(page)).player.pebbles,0);
+    await page.evaluate(({x,z})=>window.__SILENCE__.teleport(x,z+1),spot);
+    await until(page,id=>!!window.__WORLD__.interaction.position(id),key);
+  }
+  await reach(guest,key);
+  const old=await host.evaluate(()=>window.__SILENCE__.run().noise.loudest?.loudness??0);
+  await guest.keyboard.press('e');
+  await until(guest,()=>JSON.parse(window.render_game_to_text()).player.pebbles===1);
+  for(const page of [host,guest])await until(page,id=>!window.__WORLD__.interaction.position(id),key);
+  assert.equal((await state(host)).player.pebbles,0,'only the guest pocketed the stone');
+  await guest.evaluate(()=>{const g=window.__SILENCE__;g.look(0,-.25);g.snap();});
+  await guest.keyboard.press('r');
+  await until(guest,()=>JSON.parse(window.render_game_to_text()).player.pebbles===0);
+  await until(host,old=>window.__SILENCE__.run().noise.loudest?.loudness>old,old);
+  const alarm=await host.evaluate(()=>window.__SILENCE__.run().noise.loudest);
+  assert.ok(alarm.loudness>=.7&&Math.hypot(alarm.x-spot.x,alarm.z-spot.z)<50,'host heard the landing');
+  stage('One shared pebble claimed, thrown and heard by the host');
+}
+
 async function run() {
   stage('Opening host');
   const host=await open('host',url.href);
@@ -573,6 +600,7 @@ async function run() {
   await Promise.all([waitPlay(host),waitPlay(guest)]);
   const [a,b]=await Promise.all([state(host),state(guest)]);
   assert.equal(a.seed,b.seed);assert.equal(a.day,b.day);assert.ok(Math.abs(a.hours-b.hours)<.5);
+  assert.equal(a.route,null);assert.equal(b.route,null);
   assert.equal(b.player.inventory.hasPack,true);
   const apart=Math.hypot(a.player.x-b.player.x,a.player.z-b.player.z);
   assert.ok(apart>1.4&&apart<5,'crew starts together in different spots around the cabin table');
@@ -593,8 +621,21 @@ async function run() {
   await until(guest,()=>!!JSON.parse(window.render_game_to_text()).mark);
   await host.keyboard.press('Tab');
   await until(host,()=>JSON.parse(window.render_game_to_text()).mode==='map');
-  await wait(600);await shot(host,'shared-mark');await host.keyboard.press('Tab');
+  await wait(600);await shot(host,'shared-mark');
   stage('Breath and map mark shared');
+  await host.keyboard.press('1');
+  await until(host,()=>JSON.parse(window.render_game_to_text()).route==='boat');
+  await host.keyboard.press('Tab');
+  assert.equal((await state(guest)).route,null);
+  await guest.keyboard.press('Tab');
+  await until(guest,()=>JSON.parse(window.render_game_to_text()).mode==='map');
+  await guest.keyboard.press('2');
+  await until(guest,()=>JSON.parse(window.render_game_to_text()).route==='mine');
+  await guest.keyboard.press('Tab');
+  await Promise.all([waitPlay(host),waitPlay(guest)]);
+  assert.equal((await state(host)).route,'boat');
+  stage('Host chose boat and guest chose mine independently');
+  if(flag('pebbles'))await pebbleCheck(host,guest);
   await host.evaluate(({x,z,yaw})=>{
     const dx=Math.sin(yaw)*3.25-Math.cos(yaw)*1.6,dz=Math.cos(yaw)*3.25+Math.sin(yaw)*1.6;
     window.__SILENCE__.teleport(x+dx,z+dz);window.__SILENCE__.look(Math.atan2(dx,dz),-.19);
@@ -660,7 +701,9 @@ async function run() {
   await until(host,()=>window.__WORLD__.state.repairs.patch);
   await use(host,'exit:stern',()=>window.__WORLD__.state.repairs.cord);
   await until(guest,()=>window.__WORLD__.state.repairs.cord);
-  stage('Both repairs synced');
+  assert.equal((await state(host)).route,'boat');
+  assert.equal((await state(guest)).route,'mine');
+  stage('Both repairs synced without changing either plan');
   for(let n=1;n<=3;n++){
     await until(guest,()=>/pull starter/i.test(window.__WORLD__.interaction.text));
     await use(guest,'exit:stern',n=>window.__WORLD__.state.repairs.pulls===n,n);

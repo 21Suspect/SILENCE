@@ -10,14 +10,17 @@ export const LAKE_CENTER = { x: riverX(100) + 15, z: 100 };
 /** Conservative bounds for water tessellation, not an ellipse defining its shape. */
 export const LAKE_RADII = { x: 100, z: 150 };
 
+// A sheltered inlet cuts into the trail end. The side shores narrow the forest,
+// then widen again at the headwaters to keep the two portal approaches inland.
+const SHORE_Z = -286, INLET = 30, EAST_CUT = 100, WEST_CUT = 86;
 /** Bays and headlands at several scales, without a radial island or enclosing ring. */
 export function coastZ(x: number) {
-  return -359 + 34 * Math.sin(x * .009 + .7) + 18 * Math.sin(x * .021 - 1.1)
+  return SHORE_Z + INLET * Math.exp(-(((x + 32) / 113) ** 2)) + 34 * Math.sin(x * .009 + .7) + 18 * Math.sin(x * .021 - 1.1)
     + 8 * Math.sin(x * .049 + .4) + 31 * Math.exp(-(((x + 185) / 100) ** 2))
     - 25 * Math.exp(-(((x - 275) / 115) ** 2));
 }
-const eastShore=(z:number)=>535+62*Math.sin(z*.007+.4)+28*Math.sin(z*.021+1.1)-170*smooth(-z,100,440)-100*smooth(z,440,730);
-const westShore=(z:number)=>532+68*Math.sin(z*.008-1.2)+28*Math.sin(z*.024)-205*smooth(-z,80,440)-115*smooth(z,440,730);
+const eastShore=(z:number)=>535-EAST_CUT*(1-smooth(z,125,345))+62*Math.sin(z*.007+.4)+28*Math.sin(z*.021+1.1)-170*smooth(-z,100,440)-100*smooth(z,440,730);
+const westShore=(z:number)=>532-WEST_CUT*(1-smooth(z,95,345))+68*Math.sin(z*.008-1.2)+28*Math.sin(z*.024)-205*smooth(-z,80,440)-115*smooth(z,440,730);
 const northShore=(x:number)=>650+40*Math.sin(x*.008)+18*Math.sin(x*.019+.7)-70*smooth(Math.abs(x),280,600);
 const joinCoasts=(a:number,b:number)=>{const h=Math.max(32-Math.abs(a-b),0)/32;return Math.min(a,b)-h*h*8;};
 /** Shoreline wraps around the headlands before the finite terrain ends. The
@@ -198,9 +201,9 @@ export function snowCoverage(x: number, z: number, height: number, slope = 0) {
 }
 /** No noise-helper dependency: can also be used by the water material. */
 export const coastalGLSL = `
-  float coastZ(float x){return -359.+34.*sin(x*.009+.7)+18.*sin(x*.021-1.1)+8.*sin(x*.049+.4)+31.*exp(-pow(abs((x+185.)/100.),2.))-25.*exp(-pow(abs((x-275.)/115.),2.));}
-  float eastShore(float z){return 535.+62.*sin(z*.007+.4)+28.*sin(z*.021+1.1)-170.*smoothstep(100.,440.,-z)-100.*smoothstep(440.,730.,z);}
-  float westShore(float z){return 532.+68.*sin(z*.008-1.2)+28.*sin(z*.024)-205.*smoothstep(80.,440.,-z)-115.*smoothstep(440.,730.,z);}
+  float coastZ(float x){return ${SHORE_Z.toFixed(1)}+${INLET.toFixed(1)}*exp(-pow(abs((x+32.)/113.),2.))+34.*sin(x*.009+.7)+18.*sin(x*.021-1.1)+8.*sin(x*.049+.4)+31.*exp(-pow(abs((x+185.)/100.),2.))-25.*exp(-pow(abs((x-275.)/115.),2.));}
+  float eastShore(float z){return 535.-${EAST_CUT.toFixed(1)}*(1.-smoothstep(125.,345.,z))+62.*sin(z*.007+.4)+28.*sin(z*.021+1.1)-170.*smoothstep(100.,440.,-z)-100.*smoothstep(440.,730.,z);}
+  float westShore(float z){return 532.-${WEST_CUT.toFixed(1)}*(1.-smoothstep(95.,345.,z))+68.*sin(z*.008-1.2)+28.*sin(z*.024)-205.*smoothstep(80.,440.,-z)-115.*smoothstep(440.,730.,z);}
   float northShore(float x){return 650.+40.*sin(x*.008)+18.*sin(x*.019+.7)-70.*smoothstep(280.,600.,abs(x));}
   float joinCoasts(float a,float b){float h=max(32.-abs(a-b),0.)/32.;return min(a,b)-h*h*8.;}
   float coastDistance(vec2 p){float s=coastZ(p.x+.5)-coastZ(p.x-.5),e=eastShore(p.y+.5)-eastShore(p.y-.5),w=westShore(p.y+.5)-westShore(p.y-.5),n=northShore(p.x+.5)-northShore(p.x-.5);return joinCoasts(joinCoasts((p.y-coastZ(p.x))/sqrt(1.+s*s),(northShore(p.x)-p.y)/sqrt(1.+n*n)),joinCoasts((eastShore(p.y)-p.x)/sqrt(1.+e*e),(p.x+westShore(p.y))/sqrt(1.+w*w)));}

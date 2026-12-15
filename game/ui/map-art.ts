@@ -9,12 +9,13 @@
 import { coastDistance, lakeDistance, beachWidth } from '../sim/world/coastal-geography';
 import { landform } from '../sim/world/world-landform';
 import { riverX, roadZ, treeDensity, waterHeightAt, noise } from '../sim/world/world-noise';
-import { biomeAt } from '../sim/world/world';
+import { biomeAt, riverPresence } from '../sim/world/world';
 import { WORLD_SEED } from '../sim/world/world-flags';
-import { FORDS, ROAD_ENDS, TRAIL_LINES, ROAD_CROSSING } from '../sim/world/world-layout';
+import { roadGap } from '../sim/world/road-geometry';
+import { FORDS, ROAD_ENDS, TRAIL_LINES, ROAD_CROSSING, roadLine } from '../sim/world/world-layout';
 import { MAIN_PATH } from '../sim/world/field-sites';
 import { PLACES } from '../sim/world/places';
-import { MAP_BOUNDS, SHORT_NAMES, contourSegments, makeProjection, placeLabels, type Box, type LabelSpot, type MapBounds } from '../sim/world/map-shapes';
+import { MAP_BOUNDS, SHORT_NAMES, contourSegments, makeProjection, placeLabels, type Box, type LabelItem, type LabelSpot, type MapBounds } from '../sim/world/map-shapes';
 
 /** Metres per cell of the coast and lake grids (the coast is drawn from them, so they stay fine) and of the height grid. */
 const CELL = 5, HCELL = 10;
@@ -116,7 +117,7 @@ function* sampleData(s: Slicer): Generator<void, MapData> {
       const bw = beachWidth(jx, jz), lk = bil(lake, nx, nz, (jx - B.x0) / CELL, (jz - B.z0) / CELL);
       if (lk < 3) continue;
       if (c < bw) { if (noise(jx * 2.3, jz * 2.9) < .55) sand.push(jx, jz); continue; }
-      if (c < bw + 5 || Math.abs(jz - roadZ(jx)) < 9 || Math.abs(jx - riverX(jz)) < 9 || trailCells.has(Math.floor(jx / 6) * 100003 + Math.floor(jz / 6))) continue;
+      if (c < bw + 5 || roadGap(jx, jz, 9) < 9 || Math.abs(jx - riverX(jz)) < 9 || trailCells.has(Math.floor(jx / 6) * 100003 + Math.floor(jz / 6))) continue;
       let clear = false;
       for (const p of PLACES) if (Math.hypot(p.x - jx, p.z - jz) < p.radius * .85) { clear = true; break; }
       if (clear) continue;
@@ -140,8 +141,13 @@ function* sampleData(s: Slicer): Generator<void, MapData> {
   for (let i = 0; i < forest.length; i++) forest[i] = Math.min(1, forest[i] / .45);
   const river: [number, number][] = [];
   for (let z = B.z0; z <= B.z1; z += 8) if (coastDistance(riverX(z), z) > 0) river.push([riverX(z), z]);
-  const e0 = Math.min(...ROAD_ENDS.map(e => e.x)), e1 = Math.max(...ROAD_ENDS.map(e => e.x)), road: [number, number][] = [];
-  for (let x = e0; x <= e1; x += 8) road.push([x, roadZ(x)]);
+  // Both portal approaches can double back in x. Only the classic world has no sampled centre line.
+  const road = roadLine();
+  if (!road.length) {
+    const [west, east] = [...ROAD_ENDS].sort((a, b) => a.x - b.x);
+    for (let x = west.x; x < east.x; x += 8) road.push([x, roadZ(x)]);
+    road.push([east.x, east.z]);
+  }
   return { nx, nz, coast, lake, hx, hz, height, shade, forest, trees: new Float32Array(trees), heath: new Float32Array(heath), sand: new Float32Array(sand), river, road };
 }
 
@@ -179,7 +185,7 @@ function grainTile() {
 
 // ---------------------------------------------------------------- the sheet
 
-export type MapStyle = 'sheet' | 'board';
+export type MapStyle = 'sheet' | 'board' | 'field';
 export type MapSheet = { canvas: HTMLCanvasElement; proj: ReturnType<typeof makeProjection>; k: number; u: number; view: MapBounds;
   /** The names as placed (see placeLabels), with `extra` to find one for a ringed place whose name was dropped, and `draw`. */
   labels: { spots: Map<string, LabelSpot>; items: { id: string; cx: number; cy: number; r: number; w: number; h: number; must: boolean }[]; extra(id: string): LabelSpot | undefined; drawById(id: string, sp: LabelSpot, g: CanvasRenderingContext2D): void; area: Box; blocked: Box[] } };
@@ -187,28 +193,56 @@ export type MapSheet = { canvas: HTMLCanvasElement; proj: ReturnType<typeof make
 /** The view a style shows: the island's rectangle for the sheet, the square round it for a board. */
 export function viewFor(style: MapStyle): MapBounds {
   const B = MAP_BOUNDS;
-  if (style === 'sheet') return B;
+  if (style !== 'board') return B;
   const cx = (B.x0 + B.x1) / 2, cz = (B.z0 + B.z1) / 2, half = Math.max(B.x1 - B.x0, B.z1 - B.z0) / 2;
   return { x0: cx - half, x1: cx + half, z0: cz - half, z1: cz + half };
 }
 
 export type RenderOptions = { w: number; h: number; dpr: number; style: MapStyle };
 
+/** Sample the routes in screen space once. Only clear label candidates need this tie-break. */
+function routePenalty(p: ReturnType<typeof makeProjection>, data: MapData, k: number, items: LabelItem[]) {
+  const samples: [number, number, number][] = [];
+  for (const route of [data.road, MAIN_PATH, data.river, ...TRAIL_LINES]) {
+    const weight = route === data.road || route === MAIN_PATH ? 4 : 1;
+    let lastX = Infinity, lastY = Infinity;
+    for (const point of route) {
+      const [x, y] = p.toCanvas(...point);
+      if (Math.abs(x - lastX) + Math.abs(y - lastY) < 4 * k) continue;
+      samples.push([x, y, weight]); lastX = x; lastY = y;
+    }
+  }
+  return ([x0, y0, x1, y1]: Box, site: LabelItem) => {
+    // Don't run a leader through a neighbouring symbol when there is another direction free.
+    const dx = Math.max(x0, Math.min(site.cx, x1)) - site.cx, dy = Math.max(y0, Math.min(site.cy, y1)) - site.cy;
+    const lengthSq = dx * dx + dy * dy;
+    let count = 0;
+    for (const other of items) {
+      if (other === site) continue;
+      const x = other.cx - site.cx, y = other.cy - site.cy;
+      const t = Math.max(0, Math.min(1, (x * dx + y * dy) / lengthSq));
+      if ((x - t * dx) ** 2 + (y - t * dy) ** 2 < other.r ** 2) count += 1000;
+    }
+    for (const [x, y, weight] of samples) if (x >= x0 && x <= x1 && y >= y0 && y <= y1) count += weight;
+    return count;
+  };
+}
+
 /** Paints the whole sheet but the pencil. Returns its canvas, device pixels `w * dpr` by `h * dpr`. */
 export function* renderMap(data: MapData, o: RenderOptions, s: Slicer): Generator<void, MapSheet> {
-  const board = o.style === 'board', k = o.dpr, W = Math.round(o.w * k), H = Math.round(o.h * k);
+  const board = o.style === 'board', field = o.style === 'field', k = o.dpr, W = Math.round(o.w * k), H = Math.round(o.h * k);
   const u = 1, fu = board ? 1.15 : 1;
   const c = document.createElement('canvas'); c.width = W; c.height = H;
-  const g = c.getContext('2d')!, view = viewFor(o.style), margin = (board ? 40 : 22) * k;
+  const g = c.getContext('2d')!, view = viewFor(o.style), margin = (board ? 40 : field ? 10 : 22) * k;
   // On the sheet the right-hand strip (title, legend) is not map: the island is fitted to what is left.
-  const AW = board ? W : W - Math.round(236 * k);
+  const AW = o.style === 'sheet' ? W - Math.round(236 * k) : W;
   const p = makeProjection(view, AW, H, margin), R = rng(board ? 4242 : 1717);
   const B = MAP_BOUNDS;
-  const paper = board ? [224, 220, 204] : [236, 224, 190];
-  const ink = board ? '#241f19' : INK;
+  const paper = field ? [247, 237, 206] : board ? [224, 220, 204] : [236, 224, 190];
+  const ink = field ? '#29271f' : board ? '#241f19' : INK;
 
   // --- terrain tone, at a third of the resolution and stretched: hill shading, elevation tint, sea, lake.
-  const TS = 3, TW = Math.ceil(W / TS), TH = Math.ceil(H / TS), tc = document.createElement('canvas'); tc.width = TW; tc.height = TH;
+  const TS = field ? 2 : 3, TW = Math.ceil(W / TS), TH = Math.ceil(H / TS), tc = document.createElement('canvas'); tc.width = TW; tc.height = TH;
   const tg = tc.getContext('2d')!, img = tg.createImageData(TW, TH), px = img.data, [ox, oz] = p.toWorld(0, 0), inv = TS / p.scale;
   for (let ty = 0; ty < TH; ty++) {
     const wz = oz + (ty + .5) * inv, fzc = (wz - B.z0) / CELL, fzh = (wz - B.z0) / HCELL;
@@ -219,12 +253,22 @@ export function* renderMap(data: MapData, o: RenderOptions, s: Slicer): Generato
       if (cd <= 0 || wx < B.x0 || wx > B.x1 || wz < B.z0 || wz > B.z1) {
         const t = Math.min(1, Math.max(0, -cd) / 110), near = Math.max(0, 1 - Math.max(0, -cd) / 16);
         r = lerp(176, 140, t) + near * 18; gg = lerp(194, 164, t) + near * 14; b = lerp(194, 168, t) + near * 8;
+        if (field) {
+          r = lerp(174, 114, t) + near * 26; gg = lerp(203, 155, t) + near * 18; b = lerp(194, 158, t) + near * 10;
+        }
       } else if (bil(data.lake, data.nx, data.nz, fxc, fzc) < 0) { r = 168; gg = 192; b = 198; }
       else {
         const h = bil(data.height, data.hx, data.hz, fxh, fzh), sh = bil(data.shade, data.hx, data.hz, fxh, fzh), e = Math.max(0, Math.min(1, h / 13)), m = Math.max(0, Math.min(1, (h - 14) / 100)), f = 1 + sh * .16;
         r = paper[0] * f * (1 - .02 * e - .3 * m); gg = paper[1] * f * (1 - .07 * e - .32 * m); b = paper[2] * f * (1 - .16 * e - .3 * m);
         // Forest: a soft green-grey wash.
         const fo = bil(data.forest, data.hx, data.hz, fxh, fzh); r *= 1 - .09 * fo; gg *= 1 - .03 * fo; b *= 1 - .08 * fo;
+        if (field) {
+          // A warm strand, a sage wash on wooded slopes, then exposed rock and pale summit snow.
+          const rock = Math.min(1, Math.max(0, (h - 22) / 55)), snow = Math.max(0, Math.min(1, (h - 80) / 65));
+          r = 239 - 16 * e - 58 * fo - 31 * rock + 47 * snow + 39 * sh;
+          gg = 225 - 14 * e - 25 * fo - 34 * rock + 54 * snow + 38 * sh;
+          b = 187 - 13 * e - 33 * fo - 16 * rock + 61 * snow + 33 * sh;
+        }
         // Low sand at the shore is paler.
         const beach = Math.max(0, 1 - cd / 14) * .5; r += beach * 10; gg += beach * 8; b += beach * 2;
       }
@@ -234,18 +278,18 @@ export function* renderMap(data: MapData, o: RenderOptions, s: Slicer): Generato
   }
   tg.putImageData(img, 0, 0);
   g.imageSmoothingEnabled = true; g.imageSmoothingQuality = 'high';
-  g.drawImage(tc, 0, 0, W, H);
+  g.drawImage(tc, 0, 0, TW * TS, TH * TS);
   yield;
 
   // --- the paper over it: grain and fibres, uneven tone, tea stains, foxing.
   g.globalCompositeOperation = 'multiply';
   g.fillStyle = g.createPattern(grainTile(), 'repeat')!; g.globalAlpha = board ? .42 : .4; g.fillRect(0, 0, W, H); g.globalAlpha = 1;
-  for (let i = 0; i < 16; i++) {
+  for (let i = 0; i < (field ? 5 : 16); i++) {
     const x = R() * W, y = R() * H, rad = (.12 + R() * .3) * W, gr = g.createRadialGradient(x, y, 0, x, y, rad), a = .05 + R() * .08;
     gr.addColorStop(0, `rgba(${150 + R() * 40},${105 + R() * 30},50,${a})`); gr.addColorStop(1, 'rgba(150,110,50,0)'); g.fillStyle = gr; g.fillRect(0, 0, W, H);
   }
   // Stains: irregular blotches with a darker tide line along one side, put out on the sea where they can (faint if they land on the island).
-  for (let i = 0; i < (board ? 2 : 3); i++) {
+  for (let i = 0; i < (field ? 0 : board ? 2 : 3); i++) {
     let x = 0, y = 0, onLand = true;
     for (let tries = 0; tries < 40 && onLand; tries++) {
       x = R() * AW; y = R() * H; const [wx, wz] = p.toWorld(x, y);
@@ -260,7 +304,7 @@ export function* renderMap(data: MapData, o: RenderOptions, s: Slicer): Generato
       g.strokeStyle = `rgba(115,78,35,${al * f})`; g.lineWidth = w * k; g.stroke();
     }
   }
-  for (let i = 0; i < 70; i++) {
+  for (let i = 0; i < (field ? 0 : 70); i++) {
     // Foxing: small brown spots, thicker towards the edges.
     const edge = R() < .6, x = edge ? (R() < .5 ? R() * .12 : 1 - R() * .12) * W : R() * W, y = edge ? R() * H : R() * H, rad = (1.5 + R() * 6) * k * u, gr = g.createRadialGradient(x, y, 0, x, y, rad);
     gr.addColorStop(0, `rgba(135,85,35,${.12 + R() * .2})`); gr.addColorStop(1, 'rgba(135,85,35,0)'); g.fillStyle = gr; g.fillRect(x - rad, y - rad, rad * 2, rad * 2);
@@ -292,23 +336,32 @@ export function* renderMap(data: MapData, o: RenderOptions, s: Slicer): Generato
   const spaced = (px: number) => { if ('letterSpacing' in g) ls.letterSpacing = `${px}px`; };
   // --- the names first (the forest marks keep out of their boxes): where each goes, from the symbols and what else stands on the sheet. A key
   // place's name may come out a size or two smaller before it is set far off; none goes further than 60 px (90 on a poster) from its symbol.
-  const stripBlock: Box[] = board ? (() => {
+  const stripBlock: Box[] = field ? [
+    [W - 84 * k, 0, W, 100 * k], [0, H - 48 * k, 54 * k + 200 * p.scale, H],
+    ...FORDS.map(f => { const [x, y] = p.toCanvas(f.x, f.z); return [x - 9 * k, y - 5 * k, x + 9 * k, y + 5 * k] as Box; }),
+  ] : board ? (() => {
     const cw = 188 * u * k, ch = 58 * u * k, cx0 = 30 * k, cy0 = 30 * k, cr = 34 * u * k, ccx = W - cr - 40 * k, ccy = H - cr - 42 * k, len = 200 * p.scale;
     return [[cx0 - 4 * k, cy0 - 4 * k, cx0 + cw + 4 * k, cy0 + ch + 4 * k], [ccx - cr - 12 * k, ccy - cr - 22 * k, ccx + cr + 12 * k, ccy + cr + 14 * k], [32 * k, H - 45 * k, 40 * k + len + 40 * k, H - 18 * u * k]] as Box[];
   })() : [[AW - 2 * k, 0, W, H]];
-  const maxOff = (board ? 90 : 60) * k, KEY_SIZES = [14.5, 13.5, 12.5];
-  const labelSize = (key: boolean, v: number) => (key ? KEY_SIZES[v] : 12) * fu * k;
-  const labelFont = (key: boolean, v = 0) => `${key ? 'bold' : 'italic'} ${labelSize(key, v)}px ${SERIF}`;
+  for (const e of ROAD_ENDS) {
+    const [x, y] = p.toCanvas(e.x, e.z), r = 9 * k;
+    stripBlock.push([x - r, y - r, x + r, y + r]);
+  }
+  const maxOff = (field ? 42 : board ? 90 : 60) * k, KEY_SIZES = field ? [15, 14, 13] : [14.5, 13.5, 12.5];
+  const tracking = field ? .85 : 1.6;
+  const labelSize = (key: boolean, v: number) => (key ? KEY_SIZES[v] : field ? 13 : 12) * fu * k;
+  const labelFont = (key: boolean, v = 0) => `${key ? 'bold' : field ? 'normal' : 'italic'} ${labelSize(key, v)}px ${SERIF}`;
   g.textBaseline = 'alphabetic';
   const items = [...PLACES].sort((a, b) => Number(!!b.key) - Number(!!a.key)).map(place => {
     const key = !!place.key, [cx, cy] = p.toCanvas(place.x, place.z);
     const text = key ? place.title.replace(/^The /, '').toUpperCase() : place.name.replace(/^the /, '').replace(/^./, m => m.toUpperCase());
     const short = SHORT_NAMES[place.id], texts = key ? [text, text, text] : short && short !== text ? [text, short] : [text];
-    const variants = texts.map((t, v) => { g.font = labelFont(key, key ? v : 0); spaced(key ? 1.6 * fu * k : 0); const w = g.measureText(t).width; spaced(0); return { w, h: labelSize(key, key ? v : 0), text: t }; });
-    return { place, text, key, id: place.id, cx, cy, r: (key ? 20 : 16) * u * k, w: variants[0].w, h: variants[0].h, must: key, variants };
+    const variants = texts.map((t, v) => { g.font = labelFont(key, key ? v : 0); spaced(key ? tracking * fu * k : 0); const w = g.measureText(t).width; spaced(0); return { w, h: labelSize(key, key ? v : 0), text: t }; });
+    return { place, text, key, id: place.id, cx, cy, r: (field ? (key ? 14 : 12) : (key ? 20 : 16)) * u * k, w: variants[0].w, h: variants[0].h, must: field || key, variants };
   });
-  const area: Box = [8 * k, 8 * k, AW - 8 * k, H - 8 * k];
-  const spots = placeLabels(items, stripBlock, area, 3 * k, undefined, maxOff);
+  const inset = (field ? 16 : 8) * k, area: Box = [inset, inset, AW - inset, H - inset];
+  const preference = field ? routePenalty(p, data, k, items) : undefined;
+  const spots = placeLabels(items, stripBlock, area, 3 * k, undefined, maxOff, preference);
   // --- forest, heath and sand: small ring marks, dots and grains.
   // Sparse small crowns (a third of the trees), none under a name or a symbol: the tint does the forest, the marks only say it is trees.
   const keepOut: Box[] = [...[...spots.values()].map(sp => sp.box), ...items.map((i): Box => [i.cx - 8 * k, i.cy - 8 * k, i.cx + 8 * k, i.cy + 8 * k])];
@@ -318,7 +371,10 @@ export function* renderMap(data: MapData, o: RenderOptions, s: Slicer): Generato
   for (let i = 0; i < data.trees.length; i += 2) {
     if (((i * 2654435761) >>> 0) % 3 !== 0) continue;
     const [x, y] = p.toCanvas(data.trees[i], data.trees[i + 1]); if (!free(x, y)) continue;
-    g.moveTo(x + tr, y); g.arc(x, y, tr, 0, Math.PI * 2);
+    if (field) {
+      // Tiny firs are visible at the normal reading scale, keeping the large clearings open.
+      g.moveTo(x, y - 1.9 * tr); g.lineTo(x + tr, y + .8 * tr); g.lineTo(x - tr, y + .8 * tr); g.closePath();
+    } else { g.moveTo(x + tr, y); g.arc(x, y, tr, 0, Math.PI * 2); }
   }
   g.fill();
   yield;
@@ -330,12 +386,15 @@ export function* renderMap(data: MapData, o: RenderOptions, s: Slicer): Generato
 
   // --- water: lines parallel to the shore, four or five of them, fading out to sea; the lake's own; then the coast in ink.
   const levels = [-9, -19, -31, -45, -62];
-  levels.forEach((lv, i) => strokeSegs(contourSegments(data.coast, data.nx, data.nz, B.x0, B.z0, CELL, lv), .95 - i * .1, WATER, 1.4 + i * .3, .6 - i * .1));
+  for (const [i, lv] of levels.entries()) {
+    strokeSegs(contourSegments(data.coast, data.nx, data.nz, B.x0, B.z0, CELL, lv), .95 - i * .1, WATER, field ? .35 : 1.4 + i * .3, .6 - i * .1);
+    if (s.over()) yield;
+  }
   yield;
   strokeSegs(contourSegments(data.lake, data.nx, data.nz, B.x0, B.z0, CELL, -6), .7, WATER, .8, .45);
   strokeSegs(contourSegments(data.lake, data.nx, data.nz, B.x0, B.z0, CELL, -13), .6, WATER, .8, .28);
   strokeSegs(contourSegments(data.lake, data.nx, data.nz, B.x0, B.z0, CELL, 0), 1.5, WATER, .6);
-  strokeSegs(contourSegments(data.coast, data.nx, data.nz, B.x0, B.z0, CELL, 0), 2.1, ink, .6);
+  strokeSegs(contourSegments(data.coast, data.nx, data.nz, B.x0, B.z0, CELL, 0), field ? 1.5 : 2.1, ink, .6);
   yield;
 
   // The river, thin at its source and broader towards the sea (the way the water falls), drawn in short strokes of growing width.
@@ -344,6 +403,7 @@ export function* renderMap(data: MapData, o: RenderOptions, s: Slicer): Generato
     const down = waterHeightAt(rv[rv.length - 1][1]) < waterHeightAt(rv[0][1]) ? 1 : -1;
     g.strokeStyle = WATER;
     for (let i = 1; i < rv.length; i++) {
+      if (field && (riverPresence(rv[i][1]) < .95 || lakeDistance(rv[i][0], rv[i][1]) < -4)) continue;
       const t = down > 0 ? i / rv.length : 1 - i / rv.length, [ax, ay] = p.toCanvas(rv[i - 1][0], rv[i - 1][1]), [bx, by] = p.toCanvas(rv[i][0], rv[i][1]);
       g.lineWidth = (.9 + 2.6 * t * t) * k * u; g.beginPath(); g.moveTo(ax + wob(i * 1.7) * .5 * k, ay); g.lineTo(bx + wob(i * 1.7 + 1.7) * .5 * k, by); g.stroke();
     }
@@ -360,7 +420,15 @@ export function* renderMap(data: MapData, o: RenderOptions, s: Slicer): Generato
   line(MAIN_PATH, 3.8, 'rgba(255,239,197,.8)'); line(MAIN_PATH, 2.1, trailInk);
   // The road is bold: a ruled double line with a pale fill, over everything but the names.
   line(data.road, 4.2, ink); line(data.road, 2, roadFill);
-  for (const e of ROAD_ENDS) { const [x, y] = p.toCanvas(e.x, e.z); g.lineWidth = 2.2 * k * u; g.strokeStyle = ink; g.beginPath(); g.moveTo(x, y - 6 * k * u); g.lineTo(x, y + 6 * k * u); g.stroke(); }
+  for (const e of ROAD_ENDS) {
+    // The portal faces the valley along its local +z. Put the arch on the rock side of the sill.
+    g.save(); g.translate(...p.toCanvas(e.x, e.z)); g.rotate(-e.yaw); g.scale(k * u, k * u);
+    g.beginPath(); g.arc(0, 0, 5.5, Math.PI, 2 * Math.PI); g.closePath();
+    g.fillStyle = ink; g.fill(); g.strokeStyle = roadFill; g.lineWidth = 1.4; g.stroke();
+    g.beginPath(); g.arc(0, 0, 3.3, Math.PI, 2 * Math.PI); g.lineWidth = 1; g.stroke();
+    g.beginPath(); g.moveTo(-7, 0); g.lineTo(7, 0); g.strokeStyle = ink; g.lineWidth = 2; g.stroke();
+    g.restore();
+  }
   { const [x, y] = p.toCanvas(ROAD_CROSSING.x, ROAD_CROSSING.z); g.lineWidth = 1.3 * k * u; g.strokeStyle = ink; g.beginPath(); for (const d of [-4, 0, 4]) { g.moveTo(x + d * k * u, y - 6 * k * u); g.lineTo(x + d * k * u, y + 6 * k * u); } g.stroke(); }
   for (const t of TRAIL_LINES) line(t.filter((_, n) => n % 2 === 0 || n === t.length - 1), 1.5, PATH, [4, 3.5]);
   const ford = (x: number, y: number, angle: number) => {
@@ -408,12 +476,15 @@ export function* renderMap(data: MapData, o: RenderOptions, s: Slicer): Generato
     // 0 to 200 m in two blocks.
     const len = 200 * p.scale, bh = 5 * k; g.strokeStyle = ink; g.lineWidth = 1.1 * k;
     for (let i = 0; i < 2; i++) { g.fillStyle = i ? paperFill(.9) : ink; g.fillRect(x + i * len / 2, y - bh, len / 2, bh); g.strokeRect(x + i * len / 2, y - bh, len / 2, bh); }
-    g.fillStyle = ink; g.font = `italic ${11 * u * k}px ${SERIF}`; g.textAlign = 'center';
+    g.fillStyle = ink; g.font = field ? `bold ${11 * k}px ${SERIF}` : `italic ${11 * u * k}px ${SERIF}`; g.textAlign = 'center';
     g.fillText('0', x, y + 13 * u * k); g.fillText('100', x + len / 2, y + 13 * u * k); g.fillText('200 m', x + len + 6 * k, y + 13 * u * k); g.textAlign = 'left';
     return [x - 8 * k, y - bh - 4 * k, x + len + 40 * k, y + 18 * u * k] as Box;
   };
   const legendFont = `${11.5 * k}px ${SERIF}`;
-  if (!board) {
+  if (field) {
+    compass(W - 47 * k, 58 * k, 26 * k);
+    scaleBar(27 * k, H - 32 * k);
+  } else if (!board) {
     const sx = AW, sw = W - AW, pad = 14 * k;
     g.fillStyle = paperFill(1); g.fillRect(sx, 0, sw, H);
     g.globalCompositeOperation = 'multiply'; g.fillStyle = g.createPattern(grainTile(), 'repeat')!; g.globalAlpha = .5; g.fillRect(sx, 0, sw, H); g.globalAlpha = 1; g.globalCompositeOperation = 'source-over';
@@ -468,21 +539,36 @@ export function* renderMap(data: MapData, o: RenderOptions, s: Slicer): Generato
 
   const drawLabel = (it: (typeof items)[number], sp: LabelSpot, gg: CanvasRenderingContext2D) => {
     const rr = (it.key ? 5.2 : 3.4) * u * k;
-    if (sp.leader) {
+    if (sp.leader || (field && it.key)) {
       const tx = Math.max(sp.box[0], Math.min(sp.box[2], it.cx)), ty = Math.max(sp.box[1], Math.min(sp.box[3] - 3 * k, it.cy)), dx = tx - it.cx, dy = ty - it.cy, d = Math.hypot(dx, dy) || 1;
-      gg.strokeStyle = ink; gg.lineWidth = 1 * k * u; gg.globalAlpha = .9; gg.beginPath(); gg.moveTo(it.cx + dx / d * (rr + 2 * k), it.cy + dy / d * (rr + 2 * k)); gg.lineTo(tx, ty); gg.stroke(); gg.globalAlpha = 1;
+      gg.beginPath(); gg.moveTo(it.cx + dx / d * (rr + 2 * k), it.cy + dy / d * (rr + 2 * k)); gg.lineTo(tx, ty);
+      if (field) { gg.strokeStyle = paperFill(.88); gg.lineWidth = 2.8 * k; gg.stroke(); }
+      gg.strokeStyle = ink; gg.lineWidth = k * u; gg.globalAlpha = .9; gg.stroke(); gg.globalAlpha = 1;
     }
     const shown = it.key ? it.text : it.variants[sp.v]?.text ?? it.text;
     gg.font = labelFont(it.key, it.key ? sp.v : 0); gg.textBaseline = 'alphabetic';
-    if ('letterSpacing' in gg) (gg as unknown as { letterSpacing: string }).letterSpacing = it.key ? `${1.6 * fu * k}px` : '0px';
-    gg.lineJoin = 'round'; gg.lineWidth = 3.4 * k * u; gg.strokeStyle = `rgba(${paper[0]},${paper[1]},${paper[2]},.82)`; gg.strokeText(shown, sp.x, sp.y);
+    if ('letterSpacing' in gg) (gg as unknown as { letterSpacing: string }).letterSpacing = it.key ? `${tracking * fu * k}px` : '0px';
+    gg.lineJoin = 'round'; gg.lineWidth = (field ? 3.8 : 3.4) * k * u; gg.strokeStyle = `rgba(${paper[0]},${paper[1]},${paper[2]},${field ? .97 : .82})`; gg.strokeText(shown, sp.x, sp.y);
     gg.fillStyle = ink; gg.fillText(shown, sp.x, sp.y);
     if ('letterSpacing' in gg) (gg as unknown as { letterSpacing: string }).letterSpacing = '0px';
   };
   for (const it of items) {
     const { cx, cy } = it, rr = (it.key ? 5.2 : 3.4) * u * k;
     g.strokeStyle = ink; g.fillStyle = ink; g.lineWidth = (it.key ? 1.8 : 1.3) * k * u;
-    if (it.key) { g.fillRect(cx - rr, cy - rr, rr * 2, rr * 2); g.beginPath(); g.moveTo(cx, cy - rr); g.lineTo(cx, cy - rr * 2.6); g.lineTo(cx + rr * 1.6, cy - rr * 2); g.lineTo(cx, cy - rr * 1.5); g.fill(); }
+    if (field) {
+      g.fillStyle = '#fff3d4';
+      if (it.key) g.fillRect(cx - rr - 1.5*k, cy - rr - 1.5*k, rr*2 + 3*k, rr*2 + 3*k);
+      else { g.beginPath(); g.arc(cx, cy, rr + 1.8*k, 0, Math.PI*2); g.fill(); }
+      g.fillStyle = ink;
+    }
+    if (it.key) {
+      g.beginPath(); g.moveTo(cx, cy - rr); g.lineTo(cx, cy - rr * 2.6); g.lineTo(cx + rr * 1.6, cy - rr * 2); g.lineTo(cx, cy - rr * 1.5);
+      if (field) {
+        g.strokeStyle = paperFill(.95); g.lineWidth = 3 * k; g.stroke();
+        g.fillRect(cx - .7 * k, cy - rr * 2.6, 1.4 * k, rr * 1.6);
+      }
+      g.fill(); g.fillRect(cx - rr, cy - rr, rr * 2, rr * 2);
+    }
     else { g.beginPath(); g.arc(cx, cy, rr, 0, Math.PI * 2); g.stroke(); g.beginPath(); g.arc(cx, cy, rr * .35, 0, Math.PI * 2); g.fill(); }
     const sp = spots.get(it.id); if (sp) drawLabel(it, sp, g);
   }
@@ -501,6 +587,25 @@ export function* renderMap(data: MapData, o: RenderOptions, s: Slicer): Generato
   };
   yield;
 
+  if (field) {
+    // The survey ticks are 100 m apart, one division of the scale bar.
+    g.strokeStyle = 'rgba(32,48,42,.58)'; g.lineWidth = .85 * k; g.lineCap = 'butt';
+    const rim = 8 * k;
+    g.strokeRect(rim, rim, W - 2*rim, H - 2*rim);
+    g.beginPath();
+    const end = Math.max(...p.toWorld(W, H));
+    for (let n = Math.ceil(Math.min(ox, oz) / 100); n * 100 <= end; n++) {
+      const [x, y] = p.toCanvas(n * 100, n * 100), d = (n % 5 ? 3 : 6) * k;
+      if (x > rim && x < W - rim) {
+        g.moveTo(x, rim); g.lineTo(x, rim + d); g.moveTo(x, H - rim); g.lineTo(x, H - rim - d);
+      }
+      if (y > rim && y < H - rim) {
+        g.moveTo(rim, y); g.lineTo(rim + d, y); g.moveTo(W - rim, y); g.lineTo(W - rim - d, y);
+      }
+    }
+    g.stroke();
+    return { canvas: c, proj: p, k, u, view, labels };
+  }
   // --- the border, and the age of it: edges darkened, fold creases with a light and a shade side, a worn outline.
   g.strokeStyle = 'rgba(43,33,24,.65)'; g.lineWidth = 1.5 * k * u; g.strokeRect(13 * k * u + (board ? 4 * k : 0), 13 * k * u + (board ? 4 * k : 0), W - 26 * k * u - (board ? 8 * k : 0), H - 26 * k * u - (board ? 8 * k : 0));
   g.lineWidth = .8 * k * u; g.strokeRect(18 * k * u + (board ? 4 * k : 0), 18 * k * u + (board ? 4 * k : 0), W - 36 * k * u - (board ? 8 * k : 0), H - 36 * k * u - (board ? 8 * k : 0));

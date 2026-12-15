@@ -604,7 +604,9 @@ export function createRiver(scene:THREE.Scene, riverX:(z:number)=>number, height
   // (a twentieth of a percent of the picture) and a glimpse of it does not. While no water that matters has been drawn for
   // REFLECTION_UNSEEN the reflection is left out; standing at the water (`atWater`) it is always drawn, so turning round on a
   // shore never meets a lake without its reflection.
-  const REFLECTION_UNSEEN=2000;
+  // Once the bank hides the water the old two-second tail meant dozens of
+  // extra full forest draws. Keep a short grace for gaps between trees.
+  const REFLECTION_UNSEEN=perfOn('reflectionTail')?350:2000;
   let atWater=true,seaMatters=true;
   const watch=(()=>{
     // Bodies: 0 the river, 1 the lake, 2 the sea.
@@ -819,7 +821,12 @@ export function createRiver(scene:THREE.Scene, riverX:(z:number)=>number, height
     },
     prepare(camera:THREE.PerspectiveCamera){
       camera.updateMatrixWorld();
-      if(reflectionReady&&!reflectionProjection.equals(camera.projectionMatrix))reflectionReady=false;
+      if(reflectionReady&&!reflectionProjection.equals(camera.projectionMatrix)){
+        // Sprint eases FOV every frame. The saved reflection carries its own
+        // projection, so sub-pixel changes can use the normal walk cadence.
+        const old=reflectionProjection.elements,next=camera.projectionMatrix.elements;
+        if(!perfOn('reflectionFov')||Math.abs(old[0]-next[0])>.001||Math.abs(old[5]-next[5])>.001||old[10]!==next[10]||old[14]!==next[14])reflectionReady=false;
+      }
       viewProjection.multiplyMatrices(camera.projectionMatrix,camera.matrixWorldInverse);frustum.setFromProjectionMatrix(viewProjection);
       stream.visible=nearby&&bounds.some(box=>frustum.intersectsBox(box)&&Math.abs((box.min.z+box.max.z)*.5-camera.position.z)<115);
       if(lake)lake.visible=lakeNearby&&frustum.intersectsBox(lakeBounds);

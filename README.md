@@ -10,28 +10,32 @@ A first-person survival horror game for the browser. Escape in five days on your
 
 ## Your first trip
 
-Select **Play solo** or start a room. The clock waits at the title. You wake at 07:00. Take the pack by the cabin wall, check the porch bench, and read the board outside. The first 75 seconds give you a head start. The first morning passes faster until machinery starts running or late afternoon arrives.
+Select **Play solo** or start a room. You wake at **13:00** with a pack by the bed and a flashlight on the porch. The clock waits at the title. The first afternoon passes faster until you start machinery or the clock reaches 16:30. You normally have just under four minutes until dusk. Later mornings start at 06:00.
 
-The corner tells you what you need. Search the island for it. Open the map to read the terrain or change plans without losing repairs. The red cross and arrow show where you are and which way you face. A check marks a searched case. A pencil circle means you found gear there and left it behind. Squares mark dropped gear. Friends appear as dots in their jacket colours and a blue diamond marks the last crew signal.
+**How will you get off the island?** Open the map with **Tab** or read the cabin notice board. Pick a plan to see its parts and repairs. You decide where to look and when to bring things back. You can explore before choosing, switch plans and work on any repair you find. The crew shares progress.
 
-| Escape | What to do |
+| Escape | What you need |
 | --- | --- |
-| **1 · Boat** | Search the crew's tool cases for a hull patch and starter cord. Beware the bell. For a quiet release hold C first and keep holding it while you hold E. Fit both parts at the stern, pull three times and cast off. Release between pulls. |
-| **2 · Mine** | Fit the belt outside the pump house. Start the pump and head to the mine. Fit the valve wheel beyond the cart. Open the floodgate once the water has receded. The pump runs for 105 seconds at normal speed. |
-| **3 · Helicopter** | Bring three fuses to the relay hut. Find fuel, start the generator, radio for dawn pickup and shut it down. Fit bulbs, cable and fuel at the pad. Hold at the switch to keep watch until 05:20 when it’s safe. Light the pad for 06:00 and board after touchdown. Call again if you miss it. The last pickup is at dawn on day five. |
+| **1 · Boat** | A hull patch and a starter cord for the boat on the north shore. |
+| **2 · Mine** | A belt for the pump house and a valve wheel for the mine gate. The gallery must drain before the gate will open. |
+| **3 · Helicopter** | Three fuses and fuel for the radio relay, plus bulbs, cable and fuel for the pad lights. Rescue comes at 06:00. The last pickup is at dawn on day five. |
 
-Check the contents before moving on. An empty case can hold a packing slip with a lead. Different crews used the cases, and each crew worked at several sites. The map shows the latest clue for your chosen escape until someone finds that part. A case stays open for everyone once searched. For loose items, look directly at the pickup prompt for a moment to note the place on your own map.
+Red tool cases hold boat and mine parts. An empty case can hold a packing slip from a crew that worked at several sites. The map keeps the latest useful clue for your plan. The bell is tied to the starter cord. For a quiet release, hold **C** before taking the cord and keep holding it while you hold **E**.
+
+The red cross and arrow show where you are and which way you face. A check marks a case the crew has searched. A pencil circle means you found gear and left it behind. For loose gear, look directly at the pickup prompt for a moment to note the place on your map. Squares mark dropped gear. Friends appear as dots in their jacket colours and a blue diamond marks the last crew signal.
 
 Your left hand carries gear, your right holds the flashlight. Look down to check what’s in hand. A can needs a free hand and slows you to a walk. Strap it to a bicycle, or stash things at the cabin chest, relay crate or pad crate. Your flashlight moves to your hood while you steer. If the tanks run low after a missed flight, look for replacement fuel where you found the cans.
 
 ## Survive the Listener
 
-It follows sound. The meter shows how far a footfall, a splash or a loud action carries. It checks where it last heard you, pauses and searches nearby. A running generator is a lure. At dusk the day's noisiest places become dangerous. It starts earlier and searches longer each day.
+The Listener spends the day in a cave high on the mountainside. The first minute or so is quiet. After that, a long sprint, a bell or a noisy machine can draw a distant cry. It stays in the cave until **19:00**. No repair part is up there.
 
-Listen for claws, clicks and a sudden intake of breath. A short caption gives the direction you heard the sound from. The Listener can move on while you turn. Press **O** to hide hints.
+After dark it searches the day's noisy places and roams the roads and trails. The meter shows how far a footfall, splash or loud action carries. It checks where it last heard you, then searches nearby. A running generator can hold its attention. It searches longer each night.
+
+Listen for rustling brush, claws, clicks and a sudden intake of breath. A short caption gives the direction you heard the sound from. The Listener can move on while you turn. Press **O** to hide hints.
 
 - When it’s close, **stop moving and hold C**. A full breath lasts eight seconds, or three if exhausted. Release before the bar runs out. Gasping gives you away. Holding your breath leaves your footsteps audible.
-- Toss a pebble away from your escape line. Wait for the impact, then slip away. A bicycle bell carries much farther than quiet steps.
+- Look down near the cabin steps and along the trails. Press **E** to pocket a loose pebble. You can carry three. Aim away from your escape line, press **R** to throw one and use the sound of the impact to draw it away.
 - Keep the flashlight on its face. When it recoils, back away. It recovers sooner with repeated exposure. A steady beam during the final warning can buy you time.
 - On your own, a catch costs the rest of the day. You wake by the bed with your gear. You can also bar the cabin and try to sleep through a quiet night. The sixth dawn ends the run.
 
@@ -55,6 +59,8 @@ Listen for claws, clicks and a sudden intake of breath. A short caption gives th
 | F2 or backtick | Developer controls for the clock, movement and encounters. |
 
 The map and backpack leave the clock running.
+
+New games follow the display refresh rate by default. Previous frame limits stay saved. To remove an old cap, open **Esc → Graphics Settings → Frame rate limit → Off**. On Apple Metal the graphics presets use FXAA. You can select 2× or 4× MSAA under Anti-aliasing for smoother edges at a higher GPU cost.
 
 ## Online co-op
 

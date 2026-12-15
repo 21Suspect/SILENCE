@@ -164,6 +164,19 @@ const FRAGMENT_NORMAL = `
     normal=normalize(normal+(normalize(cB*cDetail)-normalize(cB*cG))*cNear);
   }`;
 
+// The hemisphere light supplies diffuse sky but no image to reflect. A
+// broad reflection in the wet hide catches the sky along a bent leg or
+// shoulder. Leave the underside in shadow, especially against the dark den.
+const SKY_REFLECTION = `
+  #if NUM_HEMI_LIGHTS > 0
+    vec3 cEye=normalize(vViewPosition);
+    float cGrazing=1.-clamp(dot(normal,cEye),0.,1.);
+    float cSky=dot(reflect(-cEye,normal),hemisphereLights[0].direction);
+    vec3 cSkyLight=min(hemisphereLights[0].skyColor,vec3(.0028));
+    outgoingLight+=cSkyLight*smoothstep(-.4,.74,cSky)*(.045+.49*cGrazing*cGrazing)*(1.-.53*roughnessFactor);
+  #endif
+  #include <opaque_fragment>`;
+
 /**
  * The shader edits alone, on a standard material's vertex and fragment source (exported for the tests). Throws if three.js no
  * longer has a chunk they hook onto: the program would not build anyway, and this says why.
@@ -177,6 +190,7 @@ export function creatureSkinShader(vertexShader: string, fragmentShader: string)
   fragment = hook(fragment, '#include <map_fragment>', FRAGMENT_MAP);
   fragment = hook(fragment, '#include <roughnessmap_fragment>', FRAGMENT_ROUGH);
   fragment = hook(fragment, '#include <normal_fragment_maps>', FRAGMENT_NORMAL);
+  fragment = hook(fragment, '#include <opaque_fragment>', SKY_REFLECTION);
   const vertex = hook(vertexShader, '#include <skinnormal_vertex>', `#include <skinnormal_vertex>${VERTEX}`);
   return {
     vertexShader: `attribute vec4 mouthTone;varying vec4 vMouthTone;varying vec3 vCreaturePos,vCreatureNormal,vCreatureBasisX,vCreatureBasisY,vCreatureBasisZ;\n${vertex}`,

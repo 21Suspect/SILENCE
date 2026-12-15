@@ -2,19 +2,22 @@ import type { ObjectiveState, ObjectiveEvent } from '../sim/objectives/objective
 import type { RunState } from '../sim/run/run';
 import type { RescueState } from '../sim/run/rescue';
 import type { CaptureStamp } from '../sim/player/capture';
-import type { DoorUpdate, Input, Mark, Pose, Sound } from '../sim/run/party';
+import type { PebbleRequest, PebbleState } from '../sim/player/pebble-pocket';
+import type { DoorUpdate, Input as HikerInput, Mark, Pose, Sound } from '../sim/run/party';
+
+export type Input = HikerInput & { pebble?: PebbleRequest };
 
 export type Cue = { id: number; kind: string; at: number; x: number; y: number; z: number };
 export type Body = {
   x: number; y: number; z: number; yaw: number; speed: number; visible: boolean;
   stun: string; left: number; pin: number; behaviour: string; grabbing: boolean; warning?: boolean; cause?: string;
-  gaze?: { x: number; y: number; z: number }; recoil?: number; cues?: Cue[];
+  gaze?: { x: number; y: number; z: number }; recoil?: number; peering?: number; cues?: Cue[];
 };
 export type Snapshot = {
   run: RunState; hours: number; elapsed: number; paused: boolean; wake: number; taken?: string;
   members: [string, Pose][]; body: Body; doors: DoorUpdate[]; mark?: Mark; capture?: CaptureStamp;
   objectives?: ObjectiveState; events?: ObjectiveEvent[]; sounds?: Sound[];
-  rescue?: RescueState;
+  rescue?: RescueState; pebbles?: PebbleState;
 };
 export type PartyEvents = {
   roster(ids: string[]): void; input(id: string, data: Input): void; world(data: Snapshot): void; closed(reason: string): void;
@@ -58,10 +61,10 @@ export function createCoop(seed: number) {
     },
     listen(callbacks: PartyEvents) { events = callbacks; },
     input(data: Input) {
-      return !!(guest && code) && send({ type: 'input', data }, !!(data.action || data.door || data.ping || data.rescue || data.attending===0));
+      return !!(guest && code) && send({ type: 'input', data }, !!(data.action || data.door || data.ping || data.rescue || data.pebble || data.attending===0));
     },
     world(data: Snapshot) {
-      return !!(!guest && code && ids.length > 1) && send({ type: 'world', data }, !!data.events?.length);
+      return !!(!guest && code && ids.length > 1) && send({ type: 'world', data }, !!data.events?.length || !!data.sounds?.some(n => n.source === 'stone'));
     },
     connect(): Promise<void> {
       if (disposed) return Promise.reject(new Error('Room closed'));

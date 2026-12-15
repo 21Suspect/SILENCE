@@ -2,7 +2,7 @@
  * The run: five days, as a pure model (docs/game-design.md, "A run"). No DOM, no renderer, no wall clock: game/core/engine.ts
  * feeds it the game clock and acts on what it says.
  *
- * A day runs dawn to dawn. Day 1 begins where the run does (a morning, waking by the bed); day n+1 begins at the n-th dawn
+ * A day runs dawn to dawn. Day 1 begins where the run does (the first afternoon, waking by the bed); day n+1 begins at the n-th dawn
  * after that. The run is lost at the sixth dawn, the one that would begin day 6. It is won by leaving (won(), called from
  * outside when the helicopter is boarded).
  *
@@ -20,10 +20,10 @@ export const RUN = {
   days: 5,
   /** Dawn: the day, and the creature's sleep, begin. 06:00, with the island's light already coming up. */
   dawnHour: 6,
-  /** Dusk on day 1 (19:00); the creature's own departure time (earlier each day) is the Listener's business, not the run's. */
+  /** The Listener leaves its lair at dusk on every night. */
   duskHour: 19,
-  /** The run begins at 07:00 on day 1: an hour after dawn, so day 1 has 12 hours of light to learn the island in. */
-  startHour: 7,
+  /** Only the first wake-up is in the afternoon. Later days begin at dawn. */
+  startHour: 13,
   /** Sleeping is allowed from this many hours before dusk (17:00): late afternoon is when a player wants to get through to
    *  the next day, but the morning and noon are for working, not for skipping. */
   sleepFromBeforeDusk: 2,
@@ -36,15 +36,21 @@ export const RUN = {
   backwardsEpsilon: 1e-6,
 } as const;
 
-/** Shorten the first morning only while no machinery or starter timing depends
+/** Shorten the first afternoon only while no machinery or starter timing depends
  * on the clock. A developer clock override always runs at the requested rate. */
 export function runClockRate(day: number, hour: number, machines: number, pulls: number, cycleSpeed = 1) {
   return day === 1 && hour >= RUN.startHour && hour < 16.5 && cycleSpeed === 1 && !machines && !pulls ? 2.5 : cycleSpeed;
 }
 
-/** Entry protection is measured in active seconds so a fast morning still grants a full head start. */
-export const openingGrace = (day: number, hour: number, seconds: number) =>
-  day === 1 && seconds < 75 && hour >= RUN.startHour && hour < RUN.duskHour - RUN.sleepFromBeforeDusk;
+// A shared, stable 65–85 s of quiet at the start. The island seed fixes
+// the interval once for the crew, independent of how fast the sun moves.
+export function graceSeconds(seed: number) {
+  let x = Math.imul(seed ^ (seed >>> 16), 0x45d9f3b);
+  x = Math.imul(x ^ (x >>> 16), 0x45d9f3b);
+  return 65 + ((x ^ (x >>> 16)) >>> 0) % 21;
+}
+export const openingGrace = (day: number, hour: number, seconds: number, seed: number) =>
+  day === 1 && seconds < graceSeconds(seed) && hour >= RUN.startHour && hour < RUN.duskHour;
 
 export type RunStatus = 'running' | 'won' | 'lost';
 export type RunEvent = { type: 'dawn'; day: number } | { type: 'dusk'; day: number } | { type: 'lost' };
@@ -85,7 +91,7 @@ const mod24 = (h: number) => ((h % 24) + 24) % 24;
 
 export function createRun(saved?: RunState, tuning: Readonly<typeof RUN> = RUN) {
   const T = tuning;
-  /** Hours from the run's start to the first dawn: 23 for a 07:00 start (never 0: a start at dawn begins a full day). */
+  /** Hours from the run's start to the first dawn: 17 for a 13:00 start (never 0: a start at dawn begins a full day). */
   const firstDawn = mod24(T.dawnHour - T.startHour) || 24;
   /** Where day n begins and ends, in hours since the run began. Day n ends where day n+1 begins. */
   const dayStart = (n: number) => (n <= 1 ? 0 : firstDawn + 24 * (n - 2));
@@ -162,7 +168,9 @@ export function createRun(saved?: RunState, tuning: Readonly<typeof RUN> = RUN) 
       const from = s.elapsed;
       if (a.loudHereToday) {
         const left = dayEnd(s.day) - from;
-        const events = moveTo(from + Math.min(T.doorAfterHours, left * T.doorAtMostFraction));
+        // A noisy cabin can interrupt an early bedtime, but the Listener
+        // cannot reach the door before it leaves the lair at dusk.
+        const events = moveTo(Math.max(duskAt(s.day), from + Math.min(T.doorAfterHours, left * T.doorAtMostFraction)));
         return { ok: true, outcome: 'door', interruptedAt: clockOf(s.elapsed), hoursSlept: s.elapsed - from, events };
       }
       const events = moveTo(dayEnd(s.day));

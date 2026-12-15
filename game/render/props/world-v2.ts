@@ -25,7 +25,7 @@ import { salvage } from '../../sim/run/salvage';
 import { createEscapeStations } from './escape-stations';
 import { SKIFF } from '../../sim/world/field-sites';
 import { WORLD_SEED } from '../../sim/world/world-flags';
-import { boardLines, BOARD_HOW } from '../../sim/objectives/objective-text';
+import { boardLines } from '../../sim/objectives/objective-text';
 import { GEAR, routeOf } from '../../sim/objectives/guide';
 import { foundInCases } from '../../sim/run/field-cases';
 import type { RoutePicker } from '../../ui/routes';
@@ -33,9 +33,10 @@ import { setPropRoom, patchInterior, dressProp } from './prop-materials';
 import { initialState } from '../../sim/objectives/objectives';
 import { createAmbientLife, type Roost } from '../world/ambient-life';
 import { createCabinDressing } from './cabin-dressing';
+import { keyLabel } from '../../core/settings';
 import { perfOn } from '../../core/perf-flags';
 import { createLadderClimber, ladderAim, ladderReachable } from '../../sim/player/ladders';
-import { POI_PLACEMENTS, SCATTER_PLACEMENTS, LAIR_ID, placeLocal } from '../../sim/world/world-layout';
+import { POI_PLACEMENTS, SCATTER_PLACEMENTS, CACHE_ID, placeLocal } from '../../sim/world/world-layout';
 import type { ObjectiveAction, ObjectiveEvent, Slot } from '../../sim/objectives/objectives';
 import { createPowerLines } from '../world/power-lines';
 import { createWaterSplash } from '../world/water-splash';
@@ -54,8 +55,9 @@ export type WorldV2Options = {
   onReplay?: () => void;
   watch?: (hours: number) => void;
   reducedMotion?: () => boolean;
-  /** The name of the interact key as the player has bound it, for prompts such as "E to open". */
-  interactKey?: () => string;
+  /** The board needs the physical code to close on the same key the prompts show. */
+  interactCode?: () => string;
+  remembered?: typeof foundInCases;
   breath?: { held(): boolean; label(): string };
   scene: THREE.Scene; camera: THREE.PerspectiveCamera; container: HTMLElement;
   heightAt: (x: number, z: number) => number;
@@ -71,6 +73,8 @@ export type WorldV2Options = {
   water?: { splash: (x: number, z: number, strength: number) => void };
   /** The player used the bed ("Sleep till dawn", the interact key). The engine decides whether the night allows it and says why not. */
   onSleep?: () => void;
+  /** Don't offer the bed immediately after picking up the backpack in the morning. */
+  canSleep?: () => boolean;
   /**
    * The helicopter was boarded and the ending card is up: the run is won (engine: `gameRun.won()` and whatever a win does). Called once,
    * about five seconds after the boarding, when the screen has gone to black.
@@ -192,19 +196,22 @@ export function createWorldV2(o: WorldV2Options) {
   o.collisions.replace('pois', pois.solidColliders);
   let poisVersion = pois.collisionVersion;
   let player: THREE.Vector3 | undefined;
-  const interaction = createInteraction(o.container, o.camera, o.collisions, { keyLabel: o.interactKey });
+  const { interactCode } = o;
+  const interactKey = interactCode ? () => keyLabel(interactCode()) : undefined;
+  const interaction = createInteraction(o.container, o.camera, o.collisions, { keyLabel: interactKey });
   const forward = new THREE.Vector3();
 
   // The torch rests on the cabin's bench, and picking it up is now an interaction like any other.
   const bench = pois.hook('cabin', 'bench');
   if (bench) o.flashlight.setSeat(bench); else console.warn('SILENCE: cabin has no "bench" hook; the flashlight stays at its old seat.');
   const unregisterTorch = interaction.register({
-    id: 'flashlight', position: new THREE.Vector3().fromArray(o.flashlight.inspect().pickupPosition), label: 'Left click to take the flashlight',
+    // From the middle of the porch steps the bench is 2.41 m from eye level.
+    id: 'flashlight', range: 2.65, position: new THREE.Vector3().fromArray(o.flashlight.inspect().pickupPosition), label: 'Left click to take the flashlight',
     enabled: () => o.flashlight.available && !o.flashlight.owned, activate: () => { o.flashlight.pickUp(); },
   });
 
   // The run's parts, laid by the seed (game/sim/run/parts.ts): each on its place's hook or on the ground beside the place.
-  const layout = placeParts(POI_PLACEMENTS, { seed: WORLD_SEED, lairId: LAIR_ID });
+  const layout = placeParts(POI_PLACEMENTS, { seed: WORLD_SEED, cacheId: CACHE_ID });
   const audio = createRunAudio();
   audio.onMachine(o.onMachine);
   const objectives = createObjectivesRuntime({ scene: o.scene, camera: o.camera, heightAt: o.heightAt, pois, interaction,
@@ -236,7 +243,7 @@ export function createWorldV2(o: WorldV2Options) {
   const bed = bedPlan(), bedSeat = pois.seats().find(q => q.id === 'cabin');
   const unregisterBed = bed && o.onSleep ? interaction.register({
     id: 'bed', position: new THREE.Vector3(bed.x, (bedSeat?.ground ?? o.heightAt(bed.x, bed.z)) + bed.top + .1, bed.z), range: 2.6, label: 'Left click to sleep till dawn', keyOnly: true,
-    enabled: () => true, activate: () => { o.onSleep?.(); },
+    enabled: () => o.canSleep?.() ?? true, activate: () => { o.onSleep?.(); },
   }) : undefined;
 
 
@@ -263,31 +270,21 @@ export function createWorldV2(o: WorldV2Options) {
   for (const c of [crateSite(RELAY_CRATE_ID, 'relay'), crateSite(PAD_CRATE_ID, 'pad')]) if (c) sites[c.bank] = c;
   const containers = createContainers({ interaction, state: () => objectives.state, dispatch: objectives.dispatch, me: objectives.localPlayer, sites });
 
-  // The board at the cabin lists the helicopter's parts (objective-text.ts boardLines); read it with the interact key.
-  const interactCode = () => { const k = o.interactKey?.() ?? 'E'; return /^[A-Za-z]$/.test(k) ? `Key${k.toUpperCase()}` : 'KeyE'; };
   // The map on both boards is this run's own layout, hung over the baked poster (board-map.ts), and the board panel shows it too.
-  const route = () => o.routes?.current() ?? 'helicopter';
+  const route = () => o.routes ? o.routes.current() : 'helicopter';
+  const remembered = () => (o.remembered ?? foundInCases)(objectives.state.items, objectives.state.searched);
   const boardMaps = createBoardMaps({ pois, boards: [CABIN_BOARD_ID, 'trailhead-board'], ringBoard: CABIN_BOARD_ID,
-    items: () => Object.fromEntries(Object.entries(foundInCases(objectives.state.items, objectives.state.searched))
-      .filter(([, i]) => routeOf(i.kind) === route())) });
+    items: () => Object.fromEntries(Object.entries(remembered())
+      .filter(([, i]) => !route() || routeOf(i.kind) === route())) });
   const boardPanel = createBoardPanel(o.container, {
     routes: o.routes, map: () => boardMaps.canvas(),
-    lines: () => route() === 'helicopter' ? boardLines(objectives.state) : (route() === 'boat' ? ['patch', 'cord'] : ['belt', 'wheel']).map(id => {
+    lines: () => !route() ? [] : route() === 'helicopter' ? boardLines(objectives.state) : (route() === 'boat' ? ['patch', 'cord'] : ['belt', 'wheel']).map(id => {
       const item = objectives.state.items[id];
       return GEAR[item.kind] + ': ' + (item.status === 'world' ? item.at?.y !== undefined ? 'dropped' :
         item.inCase && objectives.state.searched?.includes(item.inCase) ? 'found' : 'missing' : item.status === 'used' ? 'fitted' : item.bank ?? 'carried');
     }),
-    how: () => route() === 'helicopter' ? BOARD_HOW : route() === 'boat' ? {
-      heading: 'Survey launch',
-      steps: ['The hull is split. The starter rope is gone.', 'Check the crew’s tool cases. Watch for bells.', 'Fit both parts. Give the starter time to rewind between pulls.'],
-      note: 'The Listener is blind. It followed the engine all the way to the water. It could even hear me breathe.',
-    } : {
-      heading: 'Mine · lower gallery',
-      steps: ['The gallery flooded when the pump belt broke.', 'The missing wheel opens the floodgate. Check old tool cases.', 'The pump is loud enough to draw it away while the water drains.'],
-      note: 'The noise buys you time. Split up to work both ends at once.',
-    },
     onOpen: () => { o.reading?.(true); objectives.dispatch({ type: 'read-board', player: objectives.localPlayer }); },
-    onClose: () => o.reading?.(false), closeKeys: () => [interactCode(), 'Escape'],
+    onClose: () => o.reading?.(false), closeKeys: () => [interactCode?.() ?? 'KeyE', 'Escape'],
   });
   const boardSeat = seats.get(CABIN_BOARD_ID), boardAt = boardSeat ? new THREE.Vector3(boardSeat.placement.x, boardSeat.ground + 1.65, boardSeat.placement.z) : undefined;
   const unregisterBoard = boardAt ? interaction.register({ id: 'board', position: boardAt, range: 3, label: 'Left click to read the board', enabled: () => !boardPanel.isOpen, activate: () => { boardPanel.open(); } }) : undefined;

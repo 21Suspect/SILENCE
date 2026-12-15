@@ -4,6 +4,8 @@ import {createTreeCrawl} from './tree-crawl';
 import type { ForestAudio } from '../../audio/audio';
 import {WORLD_RADIUS,riverSurfaceAt} from '../../sim/world/world';
 import {WORLD_V2} from '../../sim/world/world-flags';
+import {MAIN_PATH} from '../../sim/world/field-sites';
+import {roadLine,TRAIL_LINES} from '../../sim/world/world-layout';
 import {perfOn} from '../../core/perf-flags';
 import type {SolidCollider,createCollisionWorld} from '../../sim/world/collision';
 import {createCreatureNavigation} from '../../sim/creature/creature-navigation';
@@ -19,16 +21,21 @@ import {creatureInView,createOffscreenLatch,CREATURE_VIEW_RADIUS,type EncounterV
 import {inDirectView,sightlineClear,createEncounterAwareness} from '../../sim/creature/creature-sighting';
 import type { Body, Cue } from '../../core/coop';
 import type { Pose } from '../../sim/run/party';
-import {createCreatureBrain,createRandom,type BrainEvent,type Intent,type NoiseEvent,type PlayerPercept,type Point,type Vec2} from '../../sim/creature/creature-brain';
+import {createCreatureBrain,createRandom,isNight,type BrainEvent,type Intent,type NoiseEvent,type PlayerPercept,type Point,type Vec2} from '../../sim/creature/creature-brain';
 import {createOpeningDirector,type DirectorEvent,type OpeningPhase} from '../../sim/creature/creature-director';
+import {denCrawl,CALL_AT_LIP} from '../../sim/creature/den-crawl';
+import type {MountainLair} from '../../sim/world/lair';
+import {createFirstCrossing} from '../../sim/creature/first-crossing';
 import {createScuttle} from '../../sim/creature/scuttle';
 
 /** What the engine knows about the player each frame, beyond where they stand and look. */
 export type CreatureSenses=Omit<PlayerPercept,'x'|'y'|'z'>&{
-  /** Which day of the run (1 to 5, default 1): the Listener's lair hours, search time and light sleep follow it. */
+  /** Day of the run (1 to 5, default 1). Searches grow longer and warnings shorten each night. */
   day?:number;
   /** The screen is black (the player is being taken): nothing can pop in or out of view. */
   blackout?:boolean;
+  /** False while a map, board, menu or other activity covers the scene. */
+  exploring?:boolean;
   others?:ReadonlyMap<string,Pose>;
 };
 /** The doors, as the Listener needs them: their state (DoorInfo: open, barred, the doorway's middle) and a way to force one (doors.ts). */
@@ -52,9 +59,9 @@ export function createEncounters(
   world?: Pick<ReturnType<typeof createCollisionWorld>,'nearby'>,
   getView?:()=>EncounterView,
   waterSurfaceAt?:(x:number,z:number)=>number|undefined,
-  options:{places?:readonly Vec2[];seed?:number;doorAt?:DoorQuery;trace?:(event:CreatureTrace)=>void;opening?:boolean;
+  options:{places?:readonly Vec2[];seed?:number;doorAt?:DoorQuery;trace?:(event:CreatureTrace)=>void;opening?:boolean|'night';
     /** Where it sleeps by day (default: where it first stands) and the points of one night's round (default: its places). */
-    lair?:Vec2;round?:()=>readonly Vec2[];forest?:DistantForest;
+    lair?:Vec2;den?:MountainLair;round?:()=>readonly Vec2[];forest?:DistantForest;
     /** The buildings it besieges (creatureBuildings in sim/creature/buildings.ts) and the doors in them: with both, a loud noise from inside brings it to the walls, it tries the doors, forces them, and reaches in through an open one. */
     buildings?:readonly Building[];doors?:CreatureDoors}={},
 ) {
@@ -82,8 +89,9 @@ export function createEncounters(
   const listener=createListener(scene,heightAt,navigation,collisionWorld);
   const sculpt={get ready(){return listener.ready;},inspect(){const box=new THREE.Box3();listener.root.updateMatrixWorld(true);listener.root.traverse(o=>{if((o as THREE.Bone).isBone)box.expandByPoint(o.getWorldPosition(new THREE.Vector3()));});return {ready:listener.ready,model:'listener',visible:listener.root.visible,parentVisible:listener.root.parent?.visible,root:listener.root.position.toArray(),bones:[box.min.toArray(),box.max.toArray()]};},dispose(){listener.dispose();}};
   // Footfalls: each time a swinging foot lands it is heard from where it landed, by the surface under it. Audio only: never fed to the brain.
-  const stepAt={x:0,y:0,z:0};let creakIn=0,brushIn=0,brushSurface:FootSurface='earth';
+  const stepAt={x:0,y:0,z:0};let creakIn=0,brushIn=0,brushSurface:FootSurface='earth',brushFoliage=false;
   function underFoot(x:number,y:number,z:number){
+    if(den&&Math.abs(x-den.x)<9&&z>den.z-36&&z<den.z+20)return 'rock';
     for(const c of collisionWorld?.nearby(x,z,.5)??[]){if(c.tag&&FOOT_TAGS.has(c.tag)&&Math.abs(y-c.maxY)<.55)return c.tag;}
     return undefined;
   }
@@ -151,13 +159,15 @@ export function createEncounters(
   // the beam has been off it this long.
   // LOUD_QUIET: the reveal recording is no use straight after something loud (a hiss, a grab).
   // CALL_HEARD, CLICKS_HEARD: the brain's call and clicks are played where it really is; beyond these ranges they would be silence.
-  const BODY_REACH=1.2,PRESENCE_GAP=30,STUN_BRAKE=20,STOP_BRAKE=22,GRAB_BRAKE=45,HISS_QUIET=45,LOUD_QUIET=25,CALL_HEARD=320,CLICKS_HEARD=70;
-  const seed=options.seed??7741,brain=createCreatureBrain({random:createRandom(seed),places:options.places,lair:options.lair,round:options.round,buildings:options.buildings}),hostRandom=createRandom(seed*31+7);
+  const BODY_REACH=1.2,PRESENCE_GAP=30,STUN_BRAKE=20,STOP_BRAKE=22,GRAB_BRAKE=45,HISS_QUIET=45,LOUD_QUIET=25,CALL_HEARD=320,LAIR_HEARD=950,CLICKS_HEARD=70;
+  const den=options.den,rest=den?denCrawl(den,0):options.lair;
+  const seed=options.seed??7741,brain=createCreatureBrain({seed,random:createRandom(seed),places:options.places,lair:rest,round:options.round,buildings:options.buildings}),hostRandom=createRandom(seed*31+7);
   const director=createOpeningDirector({random:createRandom(seed*17+3)});
   // Unhurried, it moves as spiders do: in bursts and dead stops (scuttle.ts). Going to a loud noise, charging, going home and
   // the siege are steady; so is anything while the torch holds it.
   const scuttle=createScuttle(createRandom(seed*13+5)),scuttled:Intent={speed:0};
-  if(options.opening===false)director.jump('free');
+  const crossing=options.opening==='night'?createFirstCrossing(createRandom(seed*47+11)):undefined;
+  if(crossing||options.opening===false)director.jump('free');
   const trace=(elapsed:number,event:{type:string;[key:string]:unknown})=>{options.trace?.({t:elapsed,...event});};
   let frozen=0;
   const FROZEN_AFTER=2,FROZEN_IN_VIEW=6;
@@ -211,7 +221,7 @@ export function createEncounters(
     // Check the actual camera every frame; cached occlusion never extends the
     // field of view, and the final recognition/reveal always rechecks LOS.
     // A scripted encounter stands further off than a stalking creature comes: it counts as seen out to 48 m.
-    const reachOfSight=treeCrawl||script?48:30;
+    const reachOfSight=leaving!==undefined?96:treeCrawl||script?48:30;
     if(!sightPoints.some(p=>inDirectView(view,p,reachOfSight))){directSight=false;return false;}
     if(!force&&sightProbeIn>0)return directSight;
     sightProbeIn=.08;
@@ -228,7 +238,7 @@ export function createEncounters(
     awareness.update(dt,directlyVisible(!awareness.witnessed&&awareness.inspect().directExposure>=.14));
   }
   function reveal(elapsed:number){
-    if(!directSight)return;
+    if(!directSight||!awareness.witnessed)return;
     if(elapsed-lastSighted>20&&elapsed-lastReveal>REVEAL_GAP&&elapsed-lastLoud>LOUD_QUIET&&localDistance(root.position.x,root.position.z)<45){
       eyes(cuePosition);
       if(audio.creatureReveal(cuePosition)){lastReveal=elapsed;awareness.revealed();voiced(elapsed,'reveal',cuePosition,false);}
@@ -246,6 +256,7 @@ export function createEncounters(
   function protectedNow(){
     // Under the black of being taken nothing on screen can be seen to pop.
     if(blackout)return false;
+    if(den&&leaving!==undefined&&root.position.z>den.z+12&&root.position.y+7<den.level)return false;
     boundsCenter.copy(root.position);boundsCenter.y+=2;
     let radius=CREATURE_VIEW_RADIUS;
     radius=Math.max(radius,listener.reach(boundsCenter));
@@ -480,9 +491,63 @@ export function createEncounters(
     for(const p of others.values())if((x-p.x)**2+(z-p.z)**2<FAR*FAR)return false;
     return true;
   }
+  // Inside the hill the animal is below the rock lip. Only hikers close
+  // enough to see the ridge need the articulated body. The far simulation
+  // still travels the very same path before taking up its first scent.
+  let leaving:number|undefined,wasNight=false,peering=0,announced=false;
+  function cryFromDen(elapsed:number){
+    if(!den||elapsed-lastAnswer<25)return;
+    lastAnswer=elapsed;cuePosition.set(den.x,den.level+2.4,den.z);
+    if(localDistance(den.x,den.z)<=LAIR_HEARD){
+      audio.cue('lair',cuePosition);voiced(elapsed,'lair',cuePosition,true);
+    }else relayCue(elapsed,'lair',cuePosition);
+  }
+  function leaveDen(elapsed:number,hours:number){
+    const night=isNight(hours,day),dusk=night&&!wasNight;
+    wasNight=night;
+    if(!night){leaving=undefined;announced=false;peering=0;return;}
+    if(!dusk||!den||!rest||root.visible||Math.hypot(root.position.x-rest.x,root.position.z-rest.z)>3.1)return;
+    leaving=0;
+    trace(elapsed,{type:'departure',x:den.x,z:den.z});
+    const near=(p:Vec2)=>Math.hypot(p.x-den.x,p.z-den.z)<260;
+    if(!sculpt.ready||!near(ear)&&![...(others?.values()??[])].some(near))return;
+    const start=denCrawl(den,0);
+    root.position.set(start.x,heightAt(start.x,start.z),start.z);root.rotation.set(0,start.yaw,0);
+    navigation.reset();resetFeet();aim();animateCreature(0,elapsed);
+    // The entire stance starts in the sunken chamber behind the rock.
+    root.visible=true;offscreen.reset();outsideReady=false;awareness.reset();sightProbeIn=0;
+    directSight=false;stuck=detourUntil=lookIn=0;rejoin=undefined;
+    recordTransition('hollow',elapsed,protectedNow(),'place');
+  }
+  function descend(dt:number,elapsed:number,player:THREE.Vector3){
+    if(leaving===undefined||!den)return false;
+    const before=leaving;
+    leaving+=dt;
+    if(before<CALL_AT_LIP&&leaving>=CALL_AT_LIP)cryFromDen(elapsed);
+    const p=denCrawl(den,leaving),y=heightAt(p.x,p.z);
+    const speed=Math.hypot(p.x-root.position.x,y-root.position.y,p.z-root.position.z)/Math.max(dt,.001);
+    root.position.set(p.x,y,p.z);root.rotation.y=p.yaw;
+    if(root.visible){
+      lastMoveSpeed=plannedMoveSpeed=speed;
+      const scan=p.rear*den.side*Math.sin((leaving-4.1)*2.8);
+      // Look down the stone chute while descending. A level gaze bends
+      // the neck up toward the sky as the thorax pitches over the edge.
+      const grade=heightAt(p.x,p.z-10)-y;
+      attentionTarget.set(p.x+Math.sin(p.yaw)*12+scan*9,y+1.6+grade*.6,p.z-12);
+      peering=p.rear;listener.setRear(peering);animateCreature(dt,elapsed);rattle(dt);brush(dt);
+      if(directSight&&awareness.witnessed)crossing?.finish();
+    }
+    // A hiker directly below can interrupt the last run down the scree.
+    // Hand the stance to the regular hunt before it could pass through them.
+    if(p.done||(p.z<den.z-14&&Math.hypot(player.x-p.x,player.z-p.z)<14)){
+      leaving=undefined;peering=0;listener.setRear(0);climbRate=0;legGate=1;
+      trace(elapsed,{type:'foothill',x:p.x,z:p.z});
+    }
+    return true;
+  }
   function answer(elapsed:number){
     callOnApproach=false;
-    if(elapsed-lastAnswer<10)return;
+    if(elapsed-lastAnswer<20)return;
     lastAnswer=elapsed;cuePosition.copy(root.position);cuePosition.y+=2;
     if(localDistance(cuePosition.x,cuePosition.z)<CALL_HEARD){audio.cue('call',cuePosition);voiced(elapsed,'call',cuePosition,true);}
     else relayCue(elapsed,'call',cuePosition);
@@ -513,6 +578,8 @@ export function createEncounters(
     // When just the host is out of range, nearby guests must still hear it now.
     else if(e.type==='call'){
       trace(elapsed,{type:'call'});
+      if(den&&brain.behaviour==='asleep'){cryFromDen(elapsed);return;}
+      if(leaving!==undefined)return;
       callOnApproach=Math.hypot(root.position.x-lastPlayer.x,root.position.z-lastPlayer.z)>=CALL_HEARD;
       if(!callOnApproach)answer(elapsed);
     }
@@ -595,9 +662,11 @@ export function createEncounters(
     if(!root.visible||grabbing||localDistance(x,z)>=FOOTFALL.maxDistance){brushIn=0;audio.creatureMove?.(null);return;}
     if((brushIn-=dt)<=0){
       brushIn=.25;
-      brushSurface=footSurface({on:'ground',normalY:1,ground:surfaceAt(x,z),tag:underFoot(x,y,z)});
+      const ground=surfaceAt(x,z);
+      brushSurface=footSurface({on:'ground',normalY:1,ground,tag:underFoot(x,y,z)});
+      brushFoliage=ground==='forest'&&brushSurface!=='rock';
     }
-    stepAt.x=x;stepAt.y=y+.6;stepAt.z=z;audio.creatureMove?.(stepAt,lastMoveSpeed,brushSurface);
+    stepAt.x=x;stepAt.y=y+.6;stepAt.z=z;audio.creatureMove?.(stepAt,lastMoveSpeed,brushSurface,brushFoliage);
   }
   /** Recoiling from the torch: a short step straight back, facing the light, where there is room. */
   function backstep(dt:number,speed:number){
@@ -615,7 +684,7 @@ export function createEncounters(
     const dx=target.x-root.position.x,dz=target.z-root.position.z,d=Math.hypot(dx,dz);if(d<(intent.arrive??1.2))return;
     const step=Math.min(d,intent.speed*dt),x=root.position.x+dx/d*step,z=root.position.z+dz/d*step;
     const after=Math.hypot(x-player.x,z-player.z);
-    if(after<FAR_HOLD&&after<Math.hypot(root.position.x-player.x,root.position.z-player.z))return;
+    if(brain.behaviour!=='return'&&after<FAR_HOLD&&after<Math.hypot(root.position.x-player.x,root.position.z-player.z))return;
     if(Math.hypot(x,z)>WORLD_RADIUS-90)return;
     root.position.set(x,heightAt(x,z),z);root.rotation.y=Math.atan2(dx,dz);
   }
@@ -692,6 +761,42 @@ export function createEncounters(
     const f=(getView?.()??fallbackView).forward,l=Math.hypot(f.x,f.z),j=1-Math.exp(-dt/4);
     if(l>.1){facing.x+=(f.x/l-facing.x)*j;facing.z+=(f.z/l-facing.z)*j;const m=Math.hypot(facing.x,facing.z)||1;facing.x/=m;facing.z/=m;}
     if(courseSpeed>.4){course.x=smoothVelocity.x/courseSpeed;course.z=smoothVelocity.z/courseSpeed;}else{course.x=facing.x;course.z=facing.z;}
+  }
+  let crossingTracks: [number,number][][] | undefined;
+  /** It travels from the den to the day's noisy places first. On the way
+   * in, the usual offscreen arrival can cross an open trail. Neither the
+   * sighting nor a camera turn tells the brain where the hiker is. */
+  function firstPass(dt:number,elapsed:number,player:THREE.Vector3,hours:number,exploring:boolean){
+    if(!crossing||crossing.finished||!isNight(hours,day))return;
+    if(!exploring||percept.indoors||percept.inWater||percept.onLadder||blackout)return;
+    const distance=Math.hypot(root.position.x-player.x,root.position.z-player.z);
+    if(root.visible&&directSight&&awareness.witnessed){crossing.finish();return;}
+    if(!sculpt.ready||!crossing.ready(dt,courseSpeed))return;
+    // Do not divert a hunt, a siege or a search. A quiet arrival from the
+    // other end of the island takes time, even while the body isn't drawn.
+    const idle=brain.behaviour==='round';
+    if(!idle&&!(brain.behaviour==='trot'&&!brain.lastSound))return;
+    if(distance>64&&(!idle||!crossing.patrolDue()))return;
+    if(root.visible&&(!outsideReady||protectedNow()||!farFromCrew()||distance<65))return;
+    crossingTracks??=[MAIN_PATH,roadLine(),...TRAIL_LINES];
+    const {starts,mid}=crossing.line(player,course,courseSpeed,crossingTracks);
+    if(deepWater?.(mid.x,mid.z))return;
+    if(distance>64){
+      brain.visit(mid);crossing.patrolling();
+      trace(elapsed,{type:'patrol',x:mid.x,z:mid.z});return;
+    }
+    for(const {x,z} of starts){
+      if(Math.hypot(x,z)>WORLD_RADIUS-90||inViewAt(x,heightAt(x,z)+2,z,CREATURE_VIEW_RADIUS+2))continue;
+      const p=navigation.safeSpawn(x,z);
+      if(!p||Math.hypot(p.x-player.x,p.z-player.z)<34)continue;
+      if(deepWater?.((p.x+mid.x)*.5,(p.z+mid.z)*.5))continue;
+      if(others&&[...others.values()].some(q=>Math.hypot(p.x-q.x,p.z-q.z)<32))continue;
+      if(!placeBody(p,Math.atan2(mid.x-p.x,mid.z-p.z),elapsed,'crossing'))continue;
+      brain.alert(mid,0,false);
+      if(!crossing.passes){announced=true;answer(elapsed);}
+      crossing.started();
+      return;
+    }
   }
   function newScript(kind:'glimpse'|'tree',elapsed:number,dev=false):Script{
     return {kind,variant:kind==='glimpse'?'ground':'tree',stage:'placing',since:elapsed,dev,step:0,side:hostRandom()<.5?-1:1,placedAt:-Infinity,lookedAt:elapsed,
@@ -1019,7 +1124,8 @@ export function createEncounters(
     if(directSight)lastSighted=elapsed;
     // The interlude's one distant call, from where it went.
     if(pendingCall&&!root.visible&&elapsed-lastPresence>PRESENCE_GAP){cuePosition.copy(root.position);cuePosition.y+=2;audio.cue('call',cuePosition);voiced(elapsed,'call',cuePosition,true);pendingCall=false;}
-    if(root.visible)audio.hush(1-(Math.hypot(player.x-root.position.x,player.z-root.position.z)-12)/28);
+    brush(dt);
+    if(root.visible)audio.hush(1-(localDistance(root.position.x,root.position.z)-12)/28);
   }
   // The doorways of the buildings and how open they are, refreshed a few times a second.
   let openingsAt=-1,openingsNow:Opening[]|undefined;
@@ -1041,16 +1147,22 @@ export function createEncounters(
     if(beamOnIt)lastBeam=elapsed;else if(!hissArmed&&elapsed-lastBeam>HISS_QUIET)hissArmed=true;
     // The reach estimate includes the whole body. It can overlap a wall before the face gets
     // through the door. Give a close hiker one sharp intake of air to react before a grab.
-    const clearReach=near&&lineOfSight;
+    const clearReach=near&&lineOfSight&&leaving===undefined;
     // Blind: the brain is told nothing of sight, only where the torch beam falls and how far its head is from the player.
     // Leave time after the intake for a real reaction and a .35 s pin. A guest
     // first receives the warning on the next snapshot, then sends a pose back.
     const warningSeconds=.78-.045*Math.min(4,day-1)+(hiker==='local'?0:.16);
-    const out=brain.tick({dt,hours,day,darkness:currentDarkness,creature:{x:root.position.x,z:root.position.z,yaw:root.rotation.y,speed:near?lastMoveSpeed:undefined},player:percept,beamOnIt,beamOrigin:beamOnIt?lamp:undefined,reach,clearReach,warningSeconds,openings:openings(elapsed)});
+    const out=brain.tick({dt,hours,day,elapsed,darkness:currentDarkness,creature:{x:root.position.x,y:root.position.y,z:root.position.z,yaw:root.rotation.y,speed:near?lastMoveSpeed:undefined},player:percept,beamOnIt:beamOnIt&&leaving===undefined,beamOrigin:beamOnIt?lamp:undefined,reach,clearReach,warningSeconds,openings:openings(elapsed)});
     for(const e of out.events)react(e,elapsed);
     stunShown=out.stun.phase;recoil=out.stun.recoil;
-    if(grabbing)return;
+    if(grabbing||descend(dt,elapsed,player))return;
     const distance=Math.hypot(player.x-root.position.x,player.z-root.position.z);
+    // Let an off-screen arrival pick its stance before giving away the
+    // direction. A tree or a shoreline may force it to the other flank.
+    if(near&&crossing&&!announced&&isNight(hours,day)&&distance<68){
+      announced=true;
+      if(distance>24&&!awareness.witnessed)answer(elapsed);
+    }
     if(callOnApproach){
       if(out.behaviour==='asleep'||out.behaviour==='return'||out.behaviour==='wait'||out.behaviour==='round')callOnApproach=false;
       else if(distance<112)answer(elapsed);
@@ -1077,6 +1189,7 @@ export function createEncounters(
       if(dismissRequested){if(outsideReady&&hideBody(elapsed,'dismiss')){placeFar(player,150,220);dismissRequested=false;brain.forget();}}
       // Even at a run there is no need to keep animating eight feet all
       // the way to a distant siren after it has left everyone's sight.
+      else if((out.asleep||out.behaviour==='return')&&outsideReady)hideBody(elapsed,'dawn');
       else if(distance>FAR&&outsideReady&&(out.behaviour!=='run'||perfOn('farHunt'))&&farFromCrew())hideBody(elapsed,'recede');
       // The birds stop when it is close, whether or not the player has noticed it.
       if(root.visible)audio.hush(1-(localDistance(root.position.x,root.position.z)-12)/28);
@@ -1085,7 +1198,10 @@ export function createEncounters(
       audio.creatureMove?.(null);
       travel(dt,player,out.intent);
       materializeIn-=dt;
-      if(distance<NEAR&&materializeIn<=0&&sculpt.ready){
+      // A quiet first patrol closes the gap on foot before it steps into
+      // the clearing. A real chase always gets a visible body at full range.
+      const approaching=crossing&&!crossing.finished&&(out.behaviour==='round'||(out.behaviour==='trot'&&!brain.lastSound));
+      if(!out.asleep&&out.behaviour!=='return'&&distance<(approaching?53:NEAR)&&materializeIn<=0&&sculpt.ready){
         materializeIn=.3;
         // safeSpawn may shift the stance ten metres; skip the search while even that ring is on screen.
         if(!inViewAt(root.position.x,root.position.y+2,root.position.z,CREATURE_VIEW_RADIUS+11.5)){
@@ -1137,6 +1253,7 @@ export function createEncounters(
   }
   return {
     spawn(player:THREE.Vector3,forward:THREE.Vector3,mode:CreatureMode='natural'){
+      crossing?.finish();leaving=undefined;peering=0;
       observe(player,forward);
       retreatUntil=-Infinity;
       // A developer spawn ends the opening: the creature is theirs now.
@@ -1144,7 +1261,7 @@ export function createEncounters(
       pendingSpawn={mode,origin:player.clone(),heading:Math.atan2(forward.x,forward.z),cursor:0};dismissRequested=false;retryIn=0;
     },
     /** Developer dismiss: it breaks off, and once off screen it is far away. */
-    dismiss(elapsed=lastElapsed){endOpening(elapsed,lastPlayer);pendingSpawn=undefined;dismissRequested=true;callOnApproach=false;retreatUntil=-Infinity;brain.dismiss();},
+    dismiss(elapsed=lastElapsed){crossing?.finish();endOpening(elapsed,lastPlayer);pendingSpawn=undefined;dismissRequested=true;callOnApproach=false;retreatUntil=-Infinity;brain.dismiss();},
     /** A sound in the world: from the objectives' noise stream (footsteps, the torch, ladders, the generator...). */
     // Drop one-shots during the rescue instead of replaying them all at
     // once when hunting resumes. Running sources keep their actual state.
@@ -1156,7 +1273,7 @@ export function createEncounters(
       const {x,y,z}=attentionTarget;
       return{x:root.position.x,y:root.position.y,z:root.position.z,yaw:root.rotation.y,visible:root.visible,speed:lastMoveSpeed,
         stun:stunShown,left:brain.stunLeft,pin:brain.pin,behaviour:brain.behaviour,grabbing,recoil,
-        warning:brain.contact&&!grabbing?true:undefined,cause:grabbing?brain.cause:undefined,gaze:root.visible?{x,y,z}:undefined,
+        warning:brain.contact&&!grabbing?true:undefined,peering:peering||undefined,cause:grabbing?brain.cause:undefined,gaze:root.visible?{x,y,z}:undefined,
         cues:cues.length?cues.filter(c=>lastElapsed-c.at<.5):undefined};
     },
     /** Guests animate the same rig and sounds from the host's stance. Never run a second hunt. */
@@ -1167,12 +1284,12 @@ export function createEncounters(
       for(const c of b.cues??[]){
         if(c.id<=heardCue)continue;
         heardCue=c.id;
-        if(Math.hypot(c.x-player.x,c.z-player.z)>(c.kind==='call'?CALL_HEARD:CLICKS_HEARD))continue;
+        if(Math.hypot(c.x-player.x,c.z-player.z)>(c.kind==='lair'?LAIR_HEARD:c.kind==='call'?CALL_HEARD:CLICKS_HEARD))continue;
         cuePosition.set(c.x,c.y,c.z);
         if(c.kind==='warning'||c.kind==='grab'||c.kind==='roar'||c.kind==='hiss'||c.kind==='door')lastLoud=time;
         if(c.kind==='warning')audio.warning?.(cuePosition);
         else if(c.kind==='grab'||c.kind==='roar')audio.screech(cuePosition,c.kind==='grab'?1:.5);
-        else if(c.kind==='call'||c.kind==='branch')audio.cue(c.kind,cuePosition);
+        else if(c.kind==='call'||c.kind==='branch'||c.kind==='lair')audio.cue(c.kind,cuePosition);
         else if(c.kind==='clicks')audio.stalkCue(cuePosition);
         else if(c.kind==='hiss')audio.hiss(cuePosition);
         else if(c.kind==='scratch')audio.creatureScratch?.(cuePosition);
@@ -1189,7 +1306,7 @@ export function createEncounters(
       if(snap){navigation.reset();resetFeet();awareness.reset();directSight=false;sightProbeIn=0;}
       stunShown=b.stun;lastMoveSpeed=plannedMoveSpeed=b.speed;
       strikePose=capture?0:THREE.MathUtils.damp(strikePose,grabbing?1:0,12,dt);
-      listener.setStrike(strikePose);listener.setRecoil(capture?0:b.recoil??0);listener.setRear(!capture&&(b.warning||b.grabbing) ? .35 : 0);
+      listener.setStrike(strikePose);listener.setRecoil(capture?0:b.recoil??0);listener.setRear(!capture&&(b.warning||b.grabbing) ? .35 : b.peering??0);
       aim(b.gaze);animateCreature(dt,time);
       const distance=player.distanceTo(root.position);
       if(!grabbing&&distance<45){notice(dt);reveal(time);}
@@ -1225,13 +1342,17 @@ export function createEncounters(
     /** The way its body faces, level: the side of its head its face is on. */
     facing(out:THREE.Vector3){return out.set(Math.sin(root.rotation.y),0,Math.cos(root.rotation.y));},
     /** After the player was taken, under black: move it far from where they wake, unseen, and let it calm down. */
-    relocate(origin:THREE.Vector3,elapsed:number){
+    relocate(origin:THREE.Vector3,elapsed:number,home=false){
       if(root.visible&&!blackout&&protectedNow())return false;
+      if(!home)crossing?.finish();
       // A death ends the opening for good (only a developer can die during it).
       endOpening(elapsed,origin);script=undefined;
       pendingSpawn=undefined;dismissRequested=false;strikePending=false;adminMode='natural';
       callOnApproach=false;lastAnswer=lastWarning=-Infinity;
-      hideBody(elapsed,'relocate',true);placeFar(origin,150,220);placed=true;brain.struck();awareness.reset();
+      hideBody(elapsed,'relocate',true);leaving=undefined;peering=0;wasNight=false;
+      if(home&&rest)root.position.set(rest.x,heightAt(rest.x,rest.z),rest.z);
+      else placeFar(origin,150,220);
+      placed=true;brain.struck();awareness.reset();
       return true;
     },
     /** Game over: a new night. The opening is not played again; hunting is rare again at first. */
@@ -1242,7 +1363,7 @@ export function createEncounters(
     jumpOpening(phase:OpeningPhase){if(phase===director.phase)return;if(root.visible&&script)hideBody(lastElapsed,'jump',true);for(const e of director.jump(phase))onDirector(e,lastElapsed,lastPlayer);},
     /** A few numbers, cheaply, every frame if need be (the playtest bot). */
     probe(){return{visible:root.visible,directSight,x:root.position.x,y:root.position.y,z:root.position.z,phase:director.phase,script:script?script.stage:undefined,variant:script?.variant,behaviour:brain.behaviour,stun:stunShown,grabbing,speed:lastMoveSpeed,blocked:navigation.blocked};},
-    visibilityStatus(){return{presence:root.visible?'body':'unseen',visible:root.visible,mode:adminMode,treePhase:treeCrawl?(treeCrawl.landing>0?'landing':treeCrawl.descending?'descending':'perched'):null,modelReady:sculpt.ready,inView:root.visible&&protectedNow(),offscreenSeconds:offscreen.outsideSeconds,pendingSpawn:!!pendingSpawn,pendingDismiss:dismissRequested,directSight,grabbing,position:root.position.toArray(),senses:{lineOfSight,beamOnIt,reach},awareness:awareness.inspect(),brain:brain.inspect(),opening:this.openingStatus(),transitions:transitions.map(t=>({...t,position:[...t.position]}))};},
+    visibilityStatus(){return{presence:root.visible?'body':'unseen',visible:root.visible,mode:adminMode,treePhase:treeCrawl?(treeCrawl.landing>0?'landing':treeCrawl.descending?'descending':'perched'):null,modelReady:sculpt.ready,inView:root.visible&&protectedNow(),offscreenSeconds:offscreen.outsideSeconds,pendingSpawn:!!pendingSpawn,pendingDismiss:dismissRequested,directSight,grabbing,position:root.position.toArray(),senses:{lineOfSight,beamOnIt,reach},awareness:awareness.inspect(),brain:brain.inspect(),opening:this.openingStatus(),descent:leaving,transitions:transitions.map(t=>({...t,position:[...t.position]}))};},
     solidColliders():SolidCollider[]{
       // Mid-grab the limbs stop shoving the player about; the camera belongs to the grab.
       if(!root.visible||grabbing)return [];
@@ -1277,18 +1398,17 @@ export function createEncounters(
       ear=hiker==='local'?player:options.forest?.origin??getView?.().position??player;
       percept.x=player.x;percept.y=player.y;percept.z=player.z;
       if(senses){percept.vx=senses.vx;percept.vz=senses.vz;percept.sprinting=senses.sprinting;percept.crouching=senses.crouching;percept.flashlightOn=senses.flashlightOn;percept.inWater=senses.inWater;percept.onLadder=senses.onLadder;percept.indoors=senses.indoors;percept.breathHeld=!!senses.breathHeld;percept.untouchable=!!senses.untouchable;day=senses.day??1;}
-      tick(dt,elapsed,player,forward,hours);listener.root.visible=root.visible;
+      tick(dt,elapsed,player,forward,hours,senses?.exploring!==false);listener.root.visible=root.visible;
       audio.followCreature?.(root.visible?root.position:undefined);
     },
     dispose(){scene.remove(root);sculpt.dispose();},
   };
-  function tick(dt:number,elapsed:number,player:THREE.Vector3,forward:THREE.Vector3,hours:number){
+  function tick(dt:number,elapsed:number,player:THREE.Vector3,forward:THREE.Vector3,hours:number,exploring:boolean){
       observe(player,forward);retryIn-=dt;trackTravel(dt);lastElapsed=elapsed;lastPlayer.copy(player);
       if(!placed){
         placed=true;
         if(!root.visible){
-          const den=options.lair;
-          if(den)root.position.set(den.x,heightAt(den.x,den.z),den.z);
+          if(rest)root.position.set(rest.x,heightAt(rest.x,rest.z),rest.z);
           else placeFar(player,170,230);
         }
       }
@@ -1313,6 +1433,8 @@ export function createEncounters(
       if(root.visible&&elapsed<retreatUntil){withdraw(dt,elapsed);return;}
       // The opening owns the creature until it is over; a developer's tree ambush runs the same script.
       if(director.scripted||script){opening(dt,elapsed,player);return;}
+      leaveDen(elapsed,hours);
+      if(leaving===undefined)firstPass(dt,elapsed,player,hours,exploring);
       think(dt,elapsed,player,hours);
   }
 }

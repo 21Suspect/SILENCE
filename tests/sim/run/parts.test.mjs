@@ -12,7 +12,7 @@ const assets = (await import('../../../game/data/world-assets.json', { with: { t
 
 const pois = L.POI_PLACEMENTS, ids = new Set(pois.map(p => p.id));
 const SEEDS = Array.from({ length: 200 }, (_, i) => i + 1);
-const layoutFor = (seed, lairId = L.LAIR_ID) => placeParts(pois, { seed, lairId });
+const layoutFor = (seed, cacheId = L.CACHE_ID) => placeParts(pois, { seed, cacheId });
 const byId = id => pois.find(p => p.id === id);
 
 test('seven parts: fuel and three fuses for the call, bulbs, a cable and fuel for the pad', () => {
@@ -23,20 +23,22 @@ test('seven parts: fuel and three fuses for the call, bulbs, a cable and fuel fo
   assert.equal(PARTS.length, 7);
 });
 
-test('every layout: three or more quarters, one part in the lair, valid places and hooks, at most two to a place', () => {
-  for (const seed of SEEDS) for (const lairId of ['hunter-camp', 'shrine', L.LAIR_ID]) {
-    const l = layoutFor(seed, lairId);
+test('every layout: three or more quarters, one part in the cache, valid places and hooks, at most two to a place', () => {
+  for (const seed of SEEDS) for (const cacheId of L.CACHE_CANDIDATES) {
+    const l = layoutFor(seed, cacheId);
+    assert.equal(l.cacheId, cacheId);
     const quarters = new Set(l.parts.map(p => quarterOf(byId(p.poiId))));
     assert.ok(quarters.size >= 3, `seed ${seed}: quarters ${[...quarters]}`);
     assert.deepEqual([...quarters].sort(), l.quarters);
-    assert.ok(l.parts.some(p => p.poiId === lairId && p.inLair), `seed ${seed}: a part in the lair`);
-    assert.equal(l.parts.filter(p => p.inLair).length, l.parts.filter(p => p.poiId === lairId).length);
+    assert.ok(l.parts.some(p => p.poiId === cacheId && p.inCache && p.kind === 'fuse'), `seed ${seed}: a fuse in the cache`);
+    assert.equal(l.parts.filter(p => p.inCache).length, l.parts.filter(p => p.poiId === cacheId).length);
     const per = {};
     for (const p of l.parts) {
       const poi = byId(p.poiId);
+      assert.equal(p.inCache, p.poiId === cacheId);
       assert.ok(poi, `seed ${seed}: ${p.poiId} is a place`);
       assert.equal(p.asset, poi.asset);
-      assert.ok(PART_SITES.includes(poi.asset) || poi.id === lairId, `${poi.id} is somewhere parts may lie`);
+      assert.ok(PART_SITES.includes(poi.asset) || poi.id === cacheId, `${poi.id} is somewhere parts may lie`);
       per[p.poiId] = (per[p.poiId] ?? 0) + 1;
       assert.ok(per[p.poiId] <= 2, `seed ${seed}: no more than two at ${p.poiId}`);
       // A hook only where the asset has that hook; otherwise a ground spot beside the place.
@@ -70,13 +72,13 @@ test('hooks are preferred: most parts that can sit on a hook do', () => {
 
 test('deterministic per seed, and different seeds give different layouts', () => {
   for (const seed of [1, 7741, 99]) assert.deepEqual(layoutFor(seed), layoutFor(seed));
-  assert.equal(JSON.stringify(layoutFor(5)), JSON.stringify(placeParts(structuredClone(pois), { seed: 5, lairId: L.LAIR_ID })));
+  assert.equal(JSON.stringify(layoutFor(5)), JSON.stringify(placeParts(structuredClone(pois), { seed: 5, cacheId: L.CACHE_ID })));
   const distinct = new Set(SEEDS.map(s => JSON.stringify(layoutFor(s).parts.map(p => [p.poiId, p.hook ?? null]))));
   assert.ok(distinct.size > 150, `${distinct.size} distinct layouts in ${SEEDS.length} seeds`);
   assert.notDeepEqual(layoutFor(1), layoutFor(2));
 });
 
-test('the first can is by the mast, a fuse is in the lair, and the pad has a real path', () => {
+test('the first can is by the mast, a fuse is in the cache, and the pad has a real path', () => {
   const mast = byId('relay-mast'), pad = byId('landing-pad'), [x, z] = L.placeLocal(pad, ...pad.entrance);
   assert.ok(L.TRAIL_LINES.some(line => Math.hypot(line.at(-1)[0] - x, line.at(-1)[1] - z) < .1));
   assert.equal(quarterOf({ x: -10, z: -340 }), 'NW');
@@ -85,7 +87,7 @@ test('the first can is by the mast, a fuse is in the lair, and the pad has a rea
     const fuel = parts.find(p => p.part === 'call-fuel');
     assert.equal(fuel.poiId, 'relay-hut');
     assert.ok(Math.abs(Math.hypot(fuel.ground.x - mast.x, fuel.ground.z - mast.z) - 3.8) < .01);
-    assert.ok(parts.some(p => p.inLair && p.kind === 'fuse'));
+    assert.ok(parts.some(p => p.inCache && p.kind === 'fuse'));
   }
 });
 
@@ -106,10 +108,10 @@ test('the layout becomes the reducer\'s items, ready to start a run', () => {
   // The layout does not leak into the board as coordinates.
 });
 
-test('the lair is chosen by the world seed among camp, ruin, well, shrine, graves and fold', () => {
-  assert.ok(L.LAIR_CANDIDATES.includes(L.LAIR_ID), L.LAIR_ID);
-  assert.ok(ids.has(L.LAIR_ID));
-  assert.deepEqual([...L.LAIR_CANDIDATES], ['hunter-camp', 'ruin', 'well', 'shrine', 'graves', 'fold']);
+test('the cache is chosen by the world seed among camp, ruin, well, shrine, graves and fold', () => {
+  assert.ok(L.CACHE_CANDIDATES.includes(L.CACHE_ID), L.CACHE_ID);
+  assert.ok(ids.has(L.CACHE_ID));
+  assert.deepEqual([...L.CACHE_CANDIDATES], ['hunter-camp', 'ruin', 'well', 'shrine', 'graves', 'fold']);
 });
 
 test('the landing pad: flat, open, 80 to 250 m from the relay hut, on its side of the stream, and drawn as one place of its own', () => {

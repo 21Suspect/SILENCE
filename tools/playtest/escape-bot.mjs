@@ -7,7 +7,7 @@
  * notice board, uses the seed to look up the hidden sites, searches cases, picks up parts, fits the fuses, fuels
  * and starts the relay generator, calls the helicopter, switches the generator off, readies the landing pad, lights it before dawn
  * and boards. Every step is checked: the action was accepted (no `refused` event), the prompt under the crosshair was the one
- * meant, the HUD names the next step it is about to take and never says nothing, every part has a place the map knows, and the run
+ * meant, the HUD keeps the chosen plan without revealing a destination, every part has a place the map knows, and the run
  * is not lost. The first thing that goes wrong is the report; a hard failure (the part cannot be reached, the action is refused)
  * ends the run there.
  *
@@ -22,14 +22,29 @@ import { createWalker, planCoarse, FRAME } from './walk.mjs';
 
 const O = await import('../../game/sim/objectives/objectives.ts');
 const T = await import('../../game/sim/objectives/objective-text.ts');
-const { goal, notebook, routeProgress, routeOf, clockText: watchText } = await import('../../game/sim/objectives/guide.ts');
+const { goal, pickupAlert, planStatus, routeClue, routeProgress, routeOf, clockText: watchText } = await import('../../game/sim/objectives/guide.ts');
 const { createBreathHold } = await import('../../game/sim/player/breath-hold.ts');
-const { foundInCases } = await import('../../game/sim/run/field-cases.ts');
+const { caseCrew, foundInCases, isCase } = await import('../../game/sim/run/field-cases.ts');
 const P = await import('../../game/sim/world/places.ts');
 const { WORLD_SEED } = await import('../../game/sim/world/world-flags.ts');
 const { waterDepthAt } = await import('../../game/sim/world/water-depth.ts');
 const LAD = await import('../../game/sim/player/ladders.ts');
 const V = game.v2, R = game.run, L = game.layout;
+
+// A repeatable search strategy for --search. Only the walker chooses an order.
+// An earned slip changes which crew's cases it tries first.
+const rounds = {
+  boat: ['trailhead-board', 'watertower', 'ruin', 'pumphouse'],
+  belt: ['trailhead-board', 'watertower', 'ruin', 'logging-camp'],
+  wheel: ['well', 'graves', 'shrine'],
+};
+const caseSites = P.PLACES.map(p => p.id).filter(isCase);
+export function nextCase(job, searched = [], clue) {
+  const available = id => !searched.includes(id);
+  const onSlip = id => available(id) && clue?.includes(caseCrew(id));
+  return rounds[job].find(onSlip) ?? caseSites.find(onSlip) ??
+    rounds[job].find(available) ?? caseSites.find(available);
+}
 
 class Fatal extends Error { constructor(kind, detail) { super(`${kind}: ${detail}`); this.kind = kind; this.detail = detail; } }
 class Caught extends Error {}
@@ -62,9 +77,9 @@ export async function playEscape({ seed, pace = 'sprint', luck = 'seeded', creat
   const machines = new Map(), breath = createBreathHold();
   let wantsHold = false, watchAt;
   const world = await createHeadlessWorld({
-    creatureSeed: seed, creature, collectTorch: true,
+    creatureSeed: seed, creature, opening: 'night', collectTorch: true,
     routes: { current: () => route, choose: () => {} },
-    breath: { held: () => breath.state.held, label: () => '[B]' },
+    breath: { held: () => breath.state.held, label: () => '[C]' },
     watch: until => { watchAt = until; },
     onMachine(id, at, kind) {
       if (at) machines.set(id, { at, kind });
@@ -93,7 +108,7 @@ export async function playEscape({ seed, pace = 'sprint', luck = 'seeded', creat
 
   // ---- the creature, when asked for ----------------------------------------------------------------------------------
   const steps = game.noiseScale.createFootfalls(), { NOISE } = game.noiseScale;
-  let creatureTick, firstSearch = false, grab;
+  let creatureTick, grab;
   if (creature) {
     const { encounters, view, dayNoise } = world;
     const forward = new THREE.Vector3(), lastFoot = new THREE.Vector3(), audible = new Map();
@@ -131,18 +146,14 @@ export async function playEscape({ seed, pace = 'sprint', luck = 'seeded', creat
         hours = r.wakeHour; dayNoise.dawn(); world2.time(absHours(), true);
         collisions.replace('creature', []); wasVisible = false;
         walker.teleport(world2.wakePoint()); lastFoot.copy(pos); yaw = walker.yaw;
-        if (!encounters.relocate(pos, seconds)) throw new Fatal('wake-failed', 'the Listener could not let go during blackout');
+        if (!encounters.relocate(pos, seconds, true)) throw new Fatal('wake-failed', 'the Listener could not let go during blackout');
         grab.woke = true;
       }
       for (const e of events) {
         if (e.type === 'dusk') { const l = dayNoise.loudest(); encounters.dusk(l ? { x: l.x, z: l.z } : null); }
         if (e.type === 'dawn') dayNoise.dawn();
       }
-      if (!firstSearch && run.day === 1 && (seconds >= 125 || run.phase === 'night')) {
-        firstSearch = true;
-        const lead = dayNoise.loudest();
-        if (lead && (lead.sustained || lead.loudness >= NOISE.sprintStep) && encounters.probe().behaviour === 'asleep') encounters.alert(lead);
-      }
+
       for (const [id, { at, kind }] of machines) {
         const loudness = kind === 'helicopter' ? NOISE.island : NOISE.generator;
         encounters.source(id, { x: at.x, z: at.z, loudness });
@@ -163,7 +174,7 @@ export async function playEscape({ seed, pace = 'sprint', luck = 'seeded', creat
       }
       world.camera.getWorldDirection(forward);
       view.position.copy(world.camera.position); view.forward.copy(forward); view.right.set(Math.cos(yaw), 0, -Math.sin(yaw)); view.up.crossVectors(view.right, view.forward).normalize();
-      const protectedNow = !!grab || R.openingGrace(run.day, hours, seconds) || (S().pad.lit && flat(pos, L.LANDING_PAD) < 6.5);
+      const protectedNow = !!grab || R.openingGrace(run.day, hours, seconds, seed) || (S().pad.lit && flat(pos, L.LANDING_PAD) < 6.5);
       const senses = { hiker: me, vx: (pos.x - lastFoot.x) / dt, vz: (pos.z - lastFoot.z) / dt, sprinting, crouching: false,
         flashlightOn: false, inWater, onLadder: world2.climbing, indoors, untouchable: protectedNow, blackout: screen?.black === 1, day: run.day, breathHeld: breath.state.held };
       encounters.update(dt, seconds, pos, forward, darknessAt(hours), hours, senses); lastFoot.copy(pos);
@@ -246,15 +257,17 @@ export async function playEscape({ seed, pace = 'sprint', luck = 'seeded', creat
   const idOfPart = part => Object.entries(S().items).find(([, i]) => i.part === part)?.[0];
 
   // ---- checks ------------------------------------------------------------------------------------------------------------------
-  const hud = () => notebook({ state: S(), me, route, torch: world.flashlight.owned, briefed: S().boardRead, finalDay: run.day === R.RUN.days, touchdown: world2.touchdown });
-  /** The notebook and map read only the players' progress. The bot uses its own exact locations below. */
+  let selected;
+  const hud = () => pickupAlert(S(), flat(pos, L.LANDING_PAD), world2.touchdown) ?? planStatus(S(), selected);
+  /** Only the walker knows its next stop. Check the same standing goal and repair list a player sees. */
   function checkHud(expect, why) {
-    const h = hud(), lines = routeProgress(S(), me, route), text = [h.title, h.detail, ...lines].join(' | ');
-    if (!h.title || !h.title.trim()) issue('hud-empty', `the objective title is empty (${why})`);
+    const h = hud(), lines = selected ? routeProgress(S(), me, selected).map(({ label, state }) => label + ' ' + state) : [];
+    const text = [h.title, h.detail, ...lines].join(' | ');
+    if (!h.title?.trim()) issue('hud-empty', `the objective title is empty (${why})`);
     if (/undefined|NaN|null|\[object/.test(text)) issue('hud-garbage', `HUD text has a bad value: ${text}`);
-    if (!lines.length || lines.some(line => !line.trim())) issue('hud-empty', `empty checklist entry: ${JSON.stringify(lines)}`);
-    if ('target' in h || /around the /i.test(text)) issue('hud-spoiler', `the notebook exposed a hiding place: ${text}`);
-    if (expect && !expect.test(h.title + ' ' + (h.detail ?? ''))) issue('hud-mismatch', `${why}: the HUD says "${h.title}"${h.detail ? ` (${h.detail})` : ''}, expected something matching ${expect}`);
+    if (selected && (!lines.length || lines.some(line => !line.trim()))) issue('hud-empty', `empty checklist entry: ${JSON.stringify(lines)}`);
+    if ('target' in h || 'id' in h || /around the |next (step|stop)|search here|\d+ m [NWSE]/i.test(text)) issue('hud-spoiler', `the plan exposed a destination: ${text}`);
+    if (expect && !expect.test(text)) issue('hud-mismatch', `${why}: the plan reads "${text}", expected something matching ${expect}`);
     return h;
   }
   const kindsCarriedCount = kind => [S().carrying[me], ...(S().packs[me] ?? [])].filter(id => id && S().items[id]?.kind === kind).length;
@@ -529,6 +542,7 @@ export async function playEscape({ seed, pace = 'sprint', luck = 'seeded', creat
     if (got !== 'board') throw new Fatal('wrong-prompt', `reading the board: the prompt under the crosshair was ${got ?? 'nothing'} ("${interaction.text}")`);
     if (!world2.activate(false) || S().boardRead !== true) throw new Fatal('board-unread', 'reading the board did not register');
     walker.wait(.5);
+    checkHud(/choose your escape/i, 'reading the board before choosing an escape');
     world2.closeBoard();
     // The checklist may not disclose unopened stores. Check the physical placement
     // independently using the layout data that only this diagnostic walker sees.
@@ -584,8 +598,8 @@ export async function playEscape({ seed, pace = 'sprint', luck = 'seeded', creat
   }
 
   let padFirst = false;
-  // This walker knows the landmarks and can recognise the cases. It can only read
-  // the contents once opened. Prefer a nearby case in the direction of the next job.
+  // Only collect parts from cases the walker opened. Once a station is ready
+  // the diagnostic walker can take over for the repair.
   function scoutCase() {
     const s = S(), r = s.repairs;
     if (route === 'mine' && r.drainedAt === null && (r.belt || O.carries(s, me, 'belt'))) return;
@@ -593,10 +607,10 @@ export async function playEscape({ seed, pace = 'sprint', luck = 'seeded', creat
     if (!wanted.length) return;
     const visible = Object.entries(foundInCases(s.items, s.searched)).find(([, item]) => wanted.includes(item.kind));
     if (visible) return { name: 'take ' + visible[0], run: () => pickup(visible[0]) };
-    const station = interaction.position(route === 'boat' ? 'exit:stern' : !r.belt ? 'exit:pump' : 'exit:gallery');
-    const score = e => flat(pos, e.position) + .35 * flat(e.position, station);
-    const next = interaction.entries().filter(e => e.enabled && e.id.startsWith('case:')).sort((a, b) => score(a) - score(b))[0];
-    if (!next) throw new Fatal('not-found', `all cases searched but still missing ${wanted.join(', ')}`);
+    const job = route === 'boat' ? 'boat' : wanted.includes('belt') ? 'belt' : 'wheel';
+    const site = nextCase(job, s.searched, routeClue(s, route));
+    const next = interaction.entries().find(e => e.enabled && e.id === 'case:' + site);
+    if (!next) throw new Fatal('not-found', site ? 'no searchable case at ' + site : 'all cases searched for ' + wanted.join(', '));
     return { name: 'search ' + next.id, run: () => {
       getTo(next.position, { reach: 1.9 });
       openCase(next.id);
@@ -619,14 +633,14 @@ export async function playEscape({ seed, pace = 'sprint', luck = 'seeded', creat
   }
   function decide() {
     const s = S();
-    if (!O.hasPack(s, me)) return { name: 'take the backpack', expect: /backpack/i, run: () => pickup(Object.keys(s.items).find(k => s.items[k].kind === 'backpack')) };
-    if (!world.flashlight.owned) return { name: 'take the flashlight', expect: /flashlight/i, run: () => {
+    if (!O.hasPack(s, me)) return { name: 'take the backpack', expect: /choose your escape/i, run: () => pickup(Object.keys(s.items).find(k => s.items[k].kind === 'backpack')) };
+    if (!world.flashlight.owned) return { name: 'take the flashlight', expect: /choose your escape/i, run: () => {
       const bench = interaction.position('flashlight');
       getTo(bench, { reach: 1.9 });
       click(bench, 'flashlight');
       if (!world.flashlight.owned) throw new Fatal('no-torch', 'the porch pickup did not give the flashlight');
     } };
-    if (s.boardRead === false) return { name: 'read the notice board', expect: /notice board/i, run: () => { readBoard(); preflight(); } };
+    if (s.boardRead === false) return { name: 'read the notice board', expect: /notice board/i, run: () => { readBoard(); selected = route; preflight(); } };
     if (route !== 'helicopter') return (search && scoutCase()) || followGuide();
     const cached = Object.entries(s.items).find(([, i]) => i.status === 'banked' && i.bank === 'pad');
     if (cached) return { name: 'return to the pad crate', run: () => retrieve(cached[0]) };
@@ -634,16 +648,16 @@ export async function playEscape({ seed, pace = 'sprint', luck = 'seeded', creat
       const left = O.FUSE_SLOTS - O.insertedFuses(s), hours = O.generatorHours(s);
       const fuses = lyingParts(i => i.kind === 'fuse');
       // A fuse in hand goes to the box; with more to find the player takes them all in one trip (the pack has room).
-      if (O.carries(s, me, 'fuse') && left > 0 && (fuses.length === 0 || O.insertedFuses(s) + kindsCarriedCount('fuse') >= O.FUSE_SLOTS)) return { name: 'fit the fuses', expect: /fit.*fuses/i, run: deliverFuses };
+      if (O.carries(s, me, 'fuse') && left > 0 && (fuses.length === 0 || O.insertedFuses(s) + kindsCarriedCount('fuse') >= O.FUSE_SLOTS)) return { name: 'fit the fuses', expect: /fuses.*carried/i, run: deliverFuses };
       if (left > 0 && fuses.length) return { name: `fetch ${nearest(fuses)}`, expect: /fuse/i, run: () => pickup(nearest(fuses)) };
       if (left > 0 && !O.carries(s, me, 'fuse')) throw new Fatal('no-fuses', `${left} fuse slots are empty and none lies anywhere`);
       const padWork = padParts().length > 0 || ['bulbs', 'cable'].some(k => O.carries(s, me, k)) && !O.padReady(s) || (O.carries(s, me, 'jerry') && s.pad.fuel < O.PAD_RESERVE);
       if (!padWork) padFirst = false;
-      if (O.carries(s, me, 'jerry') && hours <= 0 && !s.generator.running && !padFirst) return { name: 'fuel the relay generator', expect: /fuel.*generator/i, run: refuelRelay };
+      if (O.carries(s, me, 'jerry') && hours <= 0 && !s.generator.running && !padFirst) return { name: 'fuel the relay generator', expect: /relay fuel carried/i, run: refuelRelay };
       // Starting the generator and then walking off to the pad would burn its 4 h: when dawn is too near for the pad's work, that first.
       if (left === 0 && !s.generator.running && padWork && (padFirst || O.nextDawn(absHours()) - absHours() < padEstimateHours() + 1.5)) return { name: 'ready the pad before calling (too close to dawn)', expect: null, run: () => { padFirst = true; fetchPadParts(); } };
-      if (left === 0 && hours > 0 && !s.generator.running && s.phase !== 'powered') return { name: 'start the relay generator', expect: /Start the generator/i, run: startRelay };
-      if (s.phase === 'powered') return { name: 'call the helicopter', expect: /radio/i, run: callHeli };
+      if (left === 0 && hours > 0 && !s.generator.running && s.phase !== 'powered') return { name: 'start the relay generator', expect: /relay fuel ready/i, run: startRelay };
+      if (s.phase === 'powered') return { name: 'call the helicopter', expect: /radio ready/i, run: callHeli };
       if (hours <= 0 && !O.carries(s, me, 'jerry')) {
         const cans = lyingParts(i => i.kind === 'jerry' && i.part === 'call-fuel');
         if (cans.length) return { name: `fetch ${cans[0][0]}`, expect: /fuel|generator/i, run: () => pickup(cans[0][0]) };
@@ -652,7 +666,7 @@ export async function playEscape({ seed, pace = 'sprint', luck = 'seeded', creat
       throw new Fatal('stuck-plan', `no next step before the call (phase ${s.phase}, fuses left ${left}, generator ${hours} h, carrying ${kindsCarried()})`);
     }
     // The call is made.
-    if (s.generator.running && !['landed', 'circling'].includes(s.helicopter.status)) return { name: 'switch the generator off', expect: /stop.*generator/i, run: stopRelay };
+    if (s.generator.running && !['landed', 'circling'].includes(s.helicopter.status)) return { name: 'switch the generator off', expect: /radio called/i, run: stopRelay };
     if (s.helicopter.status === 'gone') throw new Fatal('helicopter-gone', `the helicopter left (${eventLog.filter(e => e.type === 'helicopter-left').map(e => e.reason)}) and the call has to be made again`);
     const carriedPad = ['bulbs', 'cable', 'jerry'].some(k => O.carries(s, me, k));
     const lacking = padParts();
@@ -768,7 +782,7 @@ export async function playEscape({ seed, pace = 'sprint', luck = 'seeded', creat
   };
   try {
     if (objectives.stats().hooksMissing.length) issue('hooks-missing', `the runtime lacked hooks: ${objectives.stats().hooksMissing.join(', ')}`);
-    checkHud(/backpack/i, 'at the start of the run');
+    checkHud(/choose your escape/i, 'at the start of the run');
     const progress = new Map();
     for (let n = 1; n <= 160; n++) {
       step = { n, name: 'deciding' };

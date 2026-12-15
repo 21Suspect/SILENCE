@@ -1,3 +1,4 @@
+import { foliageBuffer, FOLIAGE_TAKES } from './creature-foliage';
 import { creatureTexture, type Texture } from './creature-textures';
 
 /** Short impacts in the field. Each surface rings in several damped modes after a
@@ -74,12 +75,13 @@ export function prepareImpacts(c: AudioContext) {
   if (typeof requestIdleCallback !== 'function') return;
   const todo = Object.keys(materials) as Impact[];
   const sounds:Texture[] = ['rasp','crush','pour'];
-  let next = 0;
+  let next = 0, leaves = 0;
   function prepare() {
     if (c.state === 'closed') return;
     if (todo.length) impactBuffer(c,todo.shift()!);
-    else { creatureTexture(c,sounds[next%3],Math.floor(next/3)); next++; }
-    if (todo.length || next < 9) job = requestIdleCallback(prepare);
+    else if (next < 9) { creatureTexture(c,sounds[next%3],Math.floor(next/3)); next++; }
+    else foliageBuffer(c,leaves++);
+    if (leaves < FOLIAGE_TAKES) job = requestIdleCallback(prepare);
   }
   let job = requestIdleCallback(prepare);
   return () => cancelIdleCallback(job);

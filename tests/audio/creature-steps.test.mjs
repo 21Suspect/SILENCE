@@ -107,3 +107,12 @@ test('heard further off, a footfall loses its top: the air cut closes from 18 kH
   const at = d => footfallPlan({ surface: 'road', speed: 4, leg: 0, distance: d }, () => .5).distanceCut;
   assert.ok(at(0) > 17000 && at(30) < at(5) && at(59) < 2600);
 });
+
+test('on rock one pair carries the weight while all eight claws remain audible',()=>{
+  const legs=surface=>Array.from({length:8},(_,leg)=>footfallPlan({surface,speed:5,leg,distance:11},createRandom(1)));
+  const rock=legs('rock'), heavy=rock.filter(p=>p.thump.gain===Math.max(...rock.map(r=>r.thump.gain)));
+  assert.equal(heavy.length,2);
+  assert.ok(rock.every(p=>p.tip.gain===rock[0].tip.gain && p.tip.gain>0));
+  assert.ok(rock[0].thump.gain<heavy[0].thump.gain*.5);
+  for(const surface of ['earth','stone'])assert.equal(new Set(legs(surface).map(p=>p.thump.gain)).size,1);
+});

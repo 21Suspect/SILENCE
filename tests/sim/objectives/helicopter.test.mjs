@@ -141,10 +141,10 @@ test('the call schedules the helicopter for the next dawn', () => {
 
 test('day five accepts the last inbound flight, but the radio cannot schedule the sixth dawn', async()=>{
   const { RUN } = await import('../../../game/sim/run/run.ts');
-  const { notebook, routeProgress } = await import('../../../game/sim/objectives/guide.ts');
+  const { pickupAlert, planStatus, routeProgress } = await import('../../../game/sim/objectives/guide.ts');
   const { radioPrompt } = await import('../../../game/sim/objectives/objective-text.ts');
   const last = 24 * (RUN.days - 1) + RUN.dawnHour;
-  const read = state => notebook({ state, route:'helicopter', me, torch:true, briefed:true });
+  const read = state => pickupAlert(state, 5, true) ?? planStatus(state, 'helicopter');
   const onTime = callAt(last - 1/60);
   assert.equal(onTime.helicopter.arrives,last);
   const landed=run(padReady(onTime),lights,t(last));
@@ -152,11 +152,12 @@ test('day five accepts the last inbound flight, but the radio cannot schedule th
   assert.match(read(landed).title,/Board the helicopter/);
   assert.equal(run(landed,{type:'board',player:you}).phase,'escaped');
   const hovering=run(onTime,t(last));
-  assert.match(read(hovering).title,/pad lights/);
+  assert.match(read(hovering).title,/circling/);
+  assert.match(read(hovering).detail,/Pad needs repairs/);
   const missed=run(hovering,t(last+HELI_CIRCLE_HOURS+.01));
   assert.equal(missed.helicopter.status,'gone');
   assert.match(read(missed).title,/No more rescue/);
-  assert.match(routeProgress(missed,me,'helicopter').join(' '),/boat or the mine/);
+  assert.match(routeProgress(missed,me,'helicopter')[0].state,/boat or the mine/);
   const powered=run(missed,{ type:'pull-start',player:me,roll:0 });
   assert.equal(powered.phase,'powered');
   assert.match(radioPrompt(powered),/boat or the mine/);

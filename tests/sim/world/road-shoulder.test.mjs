@@ -14,7 +14,7 @@ const grade = (x, z) => Math.hypot(heightAt(x + .35, z) - heightAt(x - .35, z), 
 test('skipping the edge noise of distant pads preserves the exact terrain vertices', () => {
   // A transect across the relay site and the shoulder, then either side of the pad rejection radius.
   for (const [x, z, y] of [[-154, -128, 13.825910568237305], [-173, -130, 13.634958267211914], [-144, -112, 11.679121017456055],
-    [-159, -111, 11.326620101928711], [-205, -128, 8.929631233215332], [-206, -128, 8.577696800231934]]) {
+    [-159, -111, 11.327971458435059], [-205, -128, 8.929631233215332], [-206, -128, 8.577696800231934]]) {
     assert.equal(Math.fround(rawHeight(x, z)), y);
   }
 });
@@ -48,18 +48,22 @@ test('where a cutting becomes an embankment the soft shoulder stays continuous',
   }
 });
 
-test('the loop above the tributary is walkable back uphill as well as downhill', () => {
+test('the entire hiking loop is walkable back uphill as well as downhill', () => {
   const empty = createCollisionWorld();
-  const line = TRAIL_LINES[LOOP_INDEX].filter(([x, z]) => Math.hypot(x - 148.46, z + 189.46) < 7).reverse();
-  assert.ok(line.length >= 5);
-  const [x0, z0] = line[0];
-  let p = { x: x0, z: z0, y: heightAt(x0, z0) };
-  for (const [x, z] of line.slice(1)) {
-    for (let frame = 0; frame < 200; frame++) {
-      const dx = x - p.x, dz = z - p.z, d = Math.hypot(dx, dz);
-      if (d < .4) break;
-      p = moveCharacter(p, .03 * dx / d, .03 * dz / d, 1.8, heightAt, empty);
+  // The inlet now covers the old bank. Follow the generated circuit in both
+  // directions so shifting a bend or a crossing cannot retire this check.
+  const loop = TRAIL_LINES[LOOP_INDEX];
+  assert.ok(loop.length > 500);
+  for (const line of [loop, [...loop].reverse()]) {
+    const [x0, z0] = line[0];
+    let p = { x: x0, z: z0, y: heightAt(x0, z0) };
+    for (const [x, z] of line.slice(1)) {
+      for (let frame = 0; frame < 200; frame++) {
+        const dx = x - p.x, dz = z - p.z, d = Math.hypot(dx, dz);
+        if (d < .4) break;
+        p = moveCharacter(p, .03 * dx / d, .03 * dz / d, 1.8, heightAt, empty);
+      }
+      assert.ok(Math.hypot(x - p.x, z - p.z) < .4, `stopped on the loop at ${p.x},${p.z}`);
     }
-    assert.ok(Math.hypot(x - p.x, z - p.z) < .4, `stopped on the bank at ${p.x},${p.z}`);
   }
 });

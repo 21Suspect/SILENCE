@@ -7,12 +7,12 @@ import '../../helpers/register-ts-hooks.mjs';
 // The rebuilt world only exists behind ?world-v2; game modules read the flag when they load, so it is set before the first import.
 globalThis.location = { search: `?world-v2${process.env.WORLD_SEED ? `&seed=${process.env.WORLD_SEED}` : ''}` };
 const { heightAt, pathX, pathDistance, pathWidth, roadZ, riverX, riverPresence, biomeAt, vegetationExclusion, WORLD_RADIUS } = await import('../../../game/sim/world/world.ts');
-const { POI_PLACEMENTS, SCATTER_PLACEMENTS, TRAILS, TRAIL_LINES, TRAIL_META, LOOP_INDEX, FORDS, JUNCTIONS, MAIN_TRAIL_BOUNDS, ROAD_ENDS, placeLocal } = await import('../../../game/sim/world/world-layout.ts');
-const { roadArc, roadXAtArc } = await import('../../../game/sim/world/road-geometry.ts');
+const { POI_PLACEMENTS, SCATTER_PLACEMENTS, TRAILS, TRAIL_LINES, TRAIL_META, LOOP_INDEX, FORDS, JUNCTIONS, MAIN_TRAIL_BOUNDS, ROAD_ENDS, roadLine, placeLocal } = await import('../../../game/sim/world/world-layout.ts');
 const { coastDistance, lakeDistance, mountainFoot, beachWidth } = await import('../../../game/sim/world/coastal-geography.ts');
 const { landSlope } = await import('../../../game/sim/world/world-landform.ts');
 const { ROAD } = await import('../../../game/sim/world/road-profile.ts');
 const { createPois, seatPlacement, worldColliders, footprintOf, placePoint } = await import('../../../game/render/props/pois.ts');
+const { runPlacements } = await import('../../../game/render/props/run-sites.ts');
 const { naturalLayout } = await import('../../../game/sim/world/placement.ts');
 const { createCollisionWorld, moveCharacter, solidContact } = await import('../../../game/sim/world/collision.ts');
 const assets = (await import('../../../game/data/world-assets.json')).default;
@@ -256,18 +256,43 @@ for (const e of entries) {
 
 
 // 8. nothing stands on the road, and what belongs beside it stands beside it
-// The road is the one thing that runs nearly along z on its mountain legs, so every distance to it is measured across it: the nearest
-// point of the centre line, found by Newton steps (this check does not trust the game's own roadDistance, which it is also testing).
-function roadGapAt(px, pz) {
-  let x = px;
-  for (let k = 0; k < 60; k++) {
-    const z = roadZ(x), m = (roadZ(x + .05) - roadZ(x - .05)) / .1, step = ((x - px) + (z - pz) * m) / (1 + m * m);
-    x -= Math.max(-2, Math.min(2, step)); if (Math.abs(step) < 1e-7) break;
-  }
-  const z = roadZ(x), m = (roadZ(x + .05) - roadZ(x - .05)) / .1;
-  return { gap: Math.hypot(px - x, pz - z), x, z, m, side: Math.sign((pz - z) - m * (px - x)) || 1 };
+// A bend can have several points at the same x. Project onto the entire sampled centre line independently of the
+// game's roadFoot. Bounding boxes skip distant stretches without assuming which leg of a bend is nearest.
+const roadSamples = roadLine(.25), roadBlocks = [];
+const WEST = ROAD_ENDS.find(e => e.side < 0), EAST = ROAD_ENDS.find(e => e.side > 0);
+for (const [q, end] of [[roadSamples[0], WEST], [roadSamples.at(-1), EAST]]) {
+  assert.ok(Math.hypot(q[0] - end.x, q[1] - end.z) < .01, 'the road must reach both portals');
 }
-const EAST = ROAD_ENDS.find(e => e.side > 0), WEST = ROAD_ENDS.find(e => e.side < 0);
+let roadLength = 0;
+for (let i = 1; i < roadSamples.length; i++) {
+  const [x, z] = roadSamples[i - 1], [u, v] = roadSamples[i], dx = u - x, dz = v - z, len = Math.hypot(dx, dz);
+  assert.ok(len <= .26, `gap in the sampled road near ${at(x, z)}`);
+  if (!len) continue;
+  roadLength += len;
+  if (!roadBlocks.length || roadBlocks.at(-1).segments.length === 64) roadBlocks.push({ x0: x, x1: x, z0: z, z1: z, segments: [] });
+  const block = roadBlocks.at(-1);
+  block.x0 = Math.min(block.x0, u); block.x1 = Math.max(block.x1, u);
+  block.z0 = Math.min(block.z0, v); block.z1 = Math.max(block.z1, v);
+  block.segments.push({ x, z, tx: dx / len, tz: dz / len, len });
+}
+function roadGapAt(px, pz) {
+  // Start with a real point on the road so a query on the east leg can immediately skip the west leg.
+  let best = Infinity, foot;
+  for (const { segments } of roadBlocks) {
+    const first = segments[0], d2 = (first.x - px) ** 2 + (first.z - pz) ** 2;
+    if (d2 < best) { best = d2; foot = first; }
+  }
+  for (const block of roadBlocks) {
+    const dx = Math.max(0, block.x0 - px, px - block.x1), dz = Math.max(0, block.z0 - pz, pz - block.z1);
+    if (dx * dx + dz * dz >= best) continue;
+    for (const { x, z, tx, tz, len } of block.segments) {
+      const along = Math.max(0, Math.min(len, (px - x) * tx + (pz - z) * tz));
+      const qx = x + along * tx, qz = z + along * tz, d2 = (px - qx) ** 2 + (pz - qz) ** 2;
+      if (d2 < best) { best = d2; foot = { x: qx, z: qz, tx, tz }; }
+    }
+  }
+  return { x: foot.x, z: foot.z, tx: foot.tx, tz: foot.tz, gap: Math.sqrt(best) };
+}
 /** Things that belong on the carriageway: the bridge that carries it, the tunnel mouths and their rock, the barrier across it. */
 const ON_THE_ROAD = /^(road-bridge|tunnel-|tunnel-rock-|gate-)/;
 const FURNITURE = new Set(['pole', 'roadsign', 'streetlight', 'mailbox']);
@@ -276,7 +301,7 @@ const onRoadCounts = {};
 for (const e of entries) {
   if (ON_THE_ROAD.test(e.p.id)) continue;
   const centre = roadGapAt(e.c[0], e.c[1]);
-  if (centre.x < WEST.x - 2 || centre.x > EAST.x + 2 || centre.gap > e.reach + ROAD.level + FURNITURE_REACH + 6) continue;
+  if (!FURNITURE.has(e.p.asset) && centre.gap > e.reach + ROAD.level + FURNITURE_REACH + 6) continue;
   // The nearest any part of it comes to the centre line: its colliders, or the footprint of its building.
   let nearest = Infinity, nearestAt, what;
   const consider = (px, pz, r, tag) => { const g = roadGapAt(px, pz).gap - r; if (g < nearest) { nearest = g; nearestAt = [px, pz]; what = tag; } };
@@ -291,7 +316,7 @@ for (const e of entries) {
     found(8, `${e.p.id} (${e.p.asset}) at ${at(e.p.x, e.p.z)}: its ${what} at ${at(...nearestAt)} comes within ${m2(nearest)} m of the road's centre line; the shoulder ends at ${m2(ROAD.level)} m, and ${m2(ROAD.level + ROAD_MARGIN)} m is the least allowed`);
   }
   if (FURNITURE.has(e.p.asset)) {
-    const across = centre.gap, yaw = e.p.yaw, fx = Math.sin(yaw), fz = Math.cos(yaw), k = 1 / Math.hypot(1, centre.m), tx = k, tz = centre.m * k;
+    const across = centre.gap, yaw = e.p.yaw, fx = Math.sin(yaw), fz = Math.cos(yaw), { tx, tz } = centre;
     if (across < ROAD.level + .2 || across > ROAD.level + FURNITURE_REACH) found(8, `${e.p.id} (${e.p.asset}) at ${at(e.p.x, e.p.z)} stands ${m2(across)} m from the centre line: roadside furniture stands between the shoulder (${m2(ROAD.level)} m) and ${FURNITURE_REACH} m beyond it`);
     // A sign, mailbox or lamp faces the road; the power line runs along it.
     const toRoad = [(centre.x - e.p.x), (centre.z - e.p.z)], tl = Math.hypot(...toRoad) || 1;
@@ -303,21 +328,26 @@ NOTES.push(`placements on the road, by asset: ${JSON.stringify(onRoadCounts)}`);
 // Plants, sampled as the plant code samples: ground cover grows where exclusion is at most .91, tussocks .7, ferns .48, trees .42. Nothing may grow on the carriageway,
 // along the whole road, mountain legs included, and no trunk may stand on it.
 {
-  let arc = 0, last = WEST.x, clear = 0; const bad = [];
-  for (let x = WEST.x + 4; x <= EAST.x - 1; x += .25) {
-    arc += Math.hypot(.25, roadZ(x) - roadZ(x - .25));
-    if (arc < 1.5) continue; arc = 0;
-    const z = roadZ(x), m = (roadZ(x + .25) - roadZ(x - .25)) / .5, k = 1 / Math.hypot(1, m), nx = -m * k, nz = k;
-    for (let d = -ROAD.half; d <= ROAD.half + 1e-9; d += .5) { const e = vegetationExclusion(x + d * nx, z + d * nz); clear++; if (e < .91) bad.push(`(${(x + d * nx).toFixed(1)}, ${(z + d * nz).toFixed(1)}) exclusion ${e.toFixed(2)}`); }
+  let clear = 0; const bad = [];
+  // Six quarter-metre samples per check. Include both ends even when the last interval is short.
+  const last = roadSamples.length - 1;
+  for (let i = 0; i < last + 6; i += 6) {
+    const k = Math.min(i, last), [x, z] = roadSamples[k];
+    const [ax, az] = roadSamples[Math.max(0, k - 1)], [bx, bz] = roadSamples[Math.min(last, k + 1)];
+    const len = Math.hypot(bx - ax, bz - az), nx = (az - bz) / len, nz = (bx - ax) / len;
+    assert.ok(len > 0, `missing road tangent near ${at(x, z)}`);
+    for (let d = -ROAD.half; d <= ROAD.half + 1e-9; d += .5) { const e = vegetationExclusion(x + d * nx, z + d * nz); clear++; if (!(e >= .91)) bad.push(`(${(x + d * nx).toFixed(1)}, ${(z + d * nz).toFixed(1)}) exclusion ${e.toFixed(2)}`); }
   }
   if (bad.length) found(8, `ground cover, tussocks and ferns may grow on the carriageway at ${bad.length} of ${clear} sampled points, for example ${bad.slice(0, 4).join('; ')}`);
-  let trunks = 0, onRoad = []; arc = 0;
-  for (let x = WEST.x + 4; x <= EAST.x - 1; x += .5) {
-    arc += Math.hypot(.5, roadZ(x) - roadZ(x - .5)); if (arc < 12) continue; arc = 0;
-    for (const t of treesNear(x, roadZ(x), 13)) { trunks++; const g = roadGapAt(t.x, t.z).gap - treeRadius(t); if (g < ROAD.half) onRoad.push(`a trunk at ${at(t.x, t.z)} (radius ${m2(treeRadius(t))} m) is ${m2(g)} m from the centre line`); }
+  const trunks = new Set(), onRoad = [];
+  for (const [x, z] of roadLine(12)) for (const t of treesNear(x, z, 13)) {
+    if (trunks.has(t)) continue;
+    trunks.add(t);
+    const g = roadGapAt(t.x, t.z).gap - treeRadius(t);
+    if (g < ROAD.half) onRoad.push(`a trunk at ${at(t.x, t.z)} (radius ${m2(treeRadius(t))} m) is ${m2(g)} m from the centre line`);
   }
   if (onRoad.length) found(8, `${onRoad.length} tree trunks stand on the carriageway, for example ${[...new Set(onRoad)].slice(0, 3).join('; ')}`);
-  NOTES.push(`plants: ${clear} points of the carriageway sampled and ${trunks} trunks looked at along ${(roadZ(0) * 0 + Math.abs(EAST.x - WEST.x)).toFixed(0)} m of x`);
+  NOTES.push(`plants: ${clear} points of the carriageway sampled and ${trunks.size} trunks looked at along ${roadLength.toFixed(0)} m of road`);
 }
 
 // 9. trails stay on the green: no sample of any footpath (the loop, cross paths, links, spurs, ford approaches) on the sand or the lake's edge
@@ -357,8 +387,7 @@ for (const e of entries) {
 
 // 3. the path network: every line has both ends on something walked, the loop closes, every place is on it, and nothing is far from it
 const bridgeEnds = [[riverX(-35) - 12, -35], [riverX(-35) + 12, -35]]; // the footbridge spans riverX(-35) +/- 12 at z = -35 (game/render/world/terrain.ts)
-const roadPts = [], trailPts = [];
-for (let a = roadArc(WEST.x); a <= roadArc(EAST.x); a += 2) { const x = roadXAtArc(a); roadPts.push([x, roadZ(x)]); }
+const roadPts = roadLine(2), trailPts = [];
 for (let z = MAIN_TRAIL_BOUNDS.south; z <= MAIN_TRAIL_BOUNDS.north; z += 2) trailPts.push([pathX(z), z]);
 const doorsOf = POI_PLACEMENTS.filter(p => p.entrance).map(p => ({ id: p.id, at: placeLocal(p, p.entrance[0], p.entrance[1]) }));
 const nearPoint = (q, pts, r) => pts.some(v => Math.hypot(v[0] - q[0], v[1] - q[1]) <= r);
@@ -421,7 +450,8 @@ FORDS.forEach((f, n) => { if (SCATTER_PLACEMENTS.filter(p => p.id.startsWith(`fo
 const ENGINE = { height: 1.69, accel: 6, decel: 10, yDamp: 18 };
 // Every trail starts on the main trail or the road, so those are walked end to end as well (4 m between points, like the trails).
 const along = (n, f, from=-400, to=400) => Array.from({ length: n + 1 }, (_, i) => f(from + i * (to-from) / n));
-const roadWalk = []; for (let a = roadArc(WEST.x) + 30; a <= roadArc(EAST.x) - 30; a += 4) { const x = roadXAtArc(a); roadWalk.push([x, roadZ(x)]); }
+// Each locked gate stands 12 m from its portal. Walk to within 3 m of it on either end.
+const roadWalk = roadLine(4, 15);
 // Every line is walked end to end, the loop included. The audit's moveCharacter has no water in it: wading a ford is slower in the game
 // (see waterDepthAt) and that is allowed there, and only there; everywhere else 1.8 m/s must be enough.
 const ROUTES = [...TRAIL_LINES.map((line, i) => ({ line, name: lineName(i), index: i })),
@@ -429,7 +459,10 @@ const ROUTES = [...TRAIL_LINES.map((line, i) => ({ line, name: lineName(i), inde
   // Returning to the boat climbs the opposite grades. Metre spacing keeps the walk on the actual line at the pump junction.
   { line: along(Math.ceil(MAIN_TRAIL_BOUNDS.north-MAIN_TRAIL_BOUNDS.south), z => [pathX(z), z],MAIN_TRAIL_BOUNDS.north,MAIN_TRAIL_BOUNDS.south), name: 'the main trail back to the beach', extra: true }];
 const solids = createCollisionWorld(), labels = new Map(), treeColliders = [], allProps = [];
-for (const e of entries) for (const [i, c] of e.colliders.entries()) { labels.set(c, `${e.p.id} ${c.tag ?? `collider ${i}`}`); allProps.push(c); }
+// The generator and cabin notice board are added at run time, after trail
+// routing. Include them in the walk just as they are in a live game.
+const fixtures = runPlacements().map(p => entryOf(p, false));
+for (const e of [...entries, ...fixtures]) for (const [i, c] of e.colliders.entries()) { labels.set(c, `${e.p.id} ${c.tag ?? `collider ${i}`}`); allProps.push(c); }
 {
   const cells = new Set();
   for (const { line } of ROUTES) for (const [x, z] of line) for (let dz = -1; dz <= 1; dz++) for (let dx = -1; dx <= 1; dx++) cells.add(`${Math.floor(x / 32) + dx},${Math.floor(z / 32) + dz}`);

@@ -15,8 +15,8 @@ game/                 all game code
                       per-device policies (device.ts), launch and frame pacing (frame-limit.ts), co-op transport (coop.ts)
                       and the bridges from messages to game state (party-game.ts and field-rescue.ts)
   sim/                rules and simulation in plain TypeScript: no three.js, no DOM
-    creature/         the Listener's mind: brain (behaviours, CREATURE_TUNING), navigation, sighting, the scripted opening
-                      (director), visibility, surface climbing, articulation
+    creature/         the Listener's mind: brain (behaviours, CREATURE_TUNING), navigation, sighting, the den descent, first crossing,
+                      visibility, surface climbing, articulation and developer encounter scripts
     player/           stamina, ladders, bicycle, breathing, pebbles, capture timing
     run/              day and dawn rules, noise history, seeded gear and salvage, party validation, first aid and rescue
     world/            heights and geography (world.ts), noise, landform, coast, seeded layout of POIs (world-layout.ts),
@@ -84,6 +84,11 @@ importing a tile, mountain or plant handler. It drains requests made during impo
 local. A missing packet or mismatched seed causes the normal deterministic rebuild. Use `?perf-off=sharedLayout`
 to measure the cost of rebuilding in each worker.
 
+The two ends of the road turn back into the mountain range. `sim/world/road-plan.ts` gives the curve a
+parameter that keeps increasing along each arm even when its east–west direction reverses. `road-grade.ts`
+checks the slope and the rock behind each candidate tunnel. Use `roadLine()` to trace the whole road,
+including both approaches. A lookup by world x alone is ambiguous on the bends.
+
 The three models listed in `game/data/compact-models.json` have a second, losslessly compressed form.
 `tools/assets/compact-models.mjs` serves it in development and emits it during a build. The preloads and
 the renderer share `core/model-url.ts` so they agree on the file to fetch. The loader falls back to the original
@@ -101,13 +106,28 @@ The clock waits for entry. A local plan is advisory. Every station reads the sam
 order. Interaction progress belongs to the player looking at the station. Releasing, looking away or losing reach
 cancels it. Only a completed action reaches the reducer. The first accepted escape sets the ending for everyone.
 
-The player sees `notebook()` in `sim/objectives/guide.ts`. It reads needs and progress without querying the locations
-of supplies. The developer walker can look up real interaction targets separately. `sim/run/field-cases.ts` defines
+Each player starts without a selected escape. The map and board share a local choice. `planStatus()` in
+`sim/objectives/guide.ts` reports the standing goal, and `routeProgress()` records finds and repairs.
+`pickupAlert()` briefly takes over the corner near a live helicopter pickup. The developer walker uses
+`goal()` separately to look up real interaction targets. `sim/run/field-cases.ts` defines
 the tool cases and their slips. `salvage.ts` deals four repairs among them. Searching changes shared state, enables
 the pickup and makes a pencil mark on the sheet. Until then the lid, prompt and glint hide what is inside.
 Each work order refers to a crew with multiple sites. Loose gear earns a local pencil mark after a hiker
 looks directly at its pickup prompt for 320 ms. Taking the part clears it. Dropped parts get their own square.
 The [survey tools](docs/island-survey.md) can draw a solution for design review outside the game.
+
+The first afternoon starts at 13:00. `runClockRate()` advances it at 2.5× until 16:30 while machines and starter
+timers are idle. Night begins at 19:00. `sim/creature/lair-warning.ts` limits daytime replies after the seeded
+grace period. The noise log still records the places worth visiting at dusk.
+
+`sim/world/lair.ts` picks the rock face, cuts the chamber and keeps the entrance inaccessible to hikers.
+`render/world/lair.ts` builds the vault with the mountain's rock textures. `sim/creature/den-crawl.ts` gives the
+host a path down the cliff. The rig plants its feet on the terrain, then ordinary navigation takes over.
+The supply cache in `world-layout.ts` stays with the reachable landmarks.
+
+`sim/world/pebble-sites.ts` scatters loose pebbles. The host tracks claimed sites and three pocket slots per
+hiker separately from the backpack. Guests send the site ID at pickup, throw and impact. One accepted throw
+can produce one distraction at the contact point. Dawn clears projectiles and preserves the pockets.
 
 The relay assigns a random room code, validates membership and forwards guest messages to the host. A guest simulates
 movement locally and sends poses, sound, marks, door requests and actions. The host checks identifiers, prompt distance

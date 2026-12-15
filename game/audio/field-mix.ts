@@ -2,7 +2,7 @@
  * building a pair of diffuse early reflections brings footsteps and metalwork into the room. */
 export type MixFrame = {
   indoors?: boolean; pressure?: number; blackout?: number; tunnel?: number; shore?: number;
-  darkness: number; held?: boolean; warning?: boolean; impact?: boolean;
+  darkness: number; hush?: number; alpine?: number; held?: boolean; warning?: boolean; impact?: boolean;
 };
 
 const clamp = (x: number) => Math.max(0, Math.min(1, x));
@@ -10,6 +10,9 @@ export function fieldLevels(f: MixFrame) {
   const close = clamp(f.pressure ?? 0), dark = clamp(f.blackout ?? 0);
   const tunnel = clamp(f.tunnel??0), shore = clamp(f.shore??0);
   const attention = f.warning ? 1 : Math.max(close, f.held ? .56 : 0);
+  // At 25–30 m the encounter supplies a hush of .36–.54. Both the dawn
+  // chorus and the wind recording carry whistles over the animal's clicks.
+  const birds = (1-clamp(f.hush??0))**3;
   const air = f.impact ? 690 : f.indoors ? 1760 : f.held ? 5300 : 17500 - 5500 * attention;
   return {
     // All sound falls away with the picture. The card is quiet for real.
@@ -20,8 +23,9 @@ export function fieldLevels(f: MixFrame) {
     machinery: f.impact ? .16 : f.warning ? .43 : 1 - close*.23,
     airHz: air/(1+tunnel*(air/438-1)),
     // The wind recording has birds above the trees. Leave only the low wash at night.
-    windHz: 12000 * (1 - clamp(f.darkness * 1.5)) ** 2 * (1-.89*shore) + 890,
-    birdsDb: -5.7 - 14*shore - 8*tunnel,
+    windHz: 12000 * (1 - clamp(f.darkness * 1.5)) ** 2 * (1-.89*shore) * birds**2 + 890,
+    birdsDb: -5.7 - 14*shore - 8*tunnel - 13*(1-birds),
+    insectsDb: -4.5*clamp(f.alpine??0),
     reflections: Math.max(f.indoors ? .155 : .024,.241*tunnel),
   };
 }
@@ -58,6 +62,11 @@ export function createFieldMix(c: BaseAudioContext, master: GainNode, compressor
   // Tame the piercing band while preserving the insects and co-op movement cues.
   birds.type = 'highshelf'; birds.frequency.value = 2300; birds.gain.value = -5.7;
   birds.connect(air);
+  // One persistent 4.6 kHz call carries up the bare slope. Pull that band
+  // back without muffling a hiss, the mountain wind or the den's echo.
+  const insects=c.createBiquadFilter();
+  insects.type='peaking'; insects.frequency.value=4600; insects.Q.value=1.5;
+  insects.connect(air);
   const machinery = c.createGain();
   machinery.connect(ambience);
 
@@ -73,7 +82,7 @@ export function createFieldMix(c: BaseAudioContext, master: GainNode, compressor
 
   let updateAt = -1, dark = -1;
   return {
-    outside: air, wind, birds, machinery,
+    outside: air, wind, birds, insects, machinery,
     update(now: number, f: MixFrame) {
       // A hard visual cut needs an immediate response. Other changes can glide between samples.
       const next = clamp(f.blackout ?? 0);
@@ -87,6 +96,7 @@ export function createFieldMix(c: BaseAudioContext, master: GainNode, compressor
       air.frequency.setTargetAtTime(levels.airHz, now, .17);
       wind.frequency.setTargetAtTime(levels.windHz, now, .9);
       birds.gain.setTargetAtTime(levels.birdsDb, now, .22);
+      insects.gain.setTargetAtTime(levels.insectsDb, now, .42);
       environment.gain.setTargetAtTime(levels.outside, now, fall);
       machinery.gain.setTargetAtTime(levels.machinery, now, f.warning ? .024 : .27);
       wet.gain.setTargetAtTime(levels.reflections, now, .16);

@@ -85,6 +85,14 @@ export function classifyDevice(input: DeviceInput): Device {
   };
 }
 
+/** On Apple Metal the multisampled scene and its depth resolve cost about
+ * 4 ms on a 1080p forest walk. Retain the final edge and sharpening pass.
+ * A custom AA choice always takes precedence over a preset. */
+export function presetAA(device: Device, quality: 'low' | 'medium' | 'high') {
+  if (device.vendor === 'apple' && device.api === 'metal') return 1;
+  return quality === 'high' ? 4 : quality === 'medium' ? 2 : 1;
+}
+
 /** A one-line description: "Windows, NVIDIA GeForce RTX 5070 Ti (0x00002C05), Direct3D 11". */
 export function describeDevice(d: Device) {
   const os = { mac: 'macOS', windows: 'Windows', linux: 'Linux', ios: 'iOS', android: 'Android', other: 'Unknown OS' }[d.os];

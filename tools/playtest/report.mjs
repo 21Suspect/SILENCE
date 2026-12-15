@@ -4,7 +4,7 @@
  * roam, the stun's three phases the right length. Per play style it reports when things happen and how often.
  *
  * The game no longer plays the scripted opening (a glimpse by 3:00, the tree by 6:00, no grab before it ends): the run starts
- * at 07:00 with the Listener asleep in its lair, so those guarantees describe a creature that no longer exists. They are still judged for
+ * at 13:00 with the Listener asleep in its lair, so those guarantees describe a creature that no longer exists. They are still judged for
  * a log made with the opening on (log.openingScripted), and skipped for the rest. Being taken is no longer a death with three lives:
  * it ends the night (you wake at dawn with everything), so the per-style bands are on how many nights end in a catch.
  */

@@ -94,14 +94,18 @@ test('weather shortens the reach of a running source like any other noise', () =
   assert.equal(heard.behaviour, 'run', 'heard at 60 m in rain');
 });
 
-test('asleep by day, a running generator within reach wakes it: it is very loud', () => {
+test('a generator running through dusk gets a single warning and can draw the hunt only after dark', () => {
   const w = world({ hours: 12, at: { x: 0, z: 0, yaw: 0 } });
   w.run(2);
   assert.equal(w.brain.behaviour, 'asleep');
   w.brain.source('generator', GEN);
-  const r = w.run(5);
-  assert.ok(r.events.some(e => e.type === 'wake'));
-  assert.equal(w.brain.behaviour, 'run');
+  const r = w.run(150, {dt:.1});
+  assert.equal(count(r.events,'wake'),0);
+  assert.equal(count(r.events,'call'),1);
+  assert.equal(w.brain.behaviour,'asleep');
+  const night = w.run(.5, {hours:19});
+  assert.equal(count(night.events,'wake'),1);
+  assert.equal(w.brain.behaviour,'run');
 });
 
 test('a creature led off by a one-off noise is called back by a source still in reach, every sourceRetake seconds; one out of reach is not', () => {

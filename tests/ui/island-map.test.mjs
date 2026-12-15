@@ -91,3 +91,16 @@ for (const [W, H, strip] of [[1075, 756, 236], [795, 504, 236], [1024, 1024, 0]]
     }
   });
 }
+
+const { sheetBox } = await import('../../game/ui/island-map.ts');
+
+test('the chart fits beside the notes in landscape and above them in portrait', () => {
+  for (const [width, height] of [[320,568],[390,844],[844,390],[568,320],[640,480],[1024,768],[1280,720],[1440,900],[1920,1080],[2560,1440]]) {
+    const {w,h,notes,bar,height:total,stacked} = sheetBox(width,height);
+    assert.ok(w + (stacked ? 0 : notes) <= width && total <= height);
+    assert.equal(stacked, height > width);
+    assert.ok(h + bar <= total && (!stacked || total - h - bar > 190));
+    assert.ok(Math.abs(w/h - 1.12) < .01, 'the sheet never stretches the island');
+    if (width >= 1280) assert.ok(w >= 700 && h >= 630);
+  }
+});

@@ -1,4 +1,4 @@
-import { POI_PLACEMENTS, LANDING_PAD, placeLocal } from '../../sim/world/world-layout';
+import { POI_PLACEMENTS, LANDING_PAD, placeLocal, SITE_OFFSETS } from '../../sim/world/world-layout';
 import type { Placement, PoiAsset } from './pois';
 import { seatPlacement } from './pois';
 import worldAssets from '../../data/world-assets.json';
@@ -20,8 +20,6 @@ const find = (id: string) => POI_PLACEMENTS.find(p => p.id === id);
 /** The pad's own frame: the pad-local point as a world x/z. */
 export const padPoint = (lx: number, lz: number) => placeLocal(LANDING_PAD, lx, lz);
 
-/** The generator's place in the pad's frame, and the junction box (hook `cable_in`) it feeds, as a model-local point of the pad. */
-const GENERATOR_AT: readonly [number, number] = [10.2, 3.4];
 /**
  * Where the pad's cable leaves the generator, in its own frame: its output socket (hook cable_out, on the control panel's +x end),
  * or the old fixed point off its +x end for a model without one.
@@ -37,21 +35,21 @@ export function chestDef(): { asset: string; def: PoiAsset } | undefined {
 
 export function runPlacements(): Placement[] {
   const out: Placement[] = [];
-  const [gx, gz] = padPoint(GENERATOR_AT[0], GENERATOR_AT[1]);
+  const [gx, gz] = padPoint(...SITE_OFFSETS.generator);
   const hook = assets.helipad?.hooks?.cable_in;
   if (hook) {
     const [bx, bz] = padPoint(hook[0], hook[2]);
     // Its local +x turns to the junction box: placeLocal sends local +x to world (cos yaw, -sin yaw).
     out.push({ id: PAD_GENERATOR_ID, asset: 'generator', x: gx, z: gz, yaw: Math.atan2(-(bz - gz), bx - gx), footprint: { cx: 0, cz: 0, hx: 1.15, hz: .55 } });
   }
-  const [cx, cz] = padPoint(9.2, -3.6);
+  const [cx, cz] = padPoint(...SITE_OFFSETS.padCrate);
   out.push({ id: PAD_CRATE_ID, asset: 'crate', x: cx, z: cz, yaw: LANDING_PAD.yaw + .35 });
   const hut = find('relay-hut');
   if (hut) { const [x, z] = placeLocal(hut, -3.5, .6); out.push({ id: RELAY_CRATE_ID, asset: 'crate', x, z, yaw: hut.yaw + Math.PI / 2 }); }
   const cabin = find('cabin');
   if (cabin) {
     // Beside the door's left, off the porch: the board is 2.5 m across and faces out from the cabin's front.
-    const [x, z] = placeLocal(cabin, -5.7, 4.6);
+    const [x, z] = placeLocal(cabin, ...SITE_OFFSETS.cabinBoard);
     out.push({ id: CABIN_BOARD_ID, asset: 'noticeboard', x, z, yaw: cabin.yaw, footprint: { cx: 0, cz: 0, hx: 1.5, hz: .35 } });
   }
   return out;

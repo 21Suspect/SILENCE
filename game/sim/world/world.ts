@@ -7,15 +7,16 @@ export const TERRAIN_CHUNK = 32;
 export const TERRAIN_SEGMENTS = 48;
 export const TERRAIN_STEP = TERRAIN_CHUNK / TERRAIN_SEGMENTS;
 
-import { hash, smooth, noise, fbm, pathX, riverX, roadZ, roadFoot, ROAD_NORM, warped, rockMask, COURSE, RIVER_BASE, ROAD_BASE, waterHeightAt, channelOffset, channelShape, channelBranch, courseGLSL, type RoadFoot } from './world-noise';
+import { OUTLET_Z, hash, smooth, noise, fbm, pathX, riverX, roadZ, roadFoot, roadLowerBound, warped, rockMask, COURSE, RIVER_BASE, ROAD_BASE, waterHeightAt, channelOffset, channelShape, channelBranch, courseGLSL, type RoadFoot } from './world-noise';
 import { roadGradeAt } from './road-grade';
 import { roadGap } from './road-geometry';
 import { landform } from './world-landform';
+import { lairExclusion, lairGround } from './lair';
 import { mountainCrest } from './mountain-crest';
 import { WORLD_V2 } from './world-flags';
 import { broadWaterLevelAt, mouthRound, coastDistance, coastZ, lakeDistance, lakeOutline, LAKE_CENTER, beachWidth, coastalGLSL } from './coastal-geography';
 import { ROAD } from './road-profile';
-import { GROUND_PADS, POI_PLACEMENTS, ROAD_ENDS, SCATTER_PLACEMENTS, TRAIL_LINES, MAIN_TRAIL_BOUNDS, FORDS, placeLocal } from './world-layout';
+import { ROAD_CROSSING, BRIDGE_HALF_SPAN, GROUND_PADS, POI_PLACEMENTS, ROAD_ENDS, SCATTER_PLACEMENTS, TRAIL_LINES, MAIN_TRAIL_BOUNDS, FORDS, placeLocal } from './world-layout';
 import { caseSite } from '../run/field-cases';
 import { FITTINGS } from './field-sites';
 export { hash, smooth, noise, pathX, riverX, roadZ, channelOffset };
@@ -28,32 +29,40 @@ export const pathDistance=(x:number,z:number)=>Math.abs(x-pathX(z))/Math.sqrt(1+
 export { waterHeightAt };
 export const waterGradeAt=(z:number)=>{
   if(!WORLD_V2)return .0075+(.4/110)*Math.cos((z+35)/110);
-  if(z < -300)return 0;
-  if(z < -45){const t=(z+300)/255;return 5.8*6*t*(1-t)/255;}
+  if(z < OUTLET_Z)return 0;
+  if(z < -45){const length=-45-OUTLET_Z,t=(z-OUTLET_Z)/length;return 5.8*6*t*(1-t)/length;}
   if(z<=245)return 0;
   let grade=.018+.001*(z-245);
   for(const [a,b,h] of [[310, 319, 2.4], [356, 364, 3.2], [403, 411, 4.5], [451, 458, 6], [500, 508, 9], [546, 558, 12]]){const t=Math.max(0,Math.min(1,(z-a)/(b-a)));grade+=h*6*t*(1-t)/(b-a);}
   return grade;
 };
 export const riverProfileGLSL=WORLD_V2?`
-  float streamHeight(float z){if(z< -45.)return -5.2+5.8*smoothstep(-300.,-45.,z);if(z<=245.)return .6;float d=z-245.;return .6+.0005*d*d+.018*d+2.4*smoothstep(310.,319.,z)+3.2*smoothstep(356.,364.,z)+4.5*smoothstep(403.,411.,z)+6.0*smoothstep(451.,458.,z)+9.0*smoothstep(500.,508.,z)+12.0*smoothstep(546.,558.,z);}
-  float streamGrade(float z){if(z< -300.)return 0.;if(z< -45.){float t=(z+300.)/255.;return 5.8*6.*t*(1.-t)/255.;}if(z<=245.)return 0.;float grade=.018+.001*(z-245.);{float t=clamp((z-310.)/9.,0.,1.);grade+=2.4*6.*t*(1.-t)/9.;}{float t=clamp((z-356.)/8.,0.,1.);grade+=3.2*6.*t*(1.-t)/8.;}{float t=clamp((z-403.)/8.,0.,1.);grade+=4.5*6.*t*(1.-t)/8.;}{float t=clamp((z-451.)/7.,0.,1.);grade+=6.0*6.*t*(1.-t)/7.;}{float t=clamp((z-500.)/8.,0.,1.);grade+=9.0*6.*t*(1.-t)/8.;}{float t=clamp((z-546.)/12.,0.,1.);grade+=12.0*6.*t*(1.-t)/12.;}return grade;}
+  float streamHeight(float z){if(z< -45.)return -5.2+5.8*smoothstep(${OUTLET_Z.toFixed(1)},-45.,z);if(z<=245.)return .6;float d=z-245.;return .6+.0005*d*d+.018*d+2.4*smoothstep(310.,319.,z)+3.2*smoothstep(356.,364.,z)+4.5*smoothstep(403.,411.,z)+6.0*smoothstep(451.,458.,z)+9.0*smoothstep(500.,508.,z)+12.0*smoothstep(546.,558.,z);}
+  float streamGrade(float z){if(z< ${OUTLET_Z.toFixed(1)})return 0.;if(z< -45.){float len=${(-45-OUTLET_Z).toFixed(1)},t=(z - ${OUTLET_Z.toFixed(1)})/len;return 5.8*6.*t*(1.-t)/len;}if(z<=245.)return 0.;float grade=.018+.001*(z-245.);{float t=clamp((z-310.)/9.,0.,1.);grade+=2.4*6.*t*(1.-t)/9.;}{float t=clamp((z-356.)/8.,0.,1.);grade+=3.2*6.*t*(1.-t)/8.;}{float t=clamp((z-403.)/8.,0.,1.);grade+=4.5*6.*t*(1.-t)/8.;}{float t=clamp((z-451.)/7.,0.,1.);grade+=6.0*6.*t*(1.-t)/7.;}{float t=clamp((z-500.)/8.,0.,1.);grade+=9.0*6.*t*(1.-t)/8.;}{float t=clamp((z-546.)/12.,0.,1.);grade+=12.0*6.*t*(1.-t)/12.;}return grade;}
 `:`
   float streamHeight(float z){return -1.17+.0075*(z+35.)+.4*sin((z+35.)/110.);}
   float streamGrade(float z){return .0075+(.4/110.)*cos((z+35.)/110.);}
 `;
 export const riverPresence=(z:number)=>1-smooth(Math.abs(z),RIVER_EXTENT-52,RIVER_EXTENT-8);
 export const trailPresence=(x:number,z:number)=>WORLD_V2? smooth(z,MAIN_TRAIL_BOUNDS.south,MAIN_TRAIL_BOUNDS.south+8)*(1-smooth(z,MAIN_TRAIL_BOUNDS.north-8,MAIN_TRAIL_BOUNDS.north)):1-smooth(Math.hypot(x,z),428,446);
-// The road does not fade out: it runs to a tunnel mouth at each end of the valley and stops there.
-const ROAD_EAST=WORLD_V2?ROAD_ENDS.find(e=>e.side>0)!.x:1e9,ROAD_WEST=WORLD_V2?ROAD_ENDS.find(e=>e.side<0)!.x:-1e9;
-/**
- * Metres from the road's centre line, measured across it (not along z, which on a diagonal stretch is up to 4 times longer). It is
- * the distance to the nearest point of the curve, found by Newton steps (see roadFoot), and the shader measures the same thing.
- * Beyond the verge it only has to be big, so the far field is one cheap evaluation of the centre line.
- */
-const roadFootScratch:RoadFoot={x:0,z:0,m:0,across:0};
-export function roadDistance(x:number,z:number){return roadGap(x,z,24);}
-export const roadPresence=(x:number,z:number)=>WORLD_V2?(1-smooth(x,ROAD_EAST-.5,ROAD_EAST+2.5))*(1-smooth(-x,-ROAD_WEST-.5,-ROAD_WEST+2.5)):trailPresence(x,z);
+// A plane across each portal cuts the asphalt and its banks off at the
+// headwall. An x limit would clip the outside of an inward bend as well.
+const mouths=ROAD_ENDS.map(e=>({x:e.x,z:e.z,tx:Math.sin(e.yaw),tz:Math.cos(e.yaw)}));
+const roadFootScratch:RoadFoot={x:0,z:0,u:0,across:0};
+export function roadDistance(x:number,z:number){
+  if(WORLD_V2&&toMouth(x,z)<0){
+    // End the distant road texture and surface sounds at the same portals.
+    const e=mouths[x>=0?0:1];
+    return Math.hypot(x-e.x,z-e.z);
+  }
+  return roadGap(x,z,24);
+}
+function toMouth(x:number,z:number){
+  const e=mouths[x>=0?0:1];
+  return (x-e.x)*e.tx+(z-e.z)*e.tz;
+}
+export const roadPresence=(x:number,z:number)=>WORLD_V2?smooth(toMouth(x,z),-2.5,.5):trailPresence(x,z);
+const mouthGLSL=mouths.map(e=>`vec4(${e.x.toFixed(5)},${e.z.toFixed(5)},${e.tx.toFixed(8)},${e.tz.toFixed(8)})`);
 // --- rebuilt world: trails, pads and rock, all sampled from the same data everywhere -------------
 const trailCells=new Map<string,number[]>();const trailSegments:number[]=[];
 const trailOwner:[number,number][]=[];
@@ -63,21 +72,23 @@ if(WORLD_V2)for(const [li,line] of TRAIL_LINES.entries())for(let k=0;k<line.leng
     const key=`${cx},${cz}`;let bucket=trailCells.get(key);if(!bucket){bucket=[];trailCells.set(key,bucket);}bucket.push(index);
   }
 }
-let nearestTrailSegment=-1,nearestTrailT=0,junctionSum=0,junctionWeight=0;
+let nearestTrailSegment=-1,nearestTrailT=0,junctionSum=0,junctionWeight=0,otherTrail=Infinity;
 export function trailDistanceV2(x:number,z:number,junction=false){
-  if(junction){junctionSum=0;junctionWeight=0;}
+  if(junction){junctionSum=0;junctionWeight=0;otherTrail=Infinity;}
   const bucket=trailCells.get(`${Math.floor(x/12)},${Math.floor(z/12)}`);if(!bucket)return Infinity;
   let best=Infinity;
   for(const i of bucket){
     const ax=trailSegments[i],az=trailSegments[i+1],dx=trailSegments[i+2]-ax,dz=trailSegments[i+3]-az,t=Math.max(0,Math.min(1,((x-ax)*dx+(z-az)*dz)/(dx*dx+dz*dz)));
     const d=Math.hypot(x-ax-dx*t,z-az-dz*t);
-    if(d<best){best=d;nearestTrailSegment=i/4;nearestTrailT=t;}
-    // At a junction the nearest graded path can change in one step. Blend the overlapping shoulders on the main trail.
+    // Two different lines can cross at different grades. Remember how
+    // close the second one is so we can feather the join on both sides.
     if(junction&&d<5.5){
       trailGrade??=buildTrailGrade();
       const [line,k]=trailOwner[i/4],g=trailGrade[line],w=(5.5-d)**2;
+      if(best<5.5&&trailOwner[nearestTrailSegment][0]!==line)otherTrail=Math.min(otherTrail,Math.max(d,best));
       junctionSum+=w*mix(g[k],g[k+1],t);junctionWeight+=w;
     }
+    if(d<best){best=d;nearestTrailSegment=i/4;nearestTrailT=t;}
   }
   return best;
 }
@@ -88,9 +99,9 @@ function buildTrailGrade(){
     // Where a path meets the road it is graded to the road's own level: the road may stand on an embankment or lie in a cutting.
     const n=line.length,raw=Float32Array.from(line,([x,z])=>{
       const land=landform(x,z,Math.hypot(x,z));
-      if(Math.abs(z-roadZ(x))>26*ROAD_NORM)return land;
+      if(roadLowerBound(x,z)>26)return land;
       const foot=roadFoot(x,z,roadFootScratch),w=(1-smooth(Math.abs(foot.across),ROAD.level+1,26))*roadPresence(x,z);
-      return w>0?mix(land,roadGradeAt(foot.x),w):land;
+      return w>0?mix(land,roadGradeAt(foot.u),w):land;
     });
     let out=raw;
     for(let pass=0;pass<4;pass++){const next=out.slice();for(let i=1;i<n-1;i++)next[i]=(out[i-1]+out[i]*2+out[i+1])/4;out=next;}
@@ -101,7 +112,7 @@ function buildTrailGrade(){
   });
 }
 const PADS=[...GROUND_PADS.map(p=>({x:p.x,z:p.z,radius:p.radius,falloff:p.falloff,rise:0,reach:p.radius+p.falloff,level:p.level as number|undefined,small:true,fixed:p.level!==undefined})),
-  ...POI_PLACEMENTS.filter(p=>p.pad).map(p=>({x:p.x,z:p.z,radius:p.pad!.radius,falloff:p.pad!.falloff,rise:p.pad!.rise??0,reach:p.pad!.radius+p.pad!.falloff,level:undefined as number|undefined,small:false,fixed:p.pad!.fixed??false}))];
+  ...POI_PLACEMENTS.filter(p=>p.pad).map(p=>({x:p.x,z:p.z,radius:p.pad!.radius,falloff:p.pad!.falloff,rise:p.pad!.rise??0,reach:p.pad!.radius+p.pad!.falloff,level:p.pad!.level,small:false,fixed:p.pad!.fixed??false}))];
 const FOOTPRINTS=POI_PLACEMENTS.filter(p=>p.footprint).map(p=>{
   const [x,z]=placeLocal(p,p.footprint!.cx,p.footprint!.cz);
   return {x,z,hx:p.footprint!.hx,hz:p.footprint!.hz,c:Math.cos(p.yaw),s:Math.sin(p.yaw),reach:Math.hypot(p.footprint!.hx,p.footprint!.hz)};
@@ -126,7 +137,7 @@ function nearestFootprint(x:number,z:number){
   for(const f of FOOTPRINTS)if(Math.abs(x-f.x)<f.reach+9&&Math.abs(z-f.z)<f.reach+9)best=Math.min(best,footprintDistance(f,x,z));
   return best;
 }
-const OBSTACLE_RADIUS:Record<string,number>={bench:1.9,wall:2.7,wall_gap:2.7,effigy:1.5,rock_a:6,rock_b:6,rock_c:6,rock_d:6,deerstand:2,pole:.9,drum:.6,crate:.7,tire:.7,roadsign:.4,canline:4.2,fence:2.8,guardrail:4.6,guardrail_end:4.6,guardrail_endr:4.6,outhouse:1.6,picnic_table:1.8,totem:1.6,wheelbarrow:1.2,firewood:1.5,sawhorse:1.6,pallet:1,chair:.9};
+const OBSTACLE_RADIUS:Record<string,number>={bench:1.9,wall:2.7,wall_gap:2.7,effigy:1.5,rock_a:6,rock_b:6,rock_c:6,rock_d:6,deerstand:2,pole:.9,drum:.6,crate:.7,tire:.7,roadsign:1.35,canline:4.2,fence:2.8,guardrail:4.6,guardrail_end:4.6,guardrail_endr:4.6,outhouse:1.6,picnic_table:1.8,totem:1.6,wheelbarrow:1.2,firewood:1.5,sawhorse:1.6,pallet:1,chair:.9};
 const obstacleCells=new Map<string,{x:number;z:number;r:number;equipment:boolean}[]>();
 function indexObstacle({x,z}:{x:number;z:number},r:number,equipment=false){
   const reach=equipment?r+.5:r;
@@ -156,8 +167,8 @@ export function vegetationExclusion(x:number,z:number){
   const presence=trailPresence(x,z);
   const base=Math.max((1-smooth(pathDistance(x,z),pathWidth(z)*.6,pathWidth(z)+.7))*presence,
     (1-smooth(WORLD_V2?mouthRound(channelShape(x,z),x,z):Math.abs(x-riverX(z)),4.1,6.8))*riverPresence(z),
-    WORLD_V2?(1-smooth(roadDistance(x,z),ROAD.clearFrom,ROAD.clearTo))*roadPresence(x,z):(1-smooth(Math.abs(z-roadZ(x)),1.25,2.65))*roadPresence(x,z));
-  return WORLD_V2?Math.max(base,exclusionV2(x,z),1-smooth(lakeOutline(x,z),3,13),1-smooth(coastDistance(x,z),beachWidth(x,z),beachWidth(x,z)+18),smooth(landform(x,z),90,138)):base;
+    WORLD_V2?(1-smooth(roadDistance(x,z),ROAD.clearFrom,ROAD.clearTo))*smooth(toMouth(x,z)+ROAD.half,-2.5,.5):(1-smooth(Math.abs(z-roadZ(x)),1.25,2.65))*roadPresence(x,z));
+  return WORLD_V2?Math.max(base,lairExclusion(x,z),exclusionV2(x,z),1-smooth(lakeOutline(x,z),3,13),1-smooth(coastDistance(x,z),beachWidth(x,z),beachWidth(x,z)+18),smooth(landform(x,z),90,138)):base;
 }
 /** The rendered ground: [worn earth 0..1, exposed rock 0..1]. */
 export function groundMasks(x:number,z:number):[number,number]{
@@ -201,21 +212,27 @@ function mineHill(x:number,z:number){
   return reach*(shoulder+8.45*smooth(back,1.25,30))*(1-corridor)*smooth(Math.abs(x-pathX(z)),8,34);
 }
 let groundPadWeight=0,groundTrailWeight=0;
-function shapedGround(x:number,z:number,radius:number,road:number,path:number,detail:number){
+function shapedGround(x:number,z:number,radius:number,road:number,path:number,detail:number,mainOff:number){
   let h=mountainCrest(x,z,landform(x,z,radius)),roadGrade=0,roadHold=0,roadAcross=99;
+  // A narrow gully can cut a steep lip across the main trail. Round the
+  // forest floor across a stride before laying the junctions and shoulders.
+  if(mainOff<3 && z>MAIN_TRAIL_BOUNDS.south && z<MAIN_TRAIL_BOUNDS.north){
+    const mean=(landform(x-1.5,z)+landform(x+1.5,z)+landform(x,z-1.5)+landform(x,z+1.5))*.25;
+    h=mix(h,mean,.65*(1-smooth(mainOff,1.3,3))*trailPresence(x,z));
+  }
   // The road is cut and filled to its own designed grade (road-grade.ts), level across the carriageway and shoulder. Beyond the
   // shoulder the bank rises or falls no steeper than a bank is allowed to, and rounds off into the land where it meets it: a cutting
   // through a hillside, a low embankment across a hollow. The grade is the one at the nearest point of the centre line.
-  if(Math.abs(z-roadZ(x))<ROAD.bank*ROAD_NORM){
+  if(roadLowerBound(x,z)<ROAD.bank){
     const foot=roadFoot(x,z,roadFootScratch),across=Math.abs(foot.across);
     roadAcross=across;
     if(across<ROAD.bank){
-      const grade=roadGradeAt(foot.x),presence=roadPresence(x,z),d=across-ROAD.level-1.2;
+      const grade=roadGradeAt(foot.u),presence=roadPresence(x,z),d=across-ROAD.level-1.2;
       let bank=grade;
       if(d>0){
         // The last stretch before a mouth is a rock cutting: the banks steepen towards it, where the tunnel's own wings take over.
-        const toMouth=Math.min(ROAD_EAST-foot.x,foot.x-ROAD_WEST)*Math.hypot(1,foot.m);
-        const rise=h-grade,slope=rise>0?mix(2.6,ROAD.cutSlope,smooth(toMouth,4,44)):ROAD.fillSlope,limit=slope*(d-1.8*(1-Math.exp(-d/1.8))),a=Math.abs(rise),k=1.4,t=Math.max(k-Math.abs(a-limit),0)/k;
+        const approach=toMouth(foot.x,foot.z);
+        const rise=h-grade,slope=rise>0?mix(2.6,ROAD.cutSlope,smooth(approach,4,44)):ROAD.fillSlope,limit=slope*(d-1.8*(1-Math.exp(-d/1.8))),a=Math.abs(rise),k=1.4,t=Math.max(k-Math.abs(a-limit),0)/k;
         // The soft minimum can dip below zero. Restoring the sign there made a 70 cm step wherever the land crossed grade.
         bank=grade+Math.sign(rise)*Math.max(0,Math.min(a,limit)-t*t*k*.25);
       }
@@ -223,13 +240,16 @@ function shapedGround(x:number,z:number,radius:number,road:number,path:number,de
       roadGrade=grade;roadHold=(1-smooth(across,ROAD.level-.4,ROAD.level+.8))*presence;
     }
   }
-  const trailOff=trailDistanceV2(x,z,path>0);
+  // The mine path can meet the loop across a steep contour. Blend both
+  // grades through that junction instead of switching in a single vertex.
+  const foothill=smooth(z,330,350);
+  const trailOff=trailDistanceV2(x,z,true);
   groundTrailWeight=0;
   if(trailOff<5.5&&nearestTrailSegment>=0){
     trailGrade??=buildTrailGrade();
     const [line,k]=trailOwner[nearestTrailSegment],g=trailGrade[line];
     const level=mix(g[k],g[k+1],nearestTrailT),blend=smooth(trailOff,1.2,5.5);
-    const grade=path>0&&junctionWeight>0?mix(level,junctionSum/junctionWeight,path*smooth(trailOff,.8,2)):level;
+    const grade=junctionWeight>0?mix(level,junctionSum/junctionWeight,Math.max(foothill,path*smooth(trailOff,.8,2),1-smooth(otherTrail,1.3,5.5))):level;
     groundTrailWeight=1-blend;
     h=mix(grade,h,blend);
   }
@@ -312,10 +332,10 @@ function classicGround(x:number,z:number,radius:number,road:number,path:number,d
 
 export function rawHeight(x:number,z:number) {
   const radius=Math.hypot(x,z),presence=trailPresence(x,z);
-  const path=(1-smooth(pathDistance(x,z),pathWidth(z)*.65,pathWidth(z)+.8))*presence;
+  const mainOff=pathDistance(x,z),path=(1-smooth(mainOff,pathWidth(z)*.65,pathWidth(z)+.8))*presence;
   const road=WORLD_V2?(1-smooth(roadDistance(x,z),ROAD.half,ROAD.level+1.4))*roadPresence(x,z):(1-smooth(Math.abs(z-roadZ(x)),1.55,2.65))*roadPresence(x,z);
   const detail=(noise(x*.48,z*.48)-.5)*.23+(noise(x*1.25,z*1.25)-.5)*.05;
-  const ground=WORLD_V2?shapedGround(x,z,radius,road,path,detail):classicGround(x,z,radius,road,path,detail);
+  const ground=WORLD_V2?shapedGround(x,z,radius,road,path,detail,mainOff):classicGround(x,z,radius,road,path,detail);
   const distance=WORLD_V2?mouthRound(channelShape(x,z),x,z):Math.abs(x-riverX(z)),water=waterHeightAt(z);
   const sideChannel=WORLD_V2?channelBranch:0;
   const width=1.15+noise(z*.055,7)*.55;
@@ -329,18 +349,31 @@ export function rawHeight(x:number,z:number) {
   const bank=mix(shelf,lowBank,smooth(distance,3.6,8.8));
   const fromRoad=WORLD_V2?Math.abs(z-roadZ(x)):99,atBridge=WORLD_V2?1-smooth(fromRoad,8,48):0,atAbutment=WORLD_V2?1-smooth(fromRoad,6.5,13):0;
   // A side channel cuts its own valley, wider where it has more hill to get through.
-  const relief=WORLD_V2?Math.min(z>300?26:52,Math.max(0,ground-water-1.65)*(sideChannel?1.9:1.4))*(1-atBridge):0;
+  // At the headwaters the main stream can sit above a hollow. Ease the high bank there too.
+  const relief=WORLD_V2?Math.min(z>300?26:52,Math.max(0,ground-water-1.65)*(sideChannel?1.9:1.4)+(sideChannel?0:Math.max(0,water-ground)*.6))*(1-atBridge):0;
   // The wall rises to just under the road, and a concrete abutment holds the last three metres.
   const wallTop=mix(ground,ground-3.2,atAbutment);
   const channel=atAbutment>.001
     ?mix(mix(bank,wallTop,smooth(distance,mix(9,11.8,atBridge),mix(19,14.9,atBridge)+relief)),ground,smooth(distance,14.9,15.7)*atAbutment+(1-atAbutment)*smooth(distance,mix(9,11.8,atBridge),mix(19,14.9,atBridge)+relief))
     :mix(bank,ground,smooth(distance,mix(9,11.8,atBridge),mix(19,14.9,atBridge)+relief));
   let out=mix(ground,channel,riverPresence(z)*(WORLD_V2?1-groundPadWeight:1));
+  // On an oblique crossing the river carve can extend past a deck end.
+  // Keep the fill level for a terrain cell under the concrete at both ends.
+  if(atAbutment>0&&Math.abs(x-ROAD_CROSSING.x)<32){
+    const dx=x-ROAD_CROSSING.x,dz=z-ROAD_CROSSING.z;
+    const run=Math.abs(dx*Math.cos(ROAD_CROSSING.yaw)-dz*Math.sin(ROAD_CROSSING.yaw));
+    out=mix(out,ground,atAbutment*smooth(run,BRIDGE_HALF_SPAN-2,BRIDGE_HALF_SPAN-1));
+  }
   // Keep a narrow walking shelf on dry tributary banks. The channel cuts the land after paths are graded, which could
   // leave a return climb over 100% on a gentle path. Taper out before the wet bed, main river, fords and bridge.
   if(WORLD_V2&&groundTrailWeight>0&&ground!==out&&distance>8&&atBridge<1){
     const shelf=groundTrailWeight*(1-atBridge)*smooth(distance,8,16)*smooth(Math.abs(x-riverX(z)),32,52);
     out+=shelf*Math.max(-1.7,Math.min(1.7,ground-out));
+  }
+  // A cascade can be higher than the path beside it. Leave a dry shelf
+  // beyond the bank rather than carrying the cascade's rise across the trail.
+  if(WORLD_V2&&z>346&&groundTrailWeight>0&&out>ground){
+    out=mix(out,ground,groundTrailWeight*smooth(z,346,359)*smooth(distance,sideChannel?11:8,sideChannel?13:12));
   }
   // Lake and ocean beds remain below their horizontal water plane. River
   // banks must not leave dry ridges across the shared mouth of either basin.
@@ -356,7 +389,7 @@ export function rawHeight(x:number,z:number) {
     if(inland<=0)out=Math.min(out,landform(x,z));
     else if(inland<20)out=mix(Math.min(out,landform(x,z)),out,smooth(inland,0,20));
   }
-  return WORLD_V2?tunnelGround(x,z,out):out;
+  return WORLD_V2?lairGround(x,z,tunnelGround(x,z,out)):out;
 }
 // The road tunnels are driven into the foot of the mountain: the ground stands up behind each mouth and runs on up
 // the slope, while the bore itself stays at road level. The rock model roofs the bore over and hides the cut.
@@ -511,5 +544,5 @@ export const worldGeographyGLSL = `
   float streamPresence(float z){return 1.-smoothstep(${RIVER_EXTENT-52}.,${RIVER_EXTENT-8}.,abs(z));}
   float roadCenter(float x){${WORLD_V2?'return roadZGen(x);':`return ${ROAD_BASE.toFixed(5)}+sin(x*.013+(${COURSE[6].toFixed(5)}))*29.+sin(x*.041+(${COURSE[7].toFixed(5)}))*6.2+sin(x*.087+(${COURSE[8].toFixed(5)}))*1.3;`}}
   float trailPresence(vec2 p){${WORLD_V2?`return smoothstep(${MAIN_TRAIL_BOUNDS.south.toFixed(8)},${(MAIN_TRAIL_BOUNDS.south+8).toFixed(8)},p.y)*(1.-smoothstep(${(MAIN_TRAIL_BOUNDS.north-8).toFixed(8)},${MAIN_TRAIL_BOUNDS.north.toFixed(8)},p.y));`:'return 1.-smoothstep(428.,446.,length(p));'}}
-  float roadPresence(vec2 p){${WORLD_V2?`return (1.-smoothstep(${(ROAD_EAST-.5).toFixed(2)},${(ROAD_EAST+2.5).toFixed(2)},p.x))*(1.-smoothstep(${(-ROAD_WEST-.5).toFixed(2)},${(-ROAD_WEST+2.5).toFixed(2)},-p.x));`:'return trailPresence(p);'}}
+  float roadPresence(vec2 p){${WORLD_V2?`vec4 e=p.x>=0.?${mouthGLSL[0]}:${mouthGLSL[1]};return smoothstep(-2.5,.5,dot(p-e.xy,e.zw));`:'return trailPresence(p);'}}
 `;

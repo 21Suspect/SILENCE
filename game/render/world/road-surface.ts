@@ -1,4 +1,4 @@
-import { roadZ, roadSlope, ROAD_NORM, ROAD_PLAN } from '../../sim/world/world-noise';
+import { roadRate, ROAD_NORM, ROAD_PLAN } from '../../sim/world/world-noise';
 import { ROAD, roadArcTable } from '../../sim/world/road-profile';
 import { ROAD_CROSSING, BRIDGE_HALF_SPAN } from '../../sim/world/world-layout';
 
@@ -16,7 +16,7 @@ import { ROAD_CROSSING, BRIDGE_HALF_SPAN } from '../../sim/world/world-layout';
  * (`fp`, metres) fades the finest detail with distance so nothing shimmers.
  */
 export function roadSurface(geography = '', maxUniforms = 0) {
-  const arc = roadArcTable(roadZ, roadSlope).map(v => v.toFixed(3));
+  const arc = roadArcTable(roadRate).map(v => v.toFixed(3));
   // Two constant arrays of 521 dynamically indexed entries were expensive for
   // ANGLE to compile. Put each point, arc and arc derivative in one uniform
   // vector when there is room. Keep the usual shader on smaller GPUs.
@@ -27,7 +27,7 @@ export function roadSurface(geography = '', maxUniforms = 0) {
     for (let i = 0; i < ROAD.arcCount; i++) {
       table[i * 4] = ROAD_PLAN.z[i];
       table[i * 4 + 1] = Number(arc[i]);
-      table[i * 4 + 2] = Math.hypot(1, roadSlope(ROAD.arcFrom + i * ROAD.arcStep));
+      table[i * 4 + 2] = roadRate(ROAD.arcFrom + i * ROAD.arcStep);
     }
     geography = geography.replace(declaration, `uniform vec4 uTerrainRoad[${ROAD.arcCount}];`)
       .replace(/ROAD_PLAN\[([^\]]+)\]/g, 'uTerrainRoad[$1].x');
@@ -39,32 +39,31 @@ export function roadSurface(geography = '', maxUniforms = 0) {
   const float BRIDGE_LEVEL=${ROAD_CROSSING.level.toFixed(2)};
   const float BRIDGE_HALF=${BRIDGE_HALF_SPAN.toFixed(2)};
   ${table ? 'uniform int uRoadSteps;' : `const float ROAD_ARC[${ROAD.arcCount}]=float[${ROAD.arcCount}](${arc.join(',')});`}
-  // Arc length of the centre line up to x: the paint is laid out along the road, so it neither stretches nor smears on the diagonals.
-  // The table is uniform in x, so on the steep stretches its nodes lie far apart along the road: a cubic through the length and
-  // the exact rate of growth (sqrt(1+slope^2)) at both ends of the cell, as roadArcAt in road-profile.ts does.
-  float roadArc(float x){
-    float u=clamp((x-(${ROAD.arcFrom.toFixed(1)}))/${ROAD.arcStep.toFixed(1)},0.,${(ROAD.arcCount - 1.001).toFixed(3)});int i=int(u);float t=u-float(i);
-    ${table ? 'float d0=uTerrainRoad[i].z,d1=uTerrainRoad[i+1].z;' : `float d0=length(vec2(1.,roadPlanGen(${ROAD.arcFrom.toFixed(1)}+float(i)*${ROAD.arcStep.toFixed(1)}).y)),d1=length(vec2(1.,roadPlanGen(${ROAD.arcFrom.toFixed(1)}+float(i+1)*${ROAD.arcStep.toFixed(1)}).y));`}
+  // Hermite interpolation in the plan parameter, with the speed of the
+  // two-dimensional curve at each node, as in roadArcAt.
+  float roadArc(float q){
+    float u=clamp((q-(${ROAD.arcFrom.toFixed(1)}))/${ROAD.arcStep.toFixed(1)},0.,${(ROAD.arcCount - 1.001).toFixed(3)});int i=int(u);float t=u-float(i);
+    ${table ? 'float d0=uTerrainRoad[i].z,d1=uTerrainRoad[i+1].z;' : `float d0=length(roadCurveGen(${ROAD.arcFrom.toFixed(1)}+float(i)*${ROAD.arcStep.toFixed(1)}).zw),d1=length(roadCurveGen(${ROAD.arcFrom.toFixed(1)}+float(i+1)*${ROAD.arcStep.toFixed(1)}).zw);`}
     float t2=t*t,t3=t2*t;
     return (2.*t3-3.*t2+1.)*${table?'uTerrainRoad[i].y':'ROAD_ARC[i]'}+(t3-2.*t2+t)*${ROAD.arcStep.toFixed(1)}*d0+(3.*t2-2.*t3)*${table?'uTerrainRoad[i+1].y':'ROAD_ARC[i+1]'}+(t3-t2)*${ROAD.arcStep.toFixed(1)}*d1;
   }
-  // Where a ground point lies on the road: a across from the centre line (towards +z), s along it, t the road's direction. The
-  // nearest point of the centre line is found by Gauss-Newton steps from the foot of the perpendicular to the tangent, exactly as
-  // roadFoot does on the CPU, so the painted road and the graded ground cannot disagree even on a steep, curving stretch. False
-  // (after one centre-line evaluation) when it cannot be on the road at all.
+  // Recover the plan parameter before projecting onto the real tangent.
+  // This also works where the road has turned back on itself in world x.
   bool roadFrame(vec2 p,out float a,out float s,out vec2 t){
     a=0.;s=0.;t=vec2(1.,0.);
     if(roadPresence(p)<.002)return false;
-    vec2 c=roadPlanGen(p.x);
-    float dz=p.y-c.x;
-    if(abs(dz)>${(ROAD.reach * ROAD_NORM).toFixed(1)})return false;
-    float xc=p.x+dz*c.y/(1.+c.y*c.y);
-    for(int k=0;k<${table?'uRoadSteps':'3'};k++){c=roadPlanGen(xc);xc-=((xc-p.x)+(c.x-p.y)*c.y)/(1.+c.y*c.y);}
-    c=roadPlanGen(xc);
-    float r=inversesqrt(1.+c.y*c.y);
-    a=((p.y-c.x)-c.y*(p.x-xc))*r;
-    if(abs(a)>${ROAD.reach.toFixed(1)})return false;
-    t=vec2(1.,c.y)*r;s=roadArc(xc);
+    float q=p.x+roadBendGen(p.x,p.y).x;
+    vec4 c=roadCurveGen(q);
+    if(abs(p.y-c.y)>${(ROAD.reach * ROAD_NORM).toFixed(2)})return false;
+    q-=dot(c.xy-p,c.zw)/dot(c.zw,c.zw);
+    for(int k=0;k<${table?'uRoadSteps':'3'};k++){
+      c=roadCurveGen(q);
+      q-=dot(c.xy-p,c.zw)/dot(c.zw,c.zw);
+    }
+    c=roadCurveGen(q);
+    vec2 d=p-c.xy;
+    if(dot(d,d)>${(ROAD.reach * ROAD.reach).toFixed(2)})return false;
+    t=normalize(c.zw);a=dot(d,vec2(-t.y,t.x));s=roadArc(q);
     return true;
   }
   // How much of [lo,hi] a pixel [x-w,x+w] covers: exact antialiasing for thin paint.

@@ -1,7 +1,7 @@
 import type { Coop } from '../core/coop';
 import { keyLabel, type Settings } from '../core/settings';
 
-/** A player can wait here for friends without spending the first morning. No socket for solo. */
+/** A player can wait here for friends without spending the first afternoon. No socket for solo. */
 export function createArrival(container: HTMLElement, party: Coop, settings: Settings, enter: () => void) {
   const panel = document.createElement('section');
   const touch = matchMedia('(pointer:coarse)').matches;

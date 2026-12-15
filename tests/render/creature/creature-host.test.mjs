@@ -75,11 +75,11 @@ test('persistent: far and unseen it travels with no body, and gains one only out
 
 test('a call from beyond earshot waits for the approach and a side arrival rejoins its original crossing', async () => {
   const trace=[], s=await stage({lair:{x:0,z:-400},round:()=>[],trace:e=>trace.push(e)});
-  s.frame({hours:10});
+  s.frame({hours:21});
   s.encounters.hear({loudness:20,source:'pump-start',x:0,z:165});
   let closest=Infinity,status;
   for(let i=0;i<30*44;i++){
-    status=s.frame({hours:10,breathHeld:true});
+    status=s.frame({hours:21,breathHeld:true});
     closest=Math.min(closest,s.creature().length());
   }
   const calls=trace.filter(e=>e.type==='sound'&&e.kind==='call');
@@ -90,14 +90,14 @@ test('a call from beyond earshot waits for the approach and a side arrival rejoi
   assert.equal(status.brain.lead.source,'pump-start','the silent hiker never became a lead');
 });
 
-test('looking at the den does not move a sleeping Listener to the side', async () => {
+test('a sleeping Listener stays hidden inside the den from every angle', async () => {
   const s = await stage({ lair: { x: 0, z: -35 }, round: () => [] });
   for(let i=0;i<30;i++)s.frame({ hours:11 });
   assert.deepEqual(s.creature().toArray(), [0,0,-35]);
   assert.equal(s.encounters.visibilityStatus().transitions.length,0);
   s.lookAway();
   for(let i=0;i<15;i++)s.frame({ hours:11 });
-  assert.equal(s.encounters.visibilityStatus().visible,true);
+  assert.equal(s.encounters.visibilityStatus().visible,false);
   assert.deepEqual(s.creature().toArray(), [0,0,-35]);
   s.encounters.dispose();
 });
@@ -342,7 +342,7 @@ test('it hears the noise stream from where it really is, by the noise scale', as
   assert.equal(t.frame({ hours: 21, darkness: .5 }).brain.lead, undefined);
 });
 
-test('by day it walks home and sleeps in its lair; a loud noise too far from the lair leaves it asleep, a very loud one wakes it', async () => {
+test('by day even an island-wide siren leaves it asleep in its lair', async () => {
   const lair = { x: 160, z: 0 };
   const s = await stage({ lair });
   const day = { hours: 12, darkness: 0, day: 1, breathHeld: true };
@@ -357,8 +357,9 @@ test('by day it walks home and sleeps in its lair; a loud noise too far from the
   assert.equal(s.frame(day).brain.behaviour, 'asleep');
   s.encounters.hear({ loudness: 20, source: 'siren', x: 0, z: 0 });
   status = s.frame(day);
-  assert.equal(status.brain.behaviour, 'run', 'a very loud noise wakes it');
-  assert.equal(status.brain.lead.source, 'siren');
+  assert.equal(status.brain.behaviour, 'asleep');
+  assert.equal(status.visible,false);
+  assert.equal(status.brain.lead, undefined);
 });
 
 test('the tree ambush from the developer menu: stare, a fast drop, a roar and a bluff charge that stops short, then the brain has it', async () => {

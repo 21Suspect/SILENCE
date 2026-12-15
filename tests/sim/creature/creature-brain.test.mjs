@@ -67,10 +67,10 @@ test('footstepLoudness is the noise scale\'s footstep: a sprint 45 m, a walk 22 
   assert.equal(FLASHLIGHT_CLICK_LOUDNESS, NOISE.torchClick);
 });
 
-test('the clock: it leaves the lair at 19:00 on day 1 and half an hour earlier each day; its night ends at 05:30', () => {
-  assert.deepEqual([1, 2, 3, 4, 5].map(d => leaveHour(d)), [19, 18.5, 18, 17.5, 17]);
+test('it hunts from 19:00 to 05:30 on all five nights', () => {
+  assert.deepEqual([1, 2, 3, 4, 5].map(d => leaveHour(d)), [19, 19, 19, 19, 19]);
   assert.equal(isNight(18.9, 1), false); assert.equal(isNight(19, 1), true);
-  assert.equal(isNight(17.1, 5), true); assert.equal(isNight(17.1, 1), false);
+  assert.equal(isNight(17.1, 5), false); assert.equal(isNight(17.1, 1), false);
   assert.equal(isNight(5.4, 1), true); assert.equal(isNight(5.6, 1), false); assert.equal(isNight(12, 3), false);
   assert.deepEqual([1, 2, 5].map(d => searchSeconds(d)), [20, 25, 40], 'searches 5 s longer each day');
   assert.ok(nightness(23.5) === 1 && nightness(12) === 0);
@@ -487,63 +487,53 @@ test('by day it sleeps in the lair: asleep, motionless, deaf to faint noises and
   assert.equal(b.out.perceives, false, 'it cannot catch what it sleeps through'); assert.ok(!b.behaviours.includes('strike'));
 });
 
-test('asleep: a very loud noise wakes it anywhere it is heard; a loud one within 60 m of the lair', () => {
-  const veryLoud = world({ hours: NOON, lair: { x: 0, z: 0 } }); veryLoud.noise(NOISE.generator, 140, 0);
-  const a = veryLoud.run(.2);
-  assert.ok(types(a.events).includes('wake')); assert.equal(veryLoud.brain.behaviour, 'run');
-  const sustained = world({ hours: NOON, lair: { x: 0, z: 0 } }); sustained.noise(NOISE.walkStep, 10, 0, { sustained: true });
-  assert.ok(types(sustained.run(.2).events).includes('wake'), 'kept up counts as very loud');
-  const near = world({ hours: NOON, lair: { x: 0, z: 0 } }); near.noise(NOISE.bell, 55, 0);
-  assert.ok(types(near.run(.2).events).includes('wake')); assert.equal(near.brain.behaviour, 'trot');
-  const far = world({ hours: NOON, lair: { x: 0, z: 0 } }); far.noise(NOISE.bell, 65, 0);
-  assert.equal(count(far.run(.2).events, 'wake'), 0, 'a loud one 65 m away leaves it asleep'); assert.equal(far.brain.behaviour, 'asleep');
-  // A faint one never wakes it, even beside it.
-  const faint = world({ hours: NOON, lair: { x: 0, z: 0 } }); faint.noise(NOISE.walkStep, 1, 0);
-  assert.equal(count(faint.run(.2).events, 'wake'), 0);
-});
-
-test('from day 4 it sleeps lightly: any loud noise it hears wakes it, even far from the lair', () => {
-  for (const [day, wakes] of [[1, false], [3, false], [4, true], [5, true]]) {
-    const w = world({ hours: NOON, day, lair: { x: 0, z: 0 } }); w.noise(NOISE.bell, 65, 0);
-    assert.equal(types(w.run(.2).events).includes('wake'), wakes, `day ${day}`);
+test('daylight alarms, bells and tools can earn a distant answer, never a chase', () => {
+  for (const [source,loudness] of [['generator',NOISE.generator],['bell',NOISE.bell],['alarm',NOISE.island]]) {
+    const w=world({hours:15,lair:{x:0,z:0}});
+    w.run(86,{dt:.1});
+    w.player={x:1,z:0};
+    w.noise(loudness, 2, 0, {source});
+    const r=w.run(6,{reach:.15});
+    assert.equal(count(r.events,'call'),1,source);
+    assert.deepEqual(r.behaviours,['asleep']);
+    assert.equal(r.out.perceives,false);
+    assert.equal(w.brain.inspect().lead,undefined);
+    assert.ok(dist(w.self,{x:0,z:0})<1e-6);
   }
-  const w = world({ hours: NOON, day: 4, lair: { x: 0, z: 0 } }); w.noise(NOISE.walkStep, 5, 0);
-  assert.equal(count(w.run(.2).events, 'wake'), 0, 'still not a faint one');
 });
 
-test('woken by day it deals with the noise, then goes back to sleep after 90 s of quiet', () => {
-  const w = world({ hours: NOON, lair: { x: 0, z: 0 } }); w.noise(NOISE.bell, 40, 0);
-  const r = w.run(400, { dt: .1 });
-  assert.deepEqual(r.behaviours.slice(0, 3), ['trot', 'search', 'wait']);
-  assert.deepEqual(r.behaviours.slice(-2), ['return', 'asleep']);
-  assert.equal(count(r.events, 'wake'), 1); assert.equal(count(r.events, 'sleep'), 1);
-  assert.ok(dist(w.self, { x: 0, z: 0 }) < T.lairArrive, 'back in the lair');
-  // It did not give up before the quiet was up: it set off home no sooner than 90 s after the noise.
-  const v = world({ hours: NOON, lair: { x: 0, z: 0 } }); v.noise(NOISE.bell, 40, 0);
-  let leftAt = -1; for (let t = 0; t < 300 && leftAt < 0; t += .1) { if (v.step({ dt: .1 }).behaviour === 'return') leftAt = t; }
-  assert.ok(leftAt >= T.sleepQuiet - .2 && leftAt < T.sleepQuiet + 1, `set off home at ${leftAt.toFixed(1)} s`);
+test('grace does not save up loud sounds to play back later', () => {
+  const w = world({hours:13});
+  w.noise(NOISE.generator, 4, 0);
+  assert.equal(count(w.run(110,{dt:.1}).events,'call'),0);
+  w.noise(NOISE.sprintStep,4,0);
+  assert.equal(count(w.run(5).events,'call'),0);
+  for(let n=0;n<6;n++) {w.noise(NOISE.sprintStep,4,0);w.run(.22);}
+  const answer=w.run(5);
+  assert.equal(count(answer.events,'call'),1);
+  assert.equal(w.brain.behaviour,'asleep');
 });
 
-test('woken by day, a new noise while it walks home starts it again, and the 90 s run from that sound', () => {
-  const w = world({ hours: NOON, lair: { x: 0, z: 0 } }); w.noise(NOISE.bell, 40, 0); w.run(95, { dt: .1 });
-  assert.ok(['return', 'wait'].includes(w.brain.behaviour));
-  w.noise(NOISE.bell, 20, 20); w.run(.2);
-  assert.equal(w.brain.behaviour, 'trot'); const r = w.run(200, { dt: .1 });
-  assert.equal(r.behaviours.at(-1), 'asleep');
+test('a loud sound cannot interrupt the walk home at daybreak', () => {
+  const w=world({hours:5.4,at:{x:48,z:0,yaw:0},lair:{x:0,z:0}});
+  w.step();
+  w.noise(NOISE.island, 1, 0);
+  const r=w.run(25,{hours:6,dt:.1});
+  assert.deepEqual(r.behaviours,['return','asleep']);
+  assert.equal(count(r.events,'wake'),0);
+  assert.ok(dist(w.self,{x:0,z:0})<=T.lairArrive);
 });
 
-// --- Dusk, dawn and the round ----------------------------------------------------------------------------------
-
-test('dusk: it sleeps until the hour of the day, then wakes and leaves; earlier each day', () => {
-  for (const [day, hour] of [[1, 19], [3, 18], [5, 17]]) {
-    const w = world({ hours: hour - .3, day, lair: { x: 0, z: 0 } });
-    assert.equal(w.run(.5).out.behaviour, 'asleep', `day ${day} before ${hour}`);
-    const r = w.run(.5, { hours: hour + .01 });
-    assert.ok(types(r.events).includes('wake') && w.brain.behaviour !== 'asleep', `day ${day} at ${hour}:00`);
+test('it stays in the den until dusk, even on the fifth day', () => {
+  for (let day=1;day<=5;day++) {
+    const w=world({hours:18.9,day,lair:{x:0,z:0}});
+    w.noise(NOISE.bell,1);
+    assert.equal(w.run(.5).out.behaviour,'asleep');
+    const r=w.run(.5,{hours:19});
+    assert.equal(count(r.events,'wake'),1);
+    assert.notEqual(w.brain.behaviour,'asleep');
+    assert.equal(count(r.events,'call'),0);
   }
-  // The same hour on day 1 it is still asleep; on day 5 it is out.
-  const d1 = world({ hours: 17.5, day: 1, lair: { x: 0, z: 0 } }), d5 = world({ hours: 17.5, day: 5, lair: { x: 0, z: 0 } });
-  assert.equal(d1.run(1).out.behaviour, 'asleep'); assert.notEqual(d5.run(1).out.behaviour, 'asleep');
 });
 
 test('dawn: at 05:30 it walks home from wherever it is and is asleep by day', () => {
@@ -706,7 +696,7 @@ test('determinism: the same seed and the same inputs give the same night', () =>
 
 test('frame rate does not matter: 20 and 60 frames a second reach the same places at the same times', () => {
   const play = dt => {
-    const w = world({ hours: NOON, lair: { x: 0, z: 0 }, seed: 3 }); const log = [];
+    const w = world({ hours: NIGHT, lair: { x: 0, z: 0 }, seed: 3 }); const log = [];
     let t = 0; const at = [[1, () => w.noise(NOISE.bell, 40, 0)], [60, () => w.noise(NOISE.walkStep, 0, 30)]];
     let prev = '';
     for (let i = 0; t < 300; i++) {

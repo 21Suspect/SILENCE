@@ -145,22 +145,6 @@ export function radioPrompt(state: ObjectiveState): string {
   return 'The radio is dead: it needs the generator running';
 }
 
-/**
- * The board's how-to: a heading, up to five short numbered steps and a handwritten note. The panel draws these above the
- * list of parts, and reading it is what the HUD's first title asks for.
- */
-export const BOARD_HOW = {
-  heading: 'How to get off the island',
-  steps: [
-    "Find the three fuses and fit them in the fuse box at the relay hut.",
-    "Fuel the generator outside the relay hut and pull the cord. It’s loud.",
-    "Use the radio in the relay hut to call the helicopter for dawn, then switch the generator off.",
-    "At the landing pad fit the bulbs, lay the cable and fuel its generator. Hold the switch to wait until 05:20.",
-    "Turn the lights on before dawn. Board the helicopter after touchdown.",
-  ],
-  note: 'Check workbenches, shelters and abandoned gear. We never finished taking inventory.',
-} as const;
-
 /** What each part is called on the board, and the order it is listed in. */
 const PART_LABEL: Record<string, string> = {
   'call-fuse-1': 'Fuse 1', 'call-fuse-2': 'Fuse 2', 'call-fuse-3': 'Fuse 3', 'call-fuel': 'Fuel for the generator',

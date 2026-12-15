@@ -175,7 +175,12 @@ test('work requires an uninterrupted hold on the same action and a release befor
   ui.update(false); assert.equal(ui.progress, 0);
   ui.update(true, .6, true); verb = 'pull the starter';
   ui.update(true, .6, true); assert.equal(ui.progress, 0);
+  assert.match(ui.text, /Release R, then hold it again to pull the starter/);
+  assert.equal(el.attrs['data-control'], '');
+  assert.equal(el.attrs['aria-label'], el.textContent);
   ui.update(true, 0, false);
+  assert.equal(el.attrs['data-control'], 'Hold R');
   for (let i = 0; i < 10; i++) ui.update(true, .25, true);
   assert.equal(part.hits, 1);
+  assert.match(ui.text, /Release R/);
 });

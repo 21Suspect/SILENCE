@@ -22,11 +22,11 @@ test('turning the objective hint off survives a reload, and only a real boolean 
 
 test('the objective key is a rebindable action now, and rebinding it does not disturb the hint setting',()=>{assert.equal(defaults().bindings.hints,'KeyO');const s=defaults();s.objectiveHints=false;bindKey(s,'hints','KeyH');assert.equal(s.objectiveHints,false);assert.equal(s.bindings.hints,'KeyH');bindKey(s,'forward','ArrowUp');assert.equal(s.objectiveHints,false);assert.equal(readSettings(JSON.stringify(s)).bindings.forward,'ArrowUp');assert.equal(readSettings(JSON.stringify(s)).bindings.hints,'KeyH');});
 
-test('the frame rate limit defaults to 60, keeps 60, 120 or off, and ignores anything else', async () => {
+test('the frame rate limit defaults to the display refresh, keeps 60, 120 or off, and ignores anything else', async () => {
   const { readSettings, defaults } = await import('../../game/core/settings.ts');
-  assert.equal(defaults().frameCap, 60);
+  assert.equal(defaults().frameCap, 0);
   for (const cap of [0, 60, 120]) assert.equal(readSettings(JSON.stringify({ frameCap: cap })).frameCap, cap);
-  for (const bad of [30, 144, -1, 'fast', null]) assert.equal(readSettings(JSON.stringify({ frameCap: bad })).frameCap, 60);
+  for (const bad of [30, 144, -1, 'fast', null]) assert.equal(readSettings(JSON.stringify({ frameCap: bad })).frameCap, 0);
 });
 
 test('ambient occlusion defaults to high, keeps off, medium or high, and ignores anything else', async () => {

@@ -1,3 +1,4 @@
+import { PEBBLE_CAPACITY } from '../sim/player/pebble';
 import { isHeavy, type ItemKind, type Slot } from '../sim/objectives/objectives';
 
 /** Three across, four down: an upright column takes less of the view than a wide row. */
@@ -24,6 +25,7 @@ export type InventoryOptions = {
   read: () => InventoryView;
   torch?: () => boolean;
   kits?: () => number | undefined;
+  pebbles?: () => number;
   /** Rearrange: the item at `from` goes to `to`, swapping with what is there. */
   move: (from: Slot, to: Slot) => void;
   /** Put the item at `slot` down in the world, in front of the player. */
@@ -55,7 +57,8 @@ export function createInventory(container: HTMLElement, o: InventoryOptions) {
   .sl-inv-grid{display:grid;grid-template-columns:repeat(${INVENTORY_COLUMNS},1fr);gap:7px}
   .sl-inv-hands{display:grid;grid-template-columns:calc((100% - 14px)/3) 1fr;gap:14px;align-items:center;margin-bottom:18px}
   .sl-inv-detail{line-height:1.55;font-size:12px}
-  .sl-inv-stowed{font:500 11px/1.5 Consolas,monospace;color:#d4be91;letter-spacing:.08em;text-transform:uppercase;margin-top:12px}
+  .sl-inv-stowed{display:flex;flex-wrap:wrap;gap:2px 14px;font:500 11px/1.5 Consolas,monospace;color:#d4be91;letter-spacing:.08em;text-transform:uppercase;margin-top:12px}
+  .sl-inv-stowed span:empty{display:none}
   .sl-inv-slot{position:relative;aspect-ratio:1;border:1px solid rgba(220,216,201,.16);border-radius:5px;background:rgba(20,21,18,.42);box-shadow:inset 0 0 14px rgba(0,0,0,.45);
     transition:border-color .12s,background .12s;touch-action:none}
   .sl-inv-slot[data-item]:not([data-item=""]){background:radial-gradient(ellipse at 42% 42%,#655f52,#373b31);cursor:grab}
@@ -78,6 +81,8 @@ export function createInventory(container: HTMLElement, o: InventoryOptions) {
   const hand = slotElement('hand'); hand.classList.add('sl-inv-hand');
   const hands = document.createElement('div'), detail = document.createElement('div'), extra = document.createElement('div');
   hands.className='sl-inv-hands'; detail.className='sl-inv-detail'; extra.className='sl-inv-stowed';
+  const torch = document.createElement('span'), pebbles = document.createElement('span'), kits = document.createElement('span');
+  extra.append(torch, pebbles, kits);
   hands.append(hand,detail);
   const packLabel = document.createElement('div'); packLabel.className = 'sl-inv-label'; packLabel.textContent = 'Pack';
   const grid = document.createElement('div'); grid.className = 'sl-inv-grid';
@@ -120,8 +125,10 @@ export function createInventory(container: HTMLElement, o: InventoryOptions) {
     const item=inspecting===undefined?view.hand:itemAt(inspecting)??view.hand;
     write(detail,item?purpose[item.kind]:'Free to carry a part or a fuel can.');
     write(packLabel,view.hasPack?'Pack  ·  '+view.slots.filter(Boolean).length+' / '+view.slots.length:'Pack  ·  Missing');
-    const kits=o.kits?.();
-    write(extra,[o.torch?.()?'Right hand · Torch':'',kits!==undefined?'Crew kits · '+kits:''].filter(Boolean).join('     '));
+    const crewKits=o.kits?.();
+    write(torch,o.torch?.()?'Right hand · Torch':'');
+    write(pebbles,o.pebbles?'Pebbles · '+o.pebbles()+'/'+PEBBLE_CAPACITY:'');
+    write(kits,crewKits!==undefined?'Crew kits · '+crewKits:'');
     write(note,view.hasPack?'Fit parts directly from the pack.':'Find the backpack to carry more.');
     write(hint,view.hasPack?'Click to stow or hold · Drag left to drop':'Drag left to drop');
   }

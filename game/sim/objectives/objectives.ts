@@ -163,8 +163,8 @@ export const FUSE_SLOTS = 3;
 /**
  * The chance each pull of the relay generator's cord catches, by how many pulls came before it since it last started. A cold diesel
  * does not always take, and a start that is certain on the first pull is a switch, not a moment; but a run that stalls on bad luck
- * is worse than one that is slow, so the sixth pull always catches (about 3.5 pulls on average, 6 at worst: some seconds of loud
- * tugging next to the lair is the price, never a lock-out).
+ * is worse than one that is slow, so the sixth pull always catches (about 3.5 pulls on average, 6 at worst: each failed pull
+ * makes noise at the relay).
  */
 export const PULL_CATCH: readonly number[] = [.2, .3, .45, .6, .8, 1];
 /** The chance the next pull catches, after `pulls` that did not. */

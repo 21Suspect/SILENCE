@@ -1,6 +1,6 @@
 /** Pure value noise and the seeded road and river courses. Only depends on the flags, so any module can load it first. */
 import { WORLD_SEED, WORLD_V2 } from './world-flags';
-import { buildRoadPlan, planAt, planGLSL, PLAN_DX, type LegSpec, type RoadPlan } from './road-plan';
+import { bendOffset, buildRoadPlan, curveAt, planAt, planGLSL, LEG_FROM, PLAN_DX, PLAN_X0, type LegSpec, type RoadPlan, type RoadPoint } from './road-plan';
 export { WORLD_SEED };
 export function hash(x:number,z:number) {
   const n=Math.sin(x*127.1+z*311.7)*43758.5453;
@@ -76,47 +76,93 @@ const DEG=Math.PI/180;
 const legSpec=(i:number,side:number):LegSpec=>{
   const r=(k:number)=>rnd(i+k);
   const wave=95+55*r(5);
-  // The foothills run along z = 385..410 at both ends; the east mouth lies a little further north and further in than the west one.
-  return {targetX:side>0?388+14*r(0):420+14*r(0),targetZ:side>0?402+8*r(4):380+8*r(4),turnIn:100+40*r(1),
+  // The west ridge drops away towards the sea. Bend back towards the
+  // broad faces on either side of the river, at different heights and radii.
+  const east=side>0, targetU=east?436+18*r(0):447+17*r(0), targetZ=east?456+14*r(4):405+12*r(4);
+  const start=(east?150:133)+28*r(2), length=136+42*r(3), mouth=east?230+33*r(11):263+36*r(11);
+  const bend={start,length,rate:(targetU-mouth)/(targetZ-start-length*.5)};
+  return {targetU,targetZ,bend,turnIn:100+40*r(1),
     swing:(7.5+2*r(6))*DEG,wave,phase:r(7)*Math.PI*2,swing2:(2+1*r(8))*DEG,wave2:wave*(.46+.12*r(9)),phase2:r(10)*Math.PI*2};
 };
-/** The road in the rebuilt world: a table of z along x, built once. */
+/** The road in the rebuilt world: a table of z along the road parameter u, built once. */
 export const ROAD_PLAN:RoadPlan|undefined=WORLD_V2&&WORLD_SEED?buildRoadPlan(roadSouth,legSpec(50,1),legSpec(70,-1)):undefined;
 const planScratch={z:0,m:0};
-export const roadZ=(x:number)=>{
-  if(!WORLD_SEED)return ROAD_BASE+Math.sin(x*.013+COURSE[6])*29+Math.sin(x*.041+COURSE[7])*6.2+Math.sin(x*.087+COURSE[8])*1.3;
-  if(ROAD_PLAN)return planAt(ROAD_PLAN.z,x,planScratch).z;
-  const a=smooth(Math.abs(x-ROAD_AT_RIVER),32,95);
-  return ROAD_BASE+Math.sin(x*.013+COURSE[6])*29+a*(Math.sin(x*.103+COURSE[8])*1.35+Math.sin(x*.057+COURSE[7])*2.1+Math.sin(x*.041+COURSE[7])*6.2+Math.sin(x*.087+COURSE[8])*1.3+roadBend(x)*(Math.sin(x*.0063+BEND[9])*16+Math.sin(x*.027+BEND[10])*6));
-};
-/** dz/dx of the road, from the same curve as {@link roadZ}: exact for the rebuilt world, a short difference otherwise. */
-export const roadSlope=(x:number)=>ROAD_PLAN?planAt(ROAD_PLAN.z,x,planScratch).m:(roadZ(x+.25)-roadZ(x-.25))/.5;
-/** The steepest dz/dx anywhere on the road, as sqrt(1 + m^2): a point further than d * ROAD_NORM away in z is further than d away. */
-export const ROAD_NORM=(()=>{let m=1.5;if(ROAD_PLAN)for(let i=1;i<ROAD_PLAN.z.length-1;i++)m=Math.max(m,Math.abs(ROAD_PLAN.z[i+1]-ROAD_PLAN.z[i-1])/(2*PLAN_DX));return Math.hypot(1,m*1.08);})();
-/** The point of the centre line nearest to a ground point: x and z of it, the slope there, and metres across (positive on the +z side). */
-export interface RoadFoot{x:number;z:number;m:number;across:number}
-const footScratch={z:0,m:0};
+/** Plan coordinate, not terrain height. Only the southern course has u = x. */
+export const roadZ=(u:number)=>ROAD_PLAN?planAt(ROAD_PLAN.z,u,planScratch).z
+  :ROAD_BASE+Math.sin(u*.013+COURSE[6])*29+Math.sin(u*.041+COURSE[7])*6.2+Math.sin(u*.087+COURSE[8])*1.3;
+/** In the valley u = x. On the mountain approaches use the full point and tangent. */
+export function roadPoint(u:number,out:RoadPoint={x:0,z:0,dx:0,dz:0}):RoadPoint{
+  if(ROAD_PLAN)return curveAt(ROAD_PLAN,u,out);
+  out.x=u;out.z=roadZ(u);out.dx=1;out.dz=(roadZ(u+.25)-roadZ(u-.25))/.5;
+  return out;
+}
+const pointScratch={x:0,z:0,dx:0,dz:0};
+export function roadRate(u:number){const p=roadPoint(u,pointScratch);return Math.hypot(p.dx,p.dz);}
+/** Project along the bend first. The remaining z error divided by the largest
+ * possible gradient is a cheap lower bound on distance to the road. */
+const roadParameter=(x:number,z:number)=>ROAD_PLAN?x+Math.sign(x)*bendOffset(ROAD_PLAN.bends[x>=0?0:1],z):x;
+export const ROAD_NORM=(()=>{
+  let m=1.5;
+  if(ROAD_PLAN)for(let i=1;i<ROAD_PLAN.z.length;i++)m=Math.max(m,Math.abs(ROAD_PLAN.z[i]-ROAD_PLAN.z[i-1])/PLAN_DX);
+  const rate=ROAD_PLAN?Math.max(...ROAD_PLAN.bends.map(b=>b.rate)):0;
+  return Math.hypot(m*1.1,Math.max(1,m*1.1*rate-1));
+})();
+// A coarse, conservative distance grid rejects distant terrain vertices.
+// Every 16 m cell lies within 11.32 m of its centre. On the legs samples
+// are 2 m apart and in the valley they lie at most 2 m apart in x.
+const GRID=16, SIDE=96, MARGIN=15, LIMIT=80;
+const distanceGrid=(()=>{
+  if(!ROAD_PLAN)return;
+  const grid=new Float32Array(SIDE*SIDE).fill((LIMIT+MARGIN)**2);
+  const mark=(x:number,z:number)=>{
+    const gx=Math.floor(x/GRID)+SIDE/2,gz=Math.floor(z/GRID)+SIDE/2;
+    const rx=(gx+.5-SIDE/2)*GRID-x,rz=(gz+.5-SIDE/2)*GRID-z;
+    for(let j=-6;j<=6;j++)for(let i=-6;i<=6;i++){
+      const index=(gz+j)*SIDE+gx+i,d=(rx+GRID*i)**2+(rz+GRID*j)**2;
+      if(d<grid[index])grid[index]=d;
+    }
+  };
+  for(const leg of ROAD_PLAN.legs)for(const p of leg)mark(p.x,p.z);
+  for(let u=-LEG_FROM;u<=LEG_FROM;u+=PLAN_DX)mark(u,roadZ(u));
+  return grid.map(d=>Math.max(0,Math.sqrt(d)-MARGIN));
+})();
+export function roadLowerBound(x:number,z:number){
+  if(!distanceGrid)return Math.abs(z-roadZ(x))/ROAD_NORM;
+  const i=Math.floor(x/GRID)+SIDE/2,j=Math.floor(z/GRID)+SIDE/2;
+  return i>=0&&j>=0&&i<SIDE&&j<SIDE?distanceGrid[j*SIDE+i]:0;
+}
+
+// A fallback search uses the plan nodes directly. Re-evaluating the spline
+// hundreds of times per distant vertex is expensive in a forest bake.
+const roadNodes=ROAD_PLAN?.z.map((z,i)=>roadPoint(PLAN_X0+i*PLAN_DX,pointScratch).x);
+
+export interface RoadFoot { u:number; x:number; z:number; across:number }
+const footPoint={x:0,z:0,dx:0,dz:0};
 export function roadFoot(px:number,pz:number,out:RoadFoot):RoadFoot{
-  const point=(x:number)=>ROAD_PLAN?planAt(ROAD_PLAN.z,x,footScratch):(footScratch.z=roadZ(x),footScratch.m=roadSlope(x),footScratch);
-  let p=point(px),x=px+(pz-p.z)*p.m/(1+p.m*p.m);
-  // The foot of the perpendicular is where the distance is least. Gauss-Newton settles on it in a couple of steps even on a
-  // steep, curving stretch, where the first-order guess along the tangent is out by tens of centimetres.
-  for(let k=0;k<3;k++){p=point(x);x-=((x-px)+(p.z-pz)*p.m)/(1+p.m*p.m);}
-  p=point(x);
-  // The point straight above or below on the centre line is never nearer than the foot, so a result further away than that is
-  // not the foot: far from the road, where the curve is steep, Gauss-Newton can run off to a spot whose perpendicular is
-  // nowhere near. That put a "foot" a few metres across on the beach 240 m from the road and raised spikes there. Look for the
-  // nearest point along the line at coarse steps and polish that one.
-  const found=Math.hypot(x-px,p.z-pz),up=Math.abs(pz-point(px).z);
-  if(found>up+.01){
-    let best=px,bestD=up;
-    for(let s=px-up;s<=px+up;s+=3){const d=Math.hypot(s-px,point(s).z-pz);if(d<bestD){bestD=d;best=s;}}
-    x=best;
-    for(let k=0;k<4;k++){p=point(x);x-=((x-px)+(p.z-pz)*p.m)/(1+p.m*p.m);}
-    p=point(x);
-    if(Math.hypot(x-px,p.z-pz)>bestD+.01){x=best;p=point(x);}
-  }else p=point(x);
-  out.x=x;out.z=p.z;out.m=p.m;out.across=((pz-p.z)-p.m*(px-x))/Math.hypot(1,p.m);
+  let u=roadParameter(px,pz);
+  // Project onto the tangent, then repeat at the new point. The same four
+  // steps in the shader keep the paint centred on the graded carriageway.
+  const step=()=>{
+    const p=roadPoint(u,footPoint);
+    u-=((p.x-px)*p.dx+(p.z-pz)*p.dz)/(p.dx*p.dx+p.dz*p.dz);
+  };
+  for(let k=0;k<4;k++)step();
+  let p=roadPoint(u,footPoint);
+  // Off the verge a sharp curve can send Newton to a more distant branch.
+  // Search the tabulated curve and refine again if the foot has not settled.
+  if(ROAD_PLAN&&roadNodes&&Math.abs((p.x-px)*p.dx+(p.z-pz)*p.dz)>.1){
+    let best=u,d=(p.x-px)**2+(p.z-pz)**2;
+    for(let i=0;i<roadNodes.length;i+=2){
+      const dd=(roadNodes[i]-px)**2+(ROAD_PLAN.z[i]-pz)**2;
+      if(dd<d){best=PLAN_X0+i*PLAN_DX;d=dd;}
+    }
+    u=best;
+    for(let k=0;k<4;k++)step();
+    p=roadPoint(u,footPoint);
+    if((p.x-px)**2+(p.z-pz)**2>d){u=best;p=roadPoint(u,footPoint);}
+  }
+  out.u=u;out.x=p.x;out.z=p.z;
+  out.across=Math.hypot(px-p.x,pz-p.z)*((pz-p.z)*p.dx-(px-p.x)*p.dz<0?-1:1);
   return out;
 }
 
@@ -210,7 +256,7 @@ export const courseGLSL=WORLD_SEED?`
   float trailXGen(float z){return sin(z*.31+${f(COURSE[1])})*.65+sin(z*.117+${f(COURSE[2])})*1.4+sin(z*.021+${f(COURSE[0])})*18.+sin(z*.069+${f(COURSE[1])})*6.+sin(z*.15+${f(COURSE[2])})*1.8+${trailBendGLSL}*(sin(z*.0107+${f(BEND[2])})*15.+sin(z*.038+${f(BEND[3])})*6.);}
   float streamBendGen(float z){return (.12+.88*smoothstep(55.,125.,abs(z-(${ROAD_BASE.toFixed(5)}))))*(.3+.7*smoothstep(-.5,.75,sin(z*.0113+${f(BEND[4])})+.5*sin(z*.0293+${f(BEND[5])})));}
   float streamXGen(float z){float e=streamBendGen(z);return ${RIVER_BASE.toFixed(5)}+sin(z*.0082+${f(COURSE[5])})*24.+sin(z*.021+${f(COURSE[3])})*20.*e+sin(z*.047+${f(COURSE[4])})*13.*e+sin(z*.11+${f(BEND[6])})*2.6*e;}
-  ${planGLSL(ROAD_PLAN!.z)}
+  ${planGLSL(ROAD_PLAN!)}
   ${BRANCHES.map((b,i)=>`float streamBranch${i}(float z){return streamXGen(z)+${branchOffsetGLSL(b)};}`).join('\n  ')}
   float streamOffset(vec2 p){
     float z=p.y,s=(streamXGen(z+.6)-streamXGen(z-.6))/1.2,d=abs(p.x-streamXGen(z))/sqrt(1.+s*s);
@@ -219,10 +265,12 @@ export const courseGLSL=WORLD_SEED?`
   }
 `:'';
 
+// Meet the inlet at sea level, including seeds where the river bends west.
+export const OUTLET_Z = -202;
 /** Headwaters descend into a level lake; the outlet grades down to the sea. */
 export const waterHeightAt=(z:number)=>{
   if(!WORLD_V2)return -1.17+.0075*(z+35)+.4*Math.sin((z+35)/110);
-  if(z < -45)return -5.2 + 5.8 * smooth(z,-300,-45);
+  if(z < -45)return -5.2 + 5.8 * smooth(z,OUTLET_Z,-45);
   if(z <= 245)return .6;
   const d=z-245;
   return .6 + .0005*d*d + .018*d + 2.4*smooth(z,310,319)+3.2*smooth(z,356,364)+4.5*smooth(z,403,411)+6*smooth(z,451,458)+9*smooth(z,500,508)+12*smooth(z,546,558);

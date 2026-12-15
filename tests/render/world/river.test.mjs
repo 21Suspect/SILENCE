@@ -6,7 +6,7 @@ import '../../helpers/register-ts-hooks.mjs';
 globalThis.location={search:'?seed=7741'};
 const { createRiver }=await import('../../../game/render/world/river.ts');
 const { SKIFF }=await import('../../../game/sim/world/field-sites.ts');
-const { SEA_LEVEL }=await import('../../../game/sim/world/coastal-geography.ts');
+const { SEA_LEVEL,coastZ,coastDistance }=await import('../../../game/sim/world/coastal-geography.ts');
 const { riverX,heightAt }=await import('../../../game/sim/world/world.ts');
 
 test('the launch wake follows the moving hull and disappears on reset without a second water draw',t=>{
@@ -35,7 +35,11 @@ test('the launch wake follows the moving hull and disappears on reset without a 
   ms+=200;water.prepare(camera);
   assert.equal(probe.visible,true,'the probe periodically refreshes before leaving the beach');
   probe.onAfterRender();
-  camera.position.set(-120,6,-222);camera.lookAt(SKIFF.x,SEA_LEVEL,SKIFF.z);
+  // The inlet moved inland. A point within 30 m of the water still uses the
+  // shore's mandatory reflection and would never exercise the inland query.
+  const x = -120, z = coastZ(x) + 100;
+  assert.ok(coastDistance(x,z)>30);
+  camera.position.set(x,heightAt(x,z)+1.6,z);camera.lookAt(SKIFF.x,SEA_LEVEL,SKIFF.z);
   ms+=16;water.update(1,camera.position,0);water.prepare(camera);
   assert.equal(probe.visible,true,'the first inland view can query the sea immediately');
   scene.userData.skiffRunning=true;scene.userData.skiffSpeed=3;

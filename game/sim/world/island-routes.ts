@@ -4,8 +4,7 @@
  * nearest point not yet taken, at most 40. Deterministic: the same island gives the same round every night. The day's noisy places come
  * first in the round (game/sim/run/day-noise.ts); these are what it walks once they are done.
  */
-import { TRAIL_LINES, ROAD_ENDS } from './world-layout';
-import { roadZ } from './world';
+import { TRAIL_LINES, roadLine } from './world-layout';
 
 export type RoutePoint = { x: number; z: number };
 
@@ -18,11 +17,8 @@ export function islandRoutes(from: RoutePoint = { x: 0, z: 0 }, limit = 40): Rou
       if (i === 0 || along >= 70) { all.push({ x: line[i][0], z: line[i][1] }); along = 0; }
     }
   }
-  // The valley road runs along x between its two ends (the rebuilt world's portals), 40 m in from each.
-  if (ROAD_ENDS.length >= 2) {
-    const xs = ROAD_ENDS.map(e => e.x);
-    for (let x = Math.min(...xs) + 40; x < Math.max(...xs) - 40; x += 90) all.push({ x, z: roadZ(x) });
-  }
+  // Keep the patrol clear of the tunnel gates at either end.
+  for (const [x, z] of roadLine(90, 40)) all.push({ x, z });
   const spread: RoutePoint[] = [];
   for (const p of all) if (spread.every(q => Math.hypot(q.x - p.x, q.z - p.z) >= 60)) spread.push(p);
   const chain: RoutePoint[] = [];

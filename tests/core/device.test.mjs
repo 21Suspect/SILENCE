@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { classifyDevice, describeDevice } from '../../game/core/device.ts';
+import { classifyDevice, describeDevice, presetAA } from '../../game/core/device.ts';
 
 const WIN_UA = 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/157.0.0.0 Safari/537.36';
 const MAC_UA = 'Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/157.0.0.0 Safari/537.36';
@@ -38,4 +38,12 @@ test('phones, tablets, software rendering and a hidden renderer string fall back
   const hidden = classifyDevice({ renderer: 'WebKit WebGL', userAgent: WIN_UA, devicePixelRatio: NaN });
   assert.deepEqual([hidden.api, hidden.vendor, hidden.discrete, hidden.highDensity, hidden.policy.solidAnisotropy], ['unknown', 'other', false, false, 8]);
   assert.equal(classifyDevice({ renderer: 'Mali-G78', userAgent: 'Mozilla/5.0 (Linux; Android 14)', devicePixelRatio: 3 }).os, 'android');
+});
+
+test('Apple Metal presets keep FXAA and other devices retain their existing sample counts', () => {
+  const mac = classifyDevice({ renderer: M5, userAgent: MAC_UA });
+  const pc = classifyDevice({ renderer: RTX, userAgent: WIN_UA });
+  const samples = device => ['low','medium','high'].map(level => presetAA(device, level));
+  assert.deepEqual(samples(mac), [1,1,1]);
+  assert.deepEqual(samples(pc), [1,2,4]);
 });

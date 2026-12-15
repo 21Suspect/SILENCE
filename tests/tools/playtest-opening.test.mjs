@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 
 /*
  * The player bot (tools/playtest/bot.mjs) plays the start of a night against the real creature in the real world (terrain, trunks,
- * buildings, the noise stream), and the playtest report's rules judge it. The scripted opening is off now (the run starts at 07:00 with the
+ * buildings, the noise stream), and the playtest report's rules judge it. The scripted opening is off now (the run starts at 13:00 with the
  * Listener asleep in its lair): the bot starts at 18:30, dusk comes half a minute in, and the Listener leaves the lair. The full report
  * runs many seeds and every play style (tools/playtest/run.mjs); this is a few of them, kept short enough for the suite.
  */

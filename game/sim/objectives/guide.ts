@@ -1,4 +1,4 @@
-import { canCallRescue, carries, drained, firstEmptySlot, generatorHours, hasPack, hasRoomFor, insertedFuses, padReady, PAD_RESERVE, STARTER_PULLS, watchUntil, type Exit, type ItemKind, type ObjectiveState } from './objectives';
+import { canCallRescue, carries, drained, firstEmptySlot, generatorHours, hasPack, hasRoomFor, insertedFuses, padReady, PAD_RESERVE, STARTER_PULLS, watchUntil, type Exit, type Item, type ItemKind, type ObjectiveState } from './objectives';
 import { inClosedCase } from '../run/field-cases';
 
 export const EXITS: Exit[] = ['boat', 'mine', 'helicopter'];
@@ -11,10 +11,41 @@ type BotStep = Goal & { target?: Point; id?: string };
 type GuideInput = {
   state: ObjectiveState; me: string; route: Exit; player: Point; torch: boolean; briefed: boolean;
   finalDay?: boolean; guest?: boolean;
-  /** The rescue clock starts while the helicopter is still descending. */
-  touchdown?: boolean;
   locate: (id: string) => Point | undefined;
 };
+
+/** Both prints describe the same choices. Nothing here depends on which
+ * places on this island happen to hold the parts. */
+export const ESCAPE_PLANS = {
+  boat: { title: 'Repair the boat', choice: 'Repair the hull and engine on the north shore.',
+    summary: 'The crew packed a hull patch and a starter cord in red tool cases.' },
+  mine: { title: 'Open the mine exit', choice: 'Restore the pump and drain the flooded gallery.',
+    summary: 'The pump house belt and the mine gate’s valve wheel are packed in red tool cases.' },
+  helicopter: { title: 'Call for rescue', choice: 'Power the radio and landing lights for a dawn pickup.',
+    summary: 'The relay hut and landing pad both need power. Loose gear is scattered around buildings and camps.' },
+} as const;
+
+/** Only completed work changes the goal. Clues and finds stay on the map. */
+export function planStatus(s: ObjectiveState, route?: Exit): Goal {
+  if (s.phase === 'escaped') return { title: 'Off the island', detail: '' };
+  if (!route) return { title: 'Choose your escape', detail: 'Three plans on the map or the cabin notice board' };
+  const title = ESCAPE_PLANS[route].title, r = s.repairs;
+  if (route === 'boat') {
+    const parts = [!r.patch && GEAR.patch, !r.cord && GEAR.cord].filter(Boolean);
+    if (parts.length) return { title, detail: parts.join('  ·  ') };
+    return { title: 'Boat repaired', detail: r.pulls >= STARTER_PULLS ? 'Engine running' : 'Outboard  ·  ' + r.pulls + '/' + STARTER_PULLS + ' pulls' };
+  }
+  if (route === 'mine') {
+    const parts = [!r.belt && GEAR.belt, !r.wheel && GEAR.wheel].filter(Boolean);
+    const water = drained(s) ? 'Gallery drained' : r.drainedAt !== null ? 'Pumping' : 'Gallery flooded';
+    return { title: !parts.length && drained(s) ? 'Mine exit ready' : title, detail: parts.join('  ·  ') || water };
+  }
+  if (s.signalBy === null && !canCallRescue(s.clock)) return { title: 'No more rescue flights', detail: 'Boat and mine still available' };
+  if (s.signalBy !== null) return { title: 'Dawn pickup', detail: '06:00  ·  ' + (s.pad.lit ? 'Lights on' : padReady(s) ? 'Pad ready' : 'Pad needs repairs') };
+  const needs = ['Fuses ' + insertedFuses(s) + '/3', (!generatorHours(s) || s.pad.fuel < PAD_RESERVE) && 'Fuel',
+    !s.pad.bulbs && GEAR.bulbs, !s.pad.cable && GEAR.cable];
+  return { title, detail: needs.filter(Boolean).join('  ·  ') };
+}
 
 /** Keep a useful lead on the current page until someone opens the right case. */
 export function routeClue(s: ObjectiveState, route: Exit) {
@@ -24,31 +55,57 @@ export function routeClue(s: ObjectiveState, route: Exit) {
   }
 }
 
-/** Details belong on the paper map. The corner only needs the next action. */
-export function routeProgress(s: ObjectiveState, me: string, route: Exit) {
-  const r = s.repairs;
-  const part = (kind: ItemKind, fitted: boolean) => {
-    const name = GEAR[kind];
-    if (fitted) return '✓ ' + name;
-    if (carries(s, me, kind)) return name + ' carried';
-    const item = Object.values(s.items).find(i => i.kind === kind && i.status !== 'used');
-    return name + (item?.holder ? ' with crew' : item?.bank ? ' stored' : '');
+export type ProgressRow = { label: string; state: string; done: boolean };
+
+/** A checked line means the work is finished. A find still has to be collected
+ * and carried to the right station, even if a friend has already opened its case. */
+export function routeProgress(s: ObjectiveState, me: string, route: Exit, knownItems?: Record<string, Item>): ProgressRow[] {
+  const r = s.repairs, items = Object.entries(s.items);
+  const row = (label: string, state: string, done = false) => ({ label, state, done });
+  const status = ([id, item]: [string, Item]) => {
+    if (item.holder) return item.holder === me ? 'Carried' : 'With crew';
+    if (item.bank) return { chest: 'Cabin chest', relay: 'Relay crate', pad: 'Pad crate' }[item.bank];
+    if (item.at?.y !== undefined) return 'Dropped';
+    if (item.inCase) return inClosedCase(item, s.searched) ? 'Missing' : 'Open case';
+    return knownItems?.[id] ? 'Spotted' : 'Missing';
   };
-  if (route === 'boat') return [part('patch', r.patch), part('cord', r.cord), 'Pulls ' + r.pulls + '/' + STARTER_PULLS];
-  if (route === 'mine') return [part('belt', r.belt), drained(s) ? '✓ Gallery drained' : r.drainedAt !== null ? 'Pumping' : 'Flooded', part('wheel', r.wheel)];
-  if (!canCallRescue(s.clock) && s.signalBy === null) return ['No more rescue flights', 'Try the boat or the mine'];
-  return ['Fuses ' + insertedFuses(s) + '/3', s.signalBy !== null ? '✓ Radio' : s.generator.fuel ? '✓ Relay fuel' : 'Relay fuel',
-    part('bulbs', s.pad.bulbs), part('cable', s.pad.cable), s.pad.fuel ? Math.round(s.pad.fuel * 60) + 's of light' : 'Pad fuel'];
+  const part = (kind: ItemKind, fitted: boolean) => {
+    const item = items.find(([, i]) => i.kind === kind && i.status !== 'used');
+    return row(GEAR[kind], fitted ? 'Fitted' : item ? status(item) : 'Missing', fitted);
+  };
+  if (route === 'boat') return [part('patch', r.patch), part('cord', r.cord),
+    row('Outboard', r.pulls >= STARTER_PULLS ? 'Started' : r.pulls ? r.pulls + '/' + STARTER_PULLS + ' pulls' : r.patch && r.cord ? 'Ready' : 'Needs repair', r.pulls >= STARTER_PULLS)];
+  if (route === 'mine') return [part('belt', r.belt), row('Gallery', drained(s) ? 'Drained' : r.drainedAt !== null ? 'Pumping' : 'Flooded', drained(s)), part('wheel', r.wheel)];
+  if (!canCallRescue(s.clock) && s.signalBy === null) return [row('No more flights', 'Try the boat or the mine')];
+  const fitted = insertedFuses(s), called = s.signalBy !== null, relayReady = called || generatorHours(s) > 0;
+  const fuses = items.filter(([, i]) => i.kind === 'fuse' && i.status !== 'used').map(status);
+  const carried = fuses.filter(st => st === 'Carried').length, crew = fuses.filter(st => st === 'With crew').length;
+  const remaining = carried ? carried + ' carried' : crew ? crew + ' with crew' : fuses.find(st => st !== 'Missing') ?? 'Missing';
+  // The two cans are interchangeable. Count each one once, starting with the
+  // generator that needs filling first.
+  const cans = items.filter(([, i]) => i.kind === 'jerry' && i.status !== 'used').map(status).sort((a, b) => Number(a === 'Missing') - Number(b === 'Missing'));
+  return [row('Fuses ' + fitted + '/3', fitted === 3 ? 'Fitted' : remaining, fitted === 3),
+    row('Relay fuel', relayReady ? 'Ready' : cans.shift() ?? 'Missing', relayReady),
+    row('Radio', called ? 'Called' : s.phase === 'powered' ? 'Ready' : 'Off', called),
+    part('bulbs', s.pad.bulbs), part('cable', s.pad.cable),
+    row('Pad fuel', s.pad.fuel > 0 ? Math.floor(s.pad.fuel * 60) + 's left' : cans.shift() ?? 'Missing', s.pad.fuel >= PAD_RESERVE)];
 }
 
-/** A pilot is waiting for the whole party. Anyone in earshot of the pad
- * should see the boarding window, even while tracking another escape.
- * The paper map keeps its chosen page. */
-export function urgentPickup(s:ObjectiveState,metresToPad:number){
-  if(metresToPad>35||s.phase==='escaped')return false;
-  const h=s.helicopter;
-  return h.status==='landed'||h.status==='circling'||
-    (h.status==='inbound'&&h.arrives!==null&&h.arrives-s.clock<=.75);
+/** A live pickup is audible at the pad, even if a friend made the call.
+ * The countdown starts during descent. Boarding opens only at touchdown. */
+export function pickupAlert(s: ObjectiveState, metresToPad: number, touchdown: boolean): Goal | undefined {
+  if (metresToPad > 35 || s.phase === 'escaped') return;
+  const h = s.helicopter, pad = s.pad;
+  const seconds = (until: number) => Math.max(0, Math.ceil((until - s.clock) * 60 - 1e-8)) + 's';
+  if (h.status === 'landed') {
+    if (!touchdown) return { title: 'Helicopter descending', detail: 'Keep the centre clear' };
+    return { title: 'Board the helicopter', detail: seconds(Math.min(h.until ?? Infinity, s.clock + pad.fuel)) + ' left' };
+  }
+  const lights = pad.lit ? 'Pad lights on' : padReady(s) ? 'Pad lights off' : 'Pad needs repairs';
+  if (h.status === 'circling') return { title: 'Helicopter circling', detail: lights + '  ·  ' + seconds(h.until ?? s.clock) + ' left' };
+  if (h.status === 'inbound' && h.arrives !== null && h.arrives - s.clock <= .75) {
+    return { title: 'Helicopter inbound', detail: lights + '  ·  ' + seconds(h.arrives) + ' to arrival' };
+  }
 }
 
 const distance = (a: Point, b?: Point) => b ? Math.hypot(a.x - b.x, a.z - b.z) : Infinity;
@@ -58,72 +115,8 @@ export const clockText = (hours: number) => {
   return String(Math.floor(m / 60)).padStart(2, '0') + ':' + String(m % 60).padStart(2, '0');
 };
 
-/** The notebook reads inventory and completed work only. In particular it receives no
- * player position or lookup for hidden supplies. Walking closer cannot disclose a cache. */
-export function notebook({ state: s, me, route, torch, briefed, finalDay, guest, touchdown }: Omit<GuideInput, 'player' | 'locate'>): Goal {
-  const say = (title: string, detail = '') => ({ title, detail });
-  const have = (kind: ItemKind) => carries(s, me, kind);
-  const r = s.repairs, hours = s.clock;
-  if (s.phase === 'escaped') return say('Off the island');
-  if (!briefed) {
-    if (!hasPack(s, me) && s.items['backpack-cabin']?.status === 'world') return say('Find your backpack', 'Search the cabin');
-    if (!torch) return say('Find a flashlight', 'Check the cabin and porch');
-    if (!s.boardRead) return say('Read the crew’s note', 'Look for a notice board');
-  }
-  const need = (kind: ItemKind) => {
-    const item = Object.values(s.items).find(i => i.kind === kind && i.status !== 'used');
-    const name = GEAR[kind];
-    return name + (item?.holder ? ' with crew' : item?.bank ? ' stored' : '');
-  };
-  if (route === 'boat') {
-    const missing = (['cord', 'patch'] as const).filter(k => !r[k] && !have(k));
-    if (missing.length) {
-      if (!hasPack(s, me) && (have('cord') || have('patch'))) return say('Repair the boat', 'Fit what you’re holding to free your hands');
-      return say('Repair the boat', missing.map(need).join('   ·   '));
-    }
-    if (!r.patch || !r.cord) return say('Repair the boat', 'Fit the parts at the stern');
-    return r.pulls < STARTER_PULLS ? say('Start the outboard', r.pulls + ' / ' + STARTER_PULLS + ' pulls · very loud') : say('Cast off');
-  }
-  if (route === 'mine') {
-    if (!r.belt && !have('belt')) return say('Drain the mine', [need('belt'), ...(!r.wheel && !have('wheel') ? [need('wheel')] : [])].join('   ·   '));
-    if (!r.belt) return say('Repair the pump', 'Fit the drive belt');
-    if (r.drainedAt === null) return say('Start the pump', 'The motor will draw it away');
-    if (!r.wheel && !have('wheel')) return say('Open the floodgate', need('wheel'));
-    if (!r.wheel) return say('Fit the valve wheel', 'Lower gallery');
-    return drained(s) ? say('Open the floodgate') : say('Water receding', Math.ceil((r.drainedAt - hours) * 60) + 's');
-  }
-  const h = s.helicopter, pad = s.pad;
-  const seconds = (until: number | null) => Math.max(0, Math.ceil(((until ?? hours) - hours) * 60 - 1e-8)) + 's';
-  if (h.status === 'landed' && touchdown === false) return say('Helicopter descending', 'Stay inside the lit ring · keep the centre clear');
-  if (h.status === 'landed') return say('Board the helicopter', seconds(Math.min(h.until ?? Infinity, hours + pad.fuel)) + ' left');
-  if (h.status === 'circling') return say(padReady(s) ? 'Turn on the pad lights' : 'Get the pad lights working', seconds(h.until) + ' left');
-  if ((finalDay || !canCallRescue(hours)) && h.status !== 'inbound') return say('No more rescue flights', 'Try the boat or the mine');
-  if (s.signalBy === null) {
-    const fitted = insertedFuses(s);
-    const held = Object.values(s.items).filter(i => i.kind === 'fuse' && i.holder && i.status !== 'used').length;
-    if (fitted < 3) return say(fitted + held < 3 ? 'Find the relay fuses' : 'Fit the relay fuses',
-      fitted + ' fitted · ' + held + ' carried · ' + Math.max(0, 3 - fitted - held) + ' missing');
-    if (!generatorHours(s)) return say('Fuel the generator', have('jerry') ? 'Pour in the fuel' : 'Need a jerry can');
-    if (!s.generator.running) return say('Start the generator', 'Pull the cord');
-    return say('Radio for rescue', 'Pickup at dawn');
-  }
-  if (s.generator.running) return say('Stop the generator', 'Save the remaining fuel');
-  if (pad.lit && pad.fuel < PAD_RESERVE) return say('Turn off the pad lights', 'Refuel before touchdown');
-  if (!padReady(s) || pad.fuel < PAD_RESERVE) {
-    const missing: string[] = [];
-    if (!pad.bulbs) missing.push(have('bulbs') ? 'Fit bulbs' : need('bulbs'));
-    if (!pad.cable) missing.push(have('cable') ? 'Fit cable' : need('cable'));
-    if (pad.fuel < PAD_RESERVE) missing.push(have('jerry') ? 'Refuel' : 'Fuel');
-    return say('Prepare the landing pad', missing.join('   ·   '));
-  }
-  if (watchUntil(s) !== undefined) return say('Keep watch at the pad', guest ? 'Gather with your host' : 'Wait until first light with lamps off');
-  const ready = (h.arrives ?? 0) - hours <= pad.fuel - PAD_RESERVE;
-  return say(pad.lit ? ready ? 'Stay inside the lit ring' : 'Turn off the lights' : ready ? 'Light the pad' : 'Keep the pad dark',
-    'Rescue in ' + seconds(h.arrives) + ' · ' + Math.floor(pad.fuel * 60) + 's of light');
-}
-
 /** Diagnostic walker only. It needs a specific interaction to test, including unknown
- * items. The browser uses notebook() and never passes these targets to the map. */
+ * items. The browser never passes these targets to the map. */
 export function goal({ state: s, me, route, player, torch, briefed, locate, finalDay, guest }: GuideInput): BotStep {
   const r = s.repairs, owns = (kind: ItemKind) => carries(s, me, kind);
   const step = (title: string, detail: string, id?: string): BotStep => ({ title, detail, id, target: id ? locate(id) : undefined });

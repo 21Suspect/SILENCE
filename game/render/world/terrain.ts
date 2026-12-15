@@ -7,6 +7,7 @@ import { createRiver } from './river';
 import { createGroundLayers } from './ground-layers';
 import { loadSurfacePairs } from './surface-pairs';
 import { nearSamples, farSamples } from './ground-samples';
+import { createMountainLair } from './lair';
 import { mountainLayers, mountainGLSL } from './mountain-surface';
 import { horizonGLSL, packHorizonSurface } from './terrain-horizon';
 import { requestHorizonGrid } from './horizon-grid';
@@ -166,6 +167,8 @@ export function createTerrain(scene: THREE.Scene, spawn: THREE.Vector3, renderer
   const groundLayers=createGroundLayers(renderer);textures.push(groundLayers.color,groundLayers.surface);
   // The mountains' scans (mountain-surface.ts), shared across both meshes for the renderer's life.
   const mountain=mountainLayers(renderer);
+  const hollow=WORLD_V2?createMountainLair(renderer):undefined;
+  if(hollow)scene.add(hollow);
   // On the distant terrain's 4 m grid, three panels side by side in one texture (mountainGeo, farGroundGLSL): the range's geology
   // masks, then what the near ground reads per vertex for the distant ground (far-forest-bake.ts groundA, groundB).
   // The masks start neutral (no ridge, no drainage, no debris, level) until the bake comes in, behind the loading veil.
@@ -1097,6 +1100,7 @@ export function createTerrain(scene: THREE.Scene, spawn: THREE.Vector3, renderer
     dispose() {
       stopWorker();disposedMacro=true;heightGrid=undefined;cancelHorizon();
       if(caster)farShadow?.casters.remove(caster);
+      if(hollow){scene.remove(hollow);hollow.geometry.dispose();hollow.material.dispose();}
       for(const variant of groundVariants.values())variant.dispose();for(const {tile,mesh} of terrainChunks.values()){scene.remove(mesh);mesh.geometry.dispose();releaseTerrainBlock(tile.x,tile.z);}terrainChunks.clear();scene.remove(horizon);for(const section of sections)if(section!==horizonGeometry)section.dispose();horizonGeometry?.dispose();horizonMaterial.dispose();horizonCasterMaterial.dispose();scene.remove(seaFloor);seaFloorGeometry.dispose();seaFloorMaterial.dispose();for(const t of textures)t.dispose();for(const g of bridgeGeometries)g.dispose();material.dispose();river.dispose();boulderGeo.dispose();boulderMat.dispose();markerMat.dispose();for(const g of markerGeometries)g.dispose();wood.dispose();
     }
   };

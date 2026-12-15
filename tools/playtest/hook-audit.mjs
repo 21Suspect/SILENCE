@@ -17,7 +17,7 @@ const rows = [], RANGE = 2.4;
 // The run's own stations too: what the bot must reach besides the parts.
 const STATIONS = [['relay-hut', 'fusebox'], ['relay-hut', 'radio'], ['relay-generator', 'pullcord'], ['cabin', 'backpack'], ['landing-pad', 'switch'], ['landing-pad', 'cable_in'], ['landing-pad', 'light0']];
 const targets = [];
-for (const p of L.POI_PLACEMENTS.filter(q => PART_SITES.includes(q.asset) || q.id === L.LAIR_ID)) for (const [kind, hookName] of Object.entries(HOOK_OF)) targets.push([p, kind, hookName]);
+for (const p of L.POI_PLACEMENTS.filter(q => PART_SITES.includes(q.asset) || q.id === L.CACHE_ID)) for (const [kind, hookName] of Object.entries(HOOK_OF)) targets.push([p, kind, hookName]);
 for (const [id, hookName] of STATIONS) { const p = L.POI_PLACEMENTS.find(q => q.id === id); if (p) targets.push([p, 'station', hookName]); }
 for (const [p, kind, hookName] of targets) {
   {

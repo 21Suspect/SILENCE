@@ -56,3 +56,19 @@ test('the scene fog is out of the way while compiling, as in the shadow pass, an
   assert.equal(seen, null);
   assert.ok(fogged.fog.isFogExp2);
 });
+
+test('the hidden Listener primes its skinned depth uniforms separately from rigid casters', () => {
+  const renderer = stubRenderer(), warmer = createShadowProgramWarmer(renderer);
+  let warmed = 0;
+  renderer.properties = { get: () => ({ currentProgram: { getUniforms() { warmed++; } } }) };
+  const group = new THREE.Group(), geometry = new THREE.BoxGeometry(), surface = new THREE.MeshStandardMaterial();
+  group.visible = false;
+  for (const mesh of [new THREE.Mesh(geometry, surface), new THREE.SkinnedMesh(geometry, surface)]) {
+    mesh.castShadow = true; group.add(mesh);
+  }
+  assert.equal(warmer.compile(group, camera, scene), 2);
+  assert.equal(warmer.variants, 2);
+  assert.equal(warmed, 0);
+  warmer.warmSkinnedUniforms();
+  assert.equal(warmed, 1);
+});

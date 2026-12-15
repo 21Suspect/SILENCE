@@ -37,13 +37,13 @@ const here = (p, x = 0, z = 0) => {
   const [a, b] = L.placeLocal(p, x, z);
   return { x: a, z: b };
 };
-const layout = placeParts(pois, { seed, lairId: L.LAIR_ID });
+const layout = placeParts(pois, { seed, cacheId: L.CACHE_ID });
 const gear = partsToItems(layout);
 const items = { ...gear, ...salvage(pois, seed, gear) };
 const locations = {
   cabin: here(site('cabin'), ...site('cabin').entrance),
   boat: fittings.boat.target, pump: fittings.pump.target, gate: fittings.gate.target,
-  pad: here(L.LANDING_PAD), relay: here(site('relay-hut')), lair: here(site(L.LAIR_ID)),
+  pad: here(L.LANDING_PAD), relay: here(site('relay-hut')), cache: here(site(L.CACHE_ID)),
 };
 for (const p of pois) {
   const c = caseSite(p);
@@ -77,13 +77,13 @@ const seconds = {
 };
 const { coastZ } = await import('../../game/sim/world/coastal-geography.ts');
 const shore = Array.from({ length: 241 }, (_, i) => { const x = fittings.boat.x - 20 + i * .5; return [x, coastZ(x)]; });
-const review = { seed, island: islandName(), lair: L.LAIR_ID, locations, items, pois, trails: L.TRAIL_LINES, main, road: data.road, river: data.river,
+const review = { seed, island: islandName(), cache: L.CACHE_ID, locations, items, pois, trails: L.TRAIL_LINES, main, road: data.road, river: data.river,
   projection: { scale: sheet.proj.scale, origin: sheet.proj.toCanvas(0, 0) }, fittings, posts, shore, sweep, seconds,
   fords: L.FORDS, junctions: L.JUNCTIONS, bridge: L.ROAD_CROSSING, scatter: L.SCATTER_PLACEMENTS, walks };
 const { inspectSites } = await import('./survey-sites.mjs');
 review.zones = inspectSites(review, assets, here);
 writeFileSync(out('.json'), JSON.stringify(review, (_, n) => typeof n === 'number' ? Math.round(n * 1000) / 1000 : n));
-console.log(seed, islandName(), 'lair', L.LAIR_ID, 'trails', L.TRAIL_LINES.length, 'places', pois.length, 'labels', sheet.labels.spots.size);
+console.log(seed, islandName(), 'cache', L.CACHE_ID, 'trails', L.TRAIL_LINES.length, 'places', pois.length, 'labels', sheet.labels.spots.size);
 for (const [id, p] of Object.entries(locations)) console.log(id, items[id]?.poiId ?? '-', Math.round(p.x), Math.round(p.z));
 for (const { ids, legs, direct, walk } of walks) console.log(ids.join(' > '), direct, 'straight,', walk, 'by paths', legs.map(l => l.walk ?? 'direct'));
 console.log('Early sweep', sweep.walk, 'm at constant speed in seconds', seconds);

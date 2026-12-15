@@ -1,7 +1,11 @@
-import type { Coop, Snapshot } from './coop';
+import type { Coop, Input, Snapshot } from './coop';
 import type { WorldV2 } from '../render/props/world-v2';
 import type { ObjectiveAction, ObjectiveEvent } from '../sim/objectives/objectives';
-import { expectedItems, guestAction, near, readPose, reconcileParty, validPoint, type Input, type Mark, type Pose, type Sound } from '../sim/run/party';
+import { expectedItems, guestAction, near, readPose, reconcileParty, validPoint, type Mark, type Pose, type Sound } from '../sim/run/party';
+import { createPebblePocket } from '../sim/player/pebble-pocket';
+import { PEBBLE_CAPACITY } from '../sim/player/pebble';
+import { pebbleSites } from '../sim/world/pebble-sites';
+import { surveyHeightAt } from '../sim/world/world';
 import type { Point } from '../sim/objectives/guide';
 import { NOISE } from '../sim/noise/noise-scale';
 
@@ -11,6 +15,7 @@ type Hooks = {
   heard(sound: Sound): void; remoteSound(sound: Sound): void;
   roster(ids: readonly string[]): void; disconnected(reason: string): void;
   attending?(): number | undefined;
+  pebblePicked?(): void;
   intent?(id: string, attending: number | undefined, request: Input['rescue'], receipt?: Input['receipt']): void;
   incapacitatedAt?(id: string): Pick<Pose,'x'|'y'|'z'> | undefined;
 };
@@ -28,16 +33,53 @@ export function createPartyGame(channel: Coop, world: WorldV2, hooks: Hooks) {
   let previousIds: string[] = [], active = false, bikeAt = 0, latest = 0, wake = 0, rescueVersion = -1;
   let pressed: number | undefined, attempt=0, published=0;
   let events: ObjectiveEvent[] = [], sounds: Sound[] = [];
+  const pocket = createPebblePocket();
+  let pocketVersion = -1, airborne: string | undefined;
+  const pending = new Map<string, number>();
   const finished = () => current?.run.status === 'lost' || current?.run.status === 'won' || world.objectiveState.phase === 'escaped';
   const waiting = () => channel.guest && !finished() && (!current || current.paused || performance.now() - latest > SILENCE_MS);
   const send = (payload: Omit<Input, 'pose'>) => {
-    if (!current || !channel.online || finished()) return;
+    if (!current || !channel.online || finished()) return false;
     const pose = hooks.pose();
     const attending = active ? hooks.attending?.() : undefined;
     const release=pressed!==undefined && attending===undefined;
     if(attending!==pressed){pressed=attending;if(pressed!==undefined)attempt++;}
     const aid=attending?{attending,receipt:{attempt,seen:current.elapsed}}:release?{attending:0}:{};
-    channel.input({ ...payload, ...aid, pose: active ? pose : { ...pose, breath: false, torch: false }, wake: current.wake });
+    return channel.input({ ...payload, ...aid, pose: active ? pose : { ...pose, breath: false, torch: false }, wake: current.wake }) !== false;
+  };
+  // A guest can be far outside the host's registered prompts. Check the actual seeded stone and its ground height.
+  const withinReach = (pose: Pose, id: string) => {
+    const site = pebbleSites().find(p => p.id === id);
+    if (!site || !near(pose, site, 2.45)) return false;
+    const dy = pose.y + (pose.crouch ? 1.05 : 1.69) - surveyHeightAt(site.x, site.z) - .05;
+    return Math.hypot(pose.x - site.x, dy, pose.z - site.z) <= 2.55;
+  };
+  const canAct = () => active && !waiting() && !finished() && !hooks.incapacitatedAt?.(channel.me) && !hooks.attending?.() && !hooks.pose().bike;
+  // Hide a requested pickup immediately, but only spend stones the host has confirmed. An older frame in flight
+  // must not refill a just-thrown stone. Expire unconfirmed requests on a full snapshot after the silence timeout.
+  const available = () => pocket.held(channel.me).filter(id => !pending.has(id));
+  const pebbles = {
+    taken: (id: string) => pocket.taken(id) || pending.has(id),
+    count: () => pending.size ? available().length : pocket.held(channel.me).length,
+    collect(id: string) {
+      if (!canAct() || pebbles.taken(id) || pebbles.count() >= PEBBLE_CAPACITY || !withinReach(hooks.pose(), id)) return false;
+      if (channel.guest) {
+        if (!send({ pebble: { kind: 'take', id } })) return false;
+        pending.set(id, performance.now()); return true;
+      }
+      if (!pocket.take(channel.me, id)) return false;
+      hooks.pebblePicked?.(); return true;
+    },
+    toss() {
+      const id = available()[0];
+      if (!id || !canAct()) return false;
+      if (channel.guest) {
+        if (!send({ pebble: { kind: 'toss', id } })) return false;
+        pending.set(id, performance.now());
+      } else if (!pocket.spend(channel.me, id)) return false;
+      airborne = id;
+      return true;
+    },
   };
   const locate = (id: string) => world.interaction.position(id);
   const markSpot = (by: string, p: Point) => { mark = { x: p.x, z: p.z, by }; markUntil = performance.now() + 14_000; };
@@ -50,6 +92,7 @@ export function createPartyGame(channel: Coop, world: WorldV2, hooks: Hooks) {
     for (const id of others.keys()) if (!ids.includes(id)) { others.delete(id); pulled.delete(id); poseAt.delete(id); }
     if (mark && !ids.includes(mark.by)) mark = undefined;
     if (!channel.guest) {
+      for (const id of departing) pocket.leave(id);
       world.objectives.setState(reconcileParty(world.objectiveState, ids)); dirty = true;
     }
     if (departing.length) hooks.note(returned ? 'A hiker left · gear returned to the cabin chest' : 'A hiker left');
@@ -61,6 +104,7 @@ export function createPartyGame(channel: Coop, world: WorldV2, hooks: Hooks) {
     closed(reason) {
       if (!channel.guest) membership([channel.me]);
       others.clear(); pulled.clear(); poseAt.clear(); sentDoors.clear();
+      pending.clear(); airborne = undefined;
       active = false; last = full = -Infinity; mark = pressed = undefined; events = []; sounds = [];
       // The winner's card belongs to each tab. A host starting a new game should not
       // cover it with a disconnected lobby or stop a guest's last-dawn fade.
@@ -97,7 +141,21 @@ export function createPartyGame(channel: Coop, world: WorldV2, hooks: Hooks) {
         hooks.intent?.(id,undefined,undefined);return;
       }
       hooks.intent?.(id, data.attending||undefined, data.rescue, data.attending?receipt:undefined);
-      if (data.rescue || data.attending) return;
+      // The stone is already in flight if the thrower starts helping someone before it lands.
+      if ((data.rescue || data.attending) && data.pebble?.kind !== 'impact') return;
+      if (data.pebble) {
+        const request = data.pebble;
+        if (typeof request.id !== 'string' || data.wake !== wake) return;
+        if (request.kind === 'impact') {
+          if (!validPoint(request) || !pocket.impact(id, request.id, request, performance.now())) return;
+          const sound = { source: 'stone', x: request.x, z: request.z, loudness: NOISE.alarm, hiker: id };
+          hooks.heard(sound); hooks.remoteSound(sound); if (sounds.length < 24) sounds.push(sound);
+        } else if (!pose.bike) {
+          if (request.kind === 'take' && withinReach(pose, request.id)) pocket.take(id, request.id);
+          if (request.kind === 'toss') pocket.toss(id, request.id, pose, performance.now());
+        }
+        return;
+      }
       const a = data.action;
       if (a) {
         const accepted = guestAction(a, id, pose, locate, Math.random);
@@ -124,7 +182,7 @@ export function createPartyGame(channel: Coop, world: WorldV2, hooks: Hooks) {
       }
       const n = data.sound;
       if (n && typeof n.source === 'string' && Object.hasOwn(distanceLimit, n.source) && validPoint(n) &&
-          near(pose, n, n.source === 'stone' ? 50 : 4) && Number.isFinite(n.loudness) && n.loudness > 0) {
+          n.source !== 'stone' && near(pose, n, 4) && Number.isFinite(n.loudness) && n.loudness > 0) {
         const sound = { source: n.source, x: n.x, z: n.z, loudness: Math.min(n.loudness, distanceLimit[n.source]), hiker: id };
         hooks.heard(sound); hooks.remoteSound(sound); if (sounds.length < 24) sounds.push(sound);
       }
@@ -137,7 +195,18 @@ export function createPartyGame(channel: Coop, world: WorldV2, hooks: Hooks) {
       const joining = !current;
       if (joining && !Array.isArray(frame.objectives?.packs?.[channel.me])) return;
       const previous = current?.run;
+      if (frame.wake !== current?.wake) { pending.clear(); airborne = undefined; }
       latest = performance.now(); current = frame; others.clear();
+      if (frame.pebbles) {
+        const before = pocket.held(channel.me);
+        pocket.restore(frame.pebbles);
+        const held = pocket.held(channel.me);
+        for (const [id, at] of pending) {
+          if (before.includes(id) ? !held.includes(id) : pocket.taken(id)) pending.delete(id);
+          else if (latest - at > SILENCE_MS) pending.delete(id);
+        }
+        if (!joining && held.some(id => !before.includes(id))) hooks.pebblePicked?.();
+      }
       for (const member of frame.members) {
         if (!Array.isArray(member)) continue;
         const [id, p] = member;
@@ -198,10 +267,12 @@ export function createPartyGame(channel: Coop, world: WorldV2, hooks: Hooks) {
     if (events.length) snapshot.events = events;
     if (sounds.length) snapshot.sounds = sounds;
     if (all) snapshot.objectives = world.objectiveState;
+    if (host.wake !== wake) pocket.clearFlights();
+    if (all || pocket.version !== pocketVersion) snapshot.pebbles = pocket.snapshot();
     // The settled skeleton travels on changes and periodic full frames only.
     if (!all && snapshot.rescue?.version === rescueVersion) delete snapshot.rescue;
-    sounds = [];
-    if (channel.world(snapshot) === false) { dirty = true; return; }
+    if (channel.world(snapshot) === false) { sounds = sounds.filter(n => n.source === 'stone'); dirty = true; return; }
+    sounds = []; pocketVersion = pocket.version;
     events = []; wake = host.wake; published=host.elapsed; rescueVersion = host.rescue?.version ?? -1;
     if (all) { dirty = false; full = now; }
   }
@@ -214,7 +285,7 @@ export function createPartyGame(channel: Coop, world: WorldV2, hooks: Hooks) {
   };
   globalThis.document?.addEventListener?.('visibilitychange', hide);
   return {
-    others,
+    others, pebbles,
     get mark() { return mark; },
     get snapshot() { return current; },
     get waiting() { return waiting(); },
@@ -227,6 +298,11 @@ export function createPartyGame(channel: Coop, world: WorldV2, hooks: Hooks) {
     door(door: Input['door']) { if (!channel.guest) return false; send({ door }); return true; },
     ping(at: Point) { if (channel.guest) send({ ping: at }); else markSpot(channel.me, at); },
     sound(n: Sound) {
+      if (n.source === 'stone') {
+        const id = airborne; airborne = undefined;
+        if (!id) return;
+        if (channel.guest) { send({ pebble: { kind: 'impact', id, x: n.x, z: n.z } }); return; }
+      }
       if (!channel.online) return;
       if (n.source === 'bicycle') { if (performance.now() < bikeAt) return; bikeAt = performance.now() + 200; }
       if (channel.guest) { if (Object.hasOwn(distanceLimit, n.source)) send({ sound: n }); }

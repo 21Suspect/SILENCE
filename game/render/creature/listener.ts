@@ -65,7 +65,7 @@ export function createListener(scene: THREE.Scene, heightAt: (x: number, z: numb
     solidsAge += dt;
     if (solidsAge <= .2) return;
     solidsAge = 0;
-    solids = (world?.nearby(anchor.x, anchor.z, 11) ?? []).filter(o => !o.tag?.startsWith('creature') && !WALKABLE.has(o.tag ?? ''));
+    solids = (world?.nearby(anchor.x, anchor.z, 11) ?? []).filter(o => !o.tag?.startsWith('creature') && o.tag !== 'lair rock' && !WALKABLE.has(o.tag ?? ''));
     trunks.length = 0;
     for (const o of solids) {
       if (o === climbing || o.kind !== 'capsule' || o.tag !== 'tree') continue;

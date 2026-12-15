@@ -2,7 +2,8 @@ import type * as THREE from 'three';
 import {createBreathing, makeBreath, type Breath} from '../sim/player/breathing';
 import { CAPTURE } from '../sim/player/capture';
 import type { ItemKind } from '../sim/objectives/objectives';
-import { waterHeightAt } from '../sim/world/world';
+import { biomeAt, waterHeightAt } from '../sim/world/world';
+import { lairExclusion } from '../sim/world/lair';
 import { surfaceAt } from '../sim/world/surface';
 import { coastDistance, SEA_LEVEL } from '../sim/world/coastal-geography';
 import { surfAtWaterline } from '../sim/world/surf';
@@ -20,7 +21,8 @@ import { streamPoint } from './water-position';
 import { captureCue, captureHearing, capturePan, type Action, type CaptureContact, type Landing } from './capture-audio';
 import { gearContact, type GearContact } from './gear';
 import { creatureTexture, type Texture } from './creature-textures';
-import { createCreatureVoice, cueShape, phraseLength } from './creature-cues';
+import { foliagePlan, foliageBuffer, FOLIAGE_TAKES } from './creature-foliage';
+import { createCreatureVoice, cueShape, phraseLength, lairPlan, lairCry } from './creature-cues';
 import { perfOn } from '../core/perf-flags';
 import { pullPlan, outboardPull, buildPull } from './generator-audio';
 import { footfallPlan, creakPlan, createVoicePool, buildFootfall, buildCreak, buildScratch, buildCrash, createBrush, crackleBuffer, type Brush, type FootSurface, type Voice } from './creature-steps';
@@ -96,6 +98,7 @@ export class ForestAudio {
   private gaspAt = -Infinity;
   private ownBreaths = new Set<AudioScheduledSourceNode>();
   private planAt = 0;
+  private alpine = 0;
   private waterAt = 0;
   private waterPresence = 0;
   private water: Partial<Record<'river'|'surf',WaterSound>> = {};
@@ -117,6 +120,7 @@ export class ForestAudio {
   private lastStep = -10;
   private age = 0;
   private lastStalkCue = -Infinity;
+  private lastLair = -Infinity;
   private throat = createCreatureVoice();
   private shapes = new WeakMap<AudioBuffer, ReturnType<typeof cueShape>>();
   private revealBuffer: AudioBuffer | null = null;
@@ -132,7 +136,7 @@ export class ForestAudio {
   private hushLevel = 0;
   private lastTake = new Map<CreatureSound, number>();
   private lastTexture = new Map<Texture,number>();
-  private revealSource: AudioBufferSourceNode | null = null;
+  private reveal?: { source: AudioBufferSourceNode; level: GainNode };
   private position: Point = { x: 0, y: 0, z: 0 };
   // Running engines (generator, pump): one looping voice each while it is on and within earshot. The loops are synthesized once per kind.
   private engines = new Map<string, { kind: EngineKind; position: Point; rate: number; voice?: { source: AudioBufferSourceNode; gain: GainNode; filter: BiquadFilterNode; pan: PannerNode } }>();
@@ -146,6 +150,7 @@ export class ForestAudio {
   // The Listener's feet: at most a few voices at once (creature-steps.ts).
   // The claws lifting off have their own few voices: at a charge (some 70 a second with the landings) they must never take a landing's.
   private stepPool = createVoicePool(); private liftPool = createVoicePool(6);
+  private nextFoliage = 0; private lastFoliage = 0;
   private brush: { voice: Brush; pan: PannerNode; next: number; moving: boolean } | null = null;
 
   async start(): Promise<void> {
@@ -195,7 +200,7 @@ export class ForestAudio {
     this.buses = { day: context.createGain(), night: context.createGain(), wind: context.createGain() };
     for (const [group, bus] of Object.entries(this.buses)) {
       bus.gain.value = 0;
-      bus.connect(group === 'wind' ? this.mix.wind : group === 'day' ? this.mix.birds : this.mix.outside);
+      bus.connect(group === 'wind' ? this.mix.wind : group === 'day' ? this.mix.birds : this.mix.insects);
     }
   }
 
@@ -703,7 +708,7 @@ export class ForestAudio {
   /** Localized spawn cue: HRTF bearing without losing audibility at range. */
   creatureReveal(position: Point): boolean {
     if (!this.context || this.context.state !== 'running' || !this.creatureGroup || !this.revealBuffer) return false;
-    this.revealSource?.stop();
+    this.reveal?.source.stop();
     const source=this.context.createBufferSource(),gain=this.context.createGain();
     const now=this.context.currentTime;
     source.buffer=this.revealBuffer;
@@ -714,9 +719,21 @@ export class ForestAudio {
     gain.gain.linearRampToValueAtTime(0,now+3.45);
     const panner=this.context.createPanner();panner.panningModel='HRTF';panner.rolloffFactor=0;panner.channelCount=1;panner.channelCountMode='explicit';
     panner.positionX.value=position.x;panner.positionY.value=position.y;panner.positionZ.value=position.z;
-    source.connect(gain).connect(panner).connect(this.creatureGroup);this.track(source,[gain,panner]);
-    this.revealSource=source;source.addEventListener('ended',()=>{if(this.revealSource===source)this.revealSource=null;});
+    // The torch can provoke a hiss during this fade. Keep a separate trim
+    // so the reaction leaves the original fade and its end time intact.
+    const level=this.context.createGain();
+    source.connect(gain).connect(level).connect(panner).connect(this.creatureGroup);this.track(source,[gain,level,panner]);
+    this.reveal={source,level};source.addEventListener('ended',()=>{if(this.reveal?.source===source)this.reveal=undefined;});
     source.start(now,offset);source.stop(now+3.5);return true;
+  }
+
+  private take(group: CreatureSound) {
+    const takes=this.samples.get(group);
+    if (!takes?.length) return;
+    let index = Math.floor(Math.random() * takes.length);
+    if (takes.length > 1 && index === this.lastTake.get(group)) index = (index + 1 + Math.floor(Math.random() * (takes.length - 1))) % takes.length;
+    this.lastTake.set(group, index);
+    return takes[index];
   }
 
   /**
@@ -725,7 +742,6 @@ export class ForestAudio {
    * `reach` is the distance (m) at which it starts to fall away.
    */
   private sample(group: CreatureSound, position: Point, level: number, reach: number, strike=false): boolean {
-    const takes = this.samples.get(group);
     if (!this.context || this.context.state !== 'running' || !this.creatureGroup) return false;
     let clip: AudioBuffer;
     const rattle=strike && this.rattles.length>0;
@@ -734,11 +750,9 @@ export class ForestAudio {
       clip=this.rattles[this.lastRattle];
     } else if (strike) clip=this.texture('rasp');
     else {
-      if(!takes?.length)return false;
-      let index = Math.floor(Math.random() * takes.length);
-      if (takes.length > 1 && index === this.lastTake.get(group)) index = (index + 1 + Math.floor(Math.random() * (takes.length - 1))) % takes.length;
-      this.lastTake.set(group, index);
-      clip=takes[index];
+      const take=this.take(group);
+      if (!take) return false;
+      clip=take;
     }
     const c = this.context, source = c.createBufferSource(), gain = c.createGain(), pan = c.createPanner();
     const now = c.currentTime, shape = this.shapes.get(clip) ?? { offset:0, level:1 };
@@ -750,14 +764,16 @@ export class ForestAudio {
     const until = now + (strike ? Math.min(duration,CAPTURE.gape-.074) : duration);
     source.buffer = clip; source.playbackRate.value = rate;
     const target = level * shape.level * (rattle?1.62:strike?.57:1);
-    gain.gain.setValueAtTime(rattle?0:target,now);
+    gain.gain.setValueAtTime(rattle || group==='call'?0:target,now);
+    if (group==='call') gain.gain.linearRampToValueAtTime(target,now+.18);
     if (rattle) gain.gain.linearRampToValueAtTime(target,now+.041);
     if (strike && until-now > CAPTURE.hoist) {
       // The lens is caught at .26 s. Let the cry fall away around the hoist
       // so the jaw can open audibly before the second lunge.
       gain.gain.setValueAtTime(target,now+CAPTURE.clutch*.82);
       gain.gain.linearRampToValueAtTime(target*.33,now+CAPTURE.hoist);
-    } else gain.gain.setValueAtTime(target,Math.max(now,until-.23));
+    } else if (group==='call') gain.gain.setValueAtTime(target,Math.max(now,until-1.68));
+    else gain.gain.setValueAtTime(target,Math.max(now,until-.23));
     gain.gain.linearRampToValueAtTime(0,until);
     pan.panningModel = 'HRTF'; pan.distanceModel = 'inverse'; pan.refDistance = reach; pan.maxDistance = 160; pan.rolloffFactor = 1;
     pan.positionX.value = position.x; pan.positionY.value = position.y; pan.positionZ.value = position.z;
@@ -769,6 +785,28 @@ export class ForestAudio {
         mouth.filter.frequency.setTargetAtTime(18300,now,.018);
       }
       output=mouth.filter;
+    }
+    if (group==='call') {
+      // The hollow far call already has the forest tail. Let a brief tear from
+      // the hunting voice rise through it, filtered and on the same moving pan
+      // so a warning can silence both in one breath.
+      const cries=this.samples.get('screech');
+      if (cries?.length) {
+        const cry=c.createBufferSource(), band=c.createBiquadFilter(), breath=c.createGain();
+        cry.buffer=cries[Math.floor(Math.random()*cries.length)];
+        const rate=.85+Math.random()*.15;
+        cry.playbackRate.setValueAtTime(rate,now+.11);
+        cry.playbackRate.linearRampToValueAtTime(rate*1.14,now+.56);
+        cry.playbackRate.linearRampToValueAtTime(rate*.76,now+1.94);
+        band.type='bandpass'; band.frequency.value=1040; band.Q.value=1.04;
+        breath.gain.setValueAtTime(0,now);
+        breath.gain.linearRampToValueAtTime(2.1,now+.52);
+        breath.gain.linearRampToValueAtTime(1.31,now+1.26);
+        breath.gain.exponentialRampToValueAtTime(.015,now+2.6);
+        cry.connect(band).connect(breath).connect(gain);
+        this.track(cry,[band,breath]);
+        cry.start(now+.11);cry.stop(now+2.68);
+      }
     }
     if (!strike && group==='screech') {
       // When it rears, soften the shrill upper voice in the original call.
@@ -819,7 +857,8 @@ export class ForestAudio {
   /** Pinned by the torch. */
   hiss(position: Point): void {
     if(this.context)this.focusUntil=this.context.currentTime+.81;
-    this.sample('hiss', position, .82, 6);
+    if (this.sample('hiss', position, .82, 6) && this.reveal)
+      this.reveal.level.gain.setTargetAtTime(.56,this.reveal.level.context.currentTime,.04);
   }
 
   /** A short intake followed by two hard mouth clicks, timed to leave the reaction window clear. */
@@ -851,11 +890,33 @@ export class ForestAudio {
     this.onCreatureCue?.('warning', position);
   }
 
-  cue(kind: 'branch' | 'breath' | 'call', position: THREE.Vector3): void {
+  cue(kind: 'branch' | 'breath' | 'call' | 'lair', position: THREE.Vector3): void {
     if (!this.context || this.context.state !== 'running') return;
-    if (kind === 'branch') this.sample('branch', position, 1, 12);
-    else if (kind === 'call') this.sample('call', position, .9, 35);
-    else {
+    if (kind === 'lair') {
+      const now=this.context.currentTime;
+      if (now-this.lastLair<8 || !this.creatureGroup) return;
+      const plan=lairPlan(Math.hypot(position.x-this.position.x,position.z-this.position.z));
+      if (!plan) return;
+      const clip=this.take('screech') ?? this.take('call');
+      if (!clip) return;
+      this.lastLair=now;
+      const pan=this.creaturePanner(position);
+      pan.rolloffFactor=0;
+      const {cry,echo,gain,nodes,until}=lairCry(this.context,clip,pan,plan,now);
+      this.track(cry); this.track(echo,nodes);
+      this.throat.start({source:echo,pan,gain,origin:position,until},now,true);
+      this.hush(.52);
+      this.onCreatureCue?.('call',position);
+    } else if (kind === 'branch') this.sample('branch', position, 1, 12);
+    else if (kind === 'call') {
+      // The birds briefly die back after the cry. Let the wind carry on in
+      // the gap, then the ordinary proximity hush takes over as it closes.
+      const d=Math.hypot(position.x-this.position.x,position.z-this.position.z);
+      // A call from the lair can be 320 m away. Give just that distant
+      // voice room under the birds without raising the close encounter.
+      const reach=33+40*smoothstep(d,65,290);
+      if (this.sample('call',position,.192,reach)) this.hush(.84-.29*smoothstep(d,65,125));
+    } else {
       const to = this.creatureGroup ?? undefined;
       this.noiseHit({ duration: 2.3, level: 0.055, frequency: 680, type: 'bandpass', attack: 0.65, position, to });
       this.noiseHit({ duration: 2.1, level: 0.017, frequency: 1400, type: 'bandpass', attack: 0.8, position, delay: 0.1, to });
@@ -997,6 +1058,9 @@ export class ForestAudio {
     const now = c.currentTime + Math.random() * .02;
     if (!(lift ? this.liftPool : this.stepPool).take(now, plan.duration + .03)) return false;
     const pan = this.creaturePanner(position);
+    // Keep the quiet gait legible between the swishes, also on open
+    // ground where nothing catches. A charge already carries on its own.
+    if (!lift) pan.refDistance = 5 + 6*(1-smoothstep(speed,3,8));
     this.playVoice(buildFootfall(c, plan, pan, this.noise, name => this.beds.get(name), now), pan);
     if (!lift) this.onCreatureCue?.('step', position);
     return true;
@@ -1004,9 +1068,9 @@ export class ForestAudio {
 
   /**
    * The legs' brush between the footfalls (creature-steps.ts createBrush), following the creature: call every frame while it is
-   * near and seen with where its body is, how fast it goes and what it is on. Stop the loop after it falls still.
+   * within earshot, including off camera. Only brush leaves in the forest, since bare sand also counts as earth.
    */
-  creatureMove(position: Point | null, speed = 0, surface: FootSurface = 'earth'): void {
+  creatureMove(position: Point | null, speed = 0, surface: FootSurface = 'earth', forest = false): void {
     const c = this.context;
     if (!c || c.state !== 'running' || !this.creatureGroup || !this.noise) return;
     const now = c.currentTime;
@@ -1021,6 +1085,23 @@ export class ForestAudio {
       return;
     }
     if (!this.brush) { const pan = this.creaturePanner(position); this.brush = { voice: createBrush(c, pan, this.noise), pan, next: 0, moving: false }; }
+    if (now >= this.nextFoliage && now >= this.focusUntil) {
+      const plan = foliagePlan(speed,surface,forest,Math.hypot(position.x-this.position.x,position.z-this.position.z));
+      if (plan) {
+        this.nextFoliage = now+plan.next;
+        this.lastFoliage = (this.lastFoliage+1+Math.floor(Math.random()*(FOLIAGE_TAKES-1)))%FOLIAGE_TAKES;
+        // A bent stem springs back where it was struck, even after the legs have moved on.
+        const pan=this.creaturePanner(position), source=c.createBufferSource(), gain=c.createGain(), air=c.createBiquadFilter();
+        source.buffer=foliageBuffer(c,this.lastFoliage);
+        source.playbackRate.value=plan.rate;
+        gain.gain.value=plan.level;
+        air.type='lowpass'; air.frequency.value=plan.cutoff; air.Q.value=-.8;
+        pan.refDistance=12;
+        source.connect(air).connect(gain).connect(pan);
+        this.track(source,[air,gain,pan]);
+        source.start(now);
+      }
+    }
     const b = this.brush;
     b.pan.positionX.value = position.x; b.pan.positionY.value = position.y; b.pan.positionZ.value = position.z;
     if (!b.moving || now >= b.next) { b.voice.set(speed, surface, now); b.next = now + .06 + Math.random() * .08; b.moving = true; }
@@ -1080,7 +1161,7 @@ export class ForestAudio {
     const awake = !escape && blackout < .99 && now>=this.caughtUntil;
     const gallery = info.gate && (info.indoors || info.workId==='exit:gallery') ?
       .46*(1-smoothstep(Math.hypot(info.gate.x-info.position.x,info.gate.z-info.position.z),2.6,6)) : 0;
-    this.mix?.update(now, { darkness: info.darkness, pressure, indoors: info.indoors, held: info.breathHeld || now<this.wakingUntil,
+    this.mix?.update(now, { darkness: info.darkness, hush: this.hushLevel, alpine: this.alpine, pressure, indoors: info.indoors, held: info.breathHeld || now<this.wakingUntil,
       warning: now < this.focusUntil, impact:now<this.impactUntil,blackout,
       tunnel: Math.max(gallery,escape?.tunnel??0), shore:escape?.shore });
     const touch = this.contact(awake ? info.workId : undefined, info.workProgress);
@@ -1143,6 +1224,9 @@ export class ForestAudio {
     const d = WORLD_V2 && (this.age>=this.planAt || this.water.surf) ? coastDistance(x,z) : Infinity;
     if (this.age >= this.planAt) {
       this.planAt = this.age + .5;
+      // The bare chute reaches below the tree line, where the island's
+      // height-based biome alone would bring back the forest insects.
+      this.alpine = WORLD_V2 ? Math.max(biomeAt(x,z).alpine,lairExclusion(x,z)) : 0;
       this.bank?.update({age:this.age,darkness:info.darkness,river:point.distance,shore:Math.abs(d)});
     }
     this.waterLoop('river',point.distance);
@@ -1220,7 +1304,7 @@ export class ForestAudio {
     const night = smoothstep(info.darkness, .35, .78), quiet = 1 - this.hushLevel;
     const gust = .55 + Math.sin(this.age * .071) * .2 + Math.sin(this.age * .19 + 2.2) * .13 + Math.sin(this.age * .023 + 1) * .12;
     buses.day.gain.setTargetAtTime((1 - night) * .71 * (1 - this.hushLevel * .9) * (1 - this.waterPresence * .46), now, .6);
-    buses.night.gain.setTargetAtTime(night * .7 * (.35 + .65 * quiet), now, .6);
+    buses.night.gain.setTargetAtTime(night * .7 * (.31 + .69 * quiet * quiet), now, .6);
     buses.wind.gain.setTargetAtTime(.44 * gust * (.75 + .25 * night), now, .8);
     // An owl, far off, on some nights: a stretch of the recording from a random point, then gone.
     if (this.age > this.owlAt) {
@@ -1274,6 +1358,6 @@ export class ForestAudio {
     this.noise = null; this.engines.clear(); this.engineBuffers.clear(); this.humHolds.clear(); this.pulls.clear();
     this.stepPool.clear(); this.liftPool.clear(); this.brush = null;
     this.userMaster = null; this.ambienceGroup = null; this.creatureGroup = null;
-    this.riverPanner = null;this.surfVoices=[];this.samples.clear();this.revealBuffer=null;this.riverGain=null;this.ambienceDirections.clear();this.buses=null;this.voices={};this.beds.clear();
+    this.riverPanner = null;this.surfVoices=[];this.samples.clear();this.revealBuffer=null;this.reveal=undefined;this.riverGain=null;this.ambienceDirections.clear();this.buses=null;this.voices={};this.beds.clear();
   }
 }

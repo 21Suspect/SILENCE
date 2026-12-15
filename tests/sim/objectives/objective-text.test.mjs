@@ -2,7 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import '../../helpers/register-ts-hooks.mjs';
 const { initialState, applyAction, heldKind, guideKind, FUSE_SLOTS } = await import('../../../game/sim/objectives/objectives.ts');
-const { objectiveText, boardLines, MAX_LINES, TICK, generatorPrompt, fuseBoxPrompt, radioPrompt, BOARD_HOW } = await import('../../../game/sim/objectives/objective-text.ts');
+const { objectiveText, boardLines, MAX_LINES, TICK, generatorPrompt, fuseBoxPrompt, radioPrompt } = await import('../../../game/sim/objectives/objective-text.ts');
 
 const me = 'p1';
 const run = (state, ...actions) => actions.reduce((s, a) => applyAction(s, a).state, state);
@@ -180,15 +180,16 @@ test('the generator, fuse box and radio prompts name the thing and say the fuel'
   assert.equal(radioPrompt(run(seeded(), ...allFuses, ...fuel, start)), 'Left click to call the helicopter on the radio');
 });
 
-test('the board gives repair instructions and broad search advice', () => {
-  assert.equal(BOARD_HOW.heading, 'How to get off the island');
-  assert.ok(BOARD_HOW.steps.length >= 4 && BOARD_HOW.steps.length <= 5, 'at most five lines');
-  for (const step of BOARD_HOW.steps) assert.ok(step.length <= 110, `short: "${step}"`);
-  const all = BOARD_HOW.steps.join(' ');
-  for (const word of [/fuses/, /fuse box/, /relay hut/, /pull the cord/, /loud/, /radio/, /helicopter/, /switch the generator off/, /bulbs/, /cable/, /lights on before dawn/, /Board the helicopter/]) assert.match(all, word);
-  assert.match(BOARD_HOW.note, /workbenches/); assert.doesNotMatch(BOARD_HOW.note, /list below says where/);
-  const order = [/fuses/, /pull the cord/, /radio/, /landing pad/, /Board/].map(r => BOARD_HOW.steps.findIndex(x => r.test(x)));
-  assert.deepEqual(order, [...order].sort((a, b) => a - b), 'in the order of play');
+test('escape plans name the equipment and leave search locations up to the players', async () => {
+  const { ESCAPE_PLANS } = await import('../../../game/sim/objectives/guide.ts');
+  assert.match(ESCAPE_PLANS.boat.summary, /hull patch.*starter cord.*tool cases/i);
+  assert.match(ESCAPE_PLANS.mine.summary, /pump house.*belt.*wheel/i);
+  assert.match(ESCAPE_PLANS.helicopter.summary, /relay hut.*landing pad/i);
+  for (const plan of Object.values(ESCAPE_PLANS)) {
+    assert.ok(plan.choice.length <= 70 && plan.summary.length <= 125);
+    assert.doesNotMatch(plan.summary, /trailhead|shrine|ruin|lookout|logging camp|water tower/i);
+    assert.ok(!('steps' in plan));
+  }
 });
 
 test('with the generator left running after the call, the title says to switch it off and why', () => {

@@ -1,18 +1,39 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { createRun, RUN, openingGrace, runClockRate } from '../../../game/sim/run/run.ts';
+import { createRun, RUN, graceSeconds, openingGrace, runClockRate } from '../../../game/sim/run/run.ts';
 
-test('the first quiet morning is shorter without speeding up timers, other days or a clock override', () => {
+test('the first quiet afternoon is shorter without speeding up timers, other days or a clock override', () => {
   assert.equal(runClockRate(1, RUN.startHour, 0, 0), 2.5);
   assert.equal(runClockRate(1, 16.49, 0, 0), 2.5);
-  for (const args of [[1, 16.5, 0, 0], [1, 6, 0, 0], [2, 8, 0, 0], [1, 9, 1, 0], [1, 9, 0, 1]]) {
+  for (const args of [[1, 16.5, 0, 0], [1, 6, 0, 0], [2, 8, 0, 0], [1, 14, 1, 0], [1, 14, 0, 1]]) {
     assert.equal(runClockRate(...args), 1);
   }
-  for (const rate of [0, .5, 6]) assert.equal(runClockRate(1, 7, 0, 0, rate), rate);
-  assert.ok(openingGrace(1, 10, 74));
-  assert.ok(!openingGrace(1, 10, 75));
-  assert.ok(!openingGrace(2, 7, 0));
-  assert.ok(!openingGrace(1, 23, 12));
+  for (const rate of [0, .5, 6]) assert.equal(runClockRate(1, 14, 0, 0, rate), rate);
+});
+
+test('each island gives the crew one predictable opening grace before any warning', () => {
+  const values = new Set();
+  for (let seed = 1; seed <= 100; seed++) {
+    const n = graceSeconds(seed);
+    assert.ok(n >= 65 && n <= 85);
+    assert.equal(n, graceSeconds(seed));
+    values.add(n);
+    assert.ok(openingGrace(1, 15, n - .01, seed));
+    assert.ok(!openingGrace(1, 15, n, seed));
+    assert.ok(!openingGrace(2, 13, 0, seed));
+    assert.ok(!openingGrace(1, 19, 0, seed));
+  }
+  assert.ok(values.size >= 15);
+});
+
+test('a quiet first afternoon reaches dusk in 234 active seconds', () => {
+  const run = createRun();
+  let elapsed = 0;
+  while (run.phase === 'day' && elapsed < 300) {
+    run.advance((run.clock + runClockRate(run.day, run.clock, 0, 0) / 3600) % 24);
+    elapsed += 1/60;
+  }
+  assert.ok(Math.abs(elapsed - 234) < .05);
 });
 
 // Drive the engine's clock like the game does: a wrapping 0-24 hour, advanced by dtSeconds real seconds per step
@@ -40,10 +61,10 @@ test('the tuning is what the design asks for', () => {
   assert.equal(RUN.days, 5);
   assert.equal(RUN.dawnHour, 6);
   assert.equal(RUN.duskHour, 19);
-  assert.ok(RUN.startHour > RUN.dawnHour && RUN.startHour < RUN.duskHour, 'the run begins in the morning, in daylight');
+  assert.equal(RUN.startHour, 13);
 });
 
-test('it starts on day 1 in the morning with four days to come', () => {
+test('it starts on day 1 in the afternoon with four days to come', () => {
   const run = createRun();
   assert.equal(run.day, 1); assert.equal(run.daysBegun, 1); assert.equal(run.daysLeft, 4);
   assert.equal(run.status, 'running'); assert.equal(run.over, false);
@@ -52,7 +73,7 @@ test('it starts on day 1 in the morning with four days to come', () => {
 
 test('days are counted dawn to dawn: dusk on day 1 at 19:00, day 2 at the first 06:00 after the start', () => {
   const run = createRun();
-  assert.deepEqual(drive(run, 7, 11, 1), []);
+  assert.deepEqual(drive(run, RUN.startHour, 5, 1), []);
   assert.deepEqual(types(drive(run, 18, 1.01, 1)), ['dusk1']);
   assert.equal(run.phase, 'night');
   assert.deepEqual(drive(run, 19.01, 10.9, 1), []);
@@ -62,15 +83,15 @@ test('days are counted dawn to dawn: dusk on day 1 at 19:00, day 2 at the first 
 
 test('a whole run in one pass: dusk and dawn every day, the sixth dawn loses', () => {
   const run = createRun();
-  const ev = drive(run, 7, 24 * 4 + 23 + .5, 6);
+  const ev = drive(run, RUN.startHour, 24 * 4 + 17 + .5, 6);
   assert.deepEqual(types(ev), ['dusk1', 'dawn2', 'dusk2', 'dawn3', 'dusk3', 'dawn4', 'dusk4', 'dawn5', 'dusk5', 'lost']);
   assert.equal(run.status, 'lost'); assert.equal(run.day, 5); assert.equal(run.over, true);
   assert.deepEqual(run.advance(12), [], 'nothing after the end');
 });
 
-test('five days exactly: the last dawn is 119 hours after a 07:00 start, not before', () => {
+test('five days exactly: the last dawn is 113 hours after a 13:00 start', () => {
   const run = createRun();
-  const ev = drive(run, 7, 118.9, 6);
+  const ev = drive(run, RUN.startHour, 112.9, 6);
   assert.equal(ev.filter((e) => e.type === 'lost').length, 0); assert.equal(run.day, 5);
   assert.deepEqual(types(drive(run, run.clock, .2, 6)), ['lost']);
 });
@@ -86,25 +107,25 @@ test('the clock wraps at midnight without a dawn or a skipped hour', () => {
 
 test('big jumps of the clock cross every dusk and dawn once, in order', () => {
   const run = createRun();
-  assert.deepEqual(types(run.advance(23)), ['dusk1']);               // 07:00 -> 23:00 in one step
+  assert.deepEqual(types(run.advance(23)), ['dusk1']);               // 13:00 -> 23:00 in one step
   assert.deepEqual(types(run.advance(7)), ['dawn2']);                // 23:00 -> 07:00: wraps, dawn once
   assert.deepEqual(run.advance(7), [], 'the same reading twice is no time');
   const r = createRun();
-  assert.deepEqual(types(r.advance(5.99)), ['dusk1']);               // 22.99 h in one go
+  assert.deepEqual(types(r.advance(5.99)), ['dusk1']);               // 16.99 h in one go
   assert.deepEqual(types(r.advance(6.01)), ['dawn2']);
 });
 
 test('a reading a hair behind is jitter, not a 24-hour jump', () => {
   const run = createRun();
-  run.advance(10);
-  assert.deepEqual(run.advance(10 - 1e-9), []);
+  run.advance(14);
+  assert.deepEqual(run.advance(14 - 1e-9), []);
   assert.equal(run.day, 1);
 });
 
 test('frame rate does not change the events: 1/30 s, 1/60 s and 1/144 s steps', () => {
   const results = [30, 60, 144].map((fps) => {
     const run = createRun();
-    const ev = drive(run, 7, 24 * 3, 1 / fps);
+    const ev = drive(run, RUN.startHour, 24 * 3, 1 / fps);
     return { ev: types(ev), day: run.day };
   });
   assert.deepEqual(results[0], results[1]); assert.deepEqual(results[1], results[2]);
@@ -231,7 +252,7 @@ test('the tally: days begun and days left follow the dawns', () => {
 
 test('state and restore round trip, across a dusk and a dawn', () => {
   const a = createRun();
-  drive(a, 7, 30, 6);
+  drive(a, RUN.startHour, 30, 6);
   const saved = JSON.parse(JSON.stringify(a.state()));
   const b = createRun(saved);
   assert.deepEqual(b.state(), a.state());
@@ -245,6 +266,13 @@ test('state and restore round trip, across a dusk and a dawn', () => {
 test('restore clamps nonsense, and a dusk already passed is not announced twice', () => {
   const run = createRun({ day: 99, elapsed: -5, duskSeen: false, status: 'bogus' });
   assert.equal(run.day, 5); assert.equal(run.status, 'running');
-  const r = createRun(); drive(r, 7, 13, 6);
+  const r = createRun(); drive(r, RUN.startHour, 7, 6);
   assert.deepEqual(createRun(r.state()).advance(20), []);
+});
+
+test('a noisy early bedtime never brings it to the door in daylight', () => {
+  const r = at(1, 17).sleep({ doorBarred: true, quiet: true, loudHereToday: true });
+  assert.equal(r.outcome, 'door');
+  assert.equal(r.interruptedAt, RUN.duskHour);
+  assert.deepEqual(types(r.events), ['dusk1']);
 });

@@ -1,5 +1,6 @@
 type Position = { x: number; y: number; z: number };
-export const PEBBLE_COOLDOWN = 6;
+export const PEBBLE_CAPACITY = 3;
+export const PEBBLE_COOLDOWN = .65;
 
 /** The impact is a single sound at the point of contact. Substeps keep it on this side of a closed door. */
 export function createPebble(solid: (p: Position) => boolean) {
@@ -10,10 +11,10 @@ export function createPebble(solid: (p: Position) => boolean) {
     get cooling() { return cooling; },
     get flying() { return flying; },
     toss(eye: Position, direction: Position) {
-      if (cooling > 0) return false;
+      if (cooling > 0 || flying) return false;
       pos.x = eye.x; pos.y = eye.y - .12; pos.z = eye.z;
       velocity.x = 13 * direction.x; velocity.y = 13 * direction.y + 4; velocity.z = 13 * direction.z;
-      cooling = PEBBLE_COOLDOWN; age = 0; flying = true;
+      age = 0; flying = true;
       return true;
     },
     update(dt: number) {
@@ -25,7 +26,7 @@ export function createPebble(solid: (p: Position) => boolean) {
         pos.x += velocity.x * step; pos.y += (velocity.y - 4.905 * step) * step; pos.z += velocity.z * step;
         velocity.y -= 9.81 * step; age += step;
         if (solid(pos) || age >= 4) {
-          flying = false; pos.x = x; pos.y = y; pos.z = z;
+          flying = false; cooling = PEBBLE_COOLDOWN; pos.x = x; pos.y = y; pos.z = z;
           return { ...pos };
         }
       }

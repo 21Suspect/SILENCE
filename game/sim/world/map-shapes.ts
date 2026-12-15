@@ -93,31 +93,44 @@ export const boxDistance = (cx: number, cy: number, b: Box) => Math.hypot(Math.m
  * clear spot is dropped, unless it is "must": it is tried at smaller sizes at each distance and, only if nothing is clear within
  * maxOff, searched out to 3 times that and then takes the least-overlapping spot (clear false). Items are placed in the order
  * given, so the important ones go first. "fixed" holds names already placed (kept as they are, and kept clear of), which is how a
- * ringed place that was dropped gets its name later.
+ * ringed place that was dropped gets its name later. An optional nonnegative penalty breaks ties between clear spots
+ * at the same distance and size, for example to keep text off a road.
  */
-export function placeLabels(items: readonly LabelItem[], blocked: readonly Box[], area: Box, pad = 3, fixed?: ReadonlyMap<string, LabelSpot>, maxOff = 60): Map<string, LabelSpot> {
+export function placeLabels(items: readonly LabelItem[], blocked: readonly Box[], area: Box, pad = 3, fixed?: ReadonlyMap<string, LabelSpot>, maxOff = 60, penalty?: (box: Box, item: LabelItem) => number): Map<string, LabelSpot> {
   const taken: Box[] = [...blocked, ...items.map((i): Box => [i.cx - i.r, i.cy - i.r, i.cx + i.r, i.cy + i.r]), ...[...(fixed?.values() ?? [])].map(f => f.box)];
   const out = new Map<string, LabelSpot>();
   for (const it of items) {
     if (fixed?.has(it.id)) continue;
     const g = it.r + pad, { cx, cy } = it, variants = it.variants?.length ? it.variants : [{ w: it.w, h: it.h }];
     // Right, left, above, below, the diagonals, then between: sixteen places round the symbol at distance d.
-    const ring = (d: number, w: number, h: number) => ANGLES.map(deg => {
-      const t = deg * Math.PI / 180, dx = Math.cos(t), dy = Math.sin(t);
-      const x = cx + dx * d - (dx < -.3 ? w : dx > .3 ? 0 : w / 2), top = cy + dy * d - (dy < -.3 ? h : dy > .3 ? 0 : h / 2);
-      return { x, top, w, h };
-    });
+    const ring = (d: number, w: number, h: number) => {
+      const row = ANGLES.map(deg => {
+        const t = deg * Math.PI / 180, dx = Math.cos(t), dy = Math.sin(t);
+        const x = cx + dx * d - (dx < -.3 ? w : dx > .3 ? 0 : w / 2), top = cy + dy * d - (dy < -.3 ? h : dy > .3 ? 0 : h / 2);
+        return { x, top, w, h };
+      });
+      // A long name can slide along the symbol's top or bottom and still be just as close to it.
+      for (const top of [cy - d - h, cy + d]) for (const offset of [.25, .75, 0, 1]) row.push({ x: cx - offset * w, top, w, h });
+      return row;
+    };
     const near = Math.min(maxOff, g + (maxOff - g) * .45);
     const dists = [g, near, maxOff].filter((d, i, a) => d >= g && (i === 0 || d > a[i - 1] + 2));
     const far = it.must ? [maxOff * 1.4, maxOff * 2, maxOff * 3] : [];
     let best: LabelSpot | undefined, bestScore = Infinity;
-    search: for (const d of [...dists, ...far]) for (let v = 0; v < variants.length; v++) for (const c of ring(d, variants[v].w, variants[v].h)) {
-      const box: Box = [c.x - 2, c.top - 1, c.x + c.w + 2, c.top + c.h + 3];
-      const outside = (c.w + 4) * (c.h + 4) - overlapArea(box, area);
-      let score = outside > .01 ? outside : 0;
-      for (const t of taken) score += overlapArea(box, t);
-      if (score < bestScore) { bestScore = score; best = { x: c.x, y: c.top + c.h * .85, box, leader: d > g + 1, clear: score === 0, v }; }
-      if (score === 0) break search;
+    search: for (const d of [...dists, ...far]) for (let v = 0; v < variants.length; v++) {
+      let cost = Infinity;
+      for (const c of ring(d, variants[v].w, variants[v].h)) {
+        const box: Box = [c.x - 2, c.top - 1, c.x + c.w + 2, c.top + c.h + 3];
+        const outside = (c.w + 4) * (c.h + 4) - overlapArea(box, area);
+        let score = outside > .01 ? outside : 0;
+        for (const t of taken) score += overlapArea(box, t);
+        const tie = score === 0 && penalty ? penalty(box, it) : 0;
+        if (score < bestScore || (score === 0 && tie < cost)) {
+          bestScore = score; cost = tie; best = { x: c.x, y: c.top + c.h * .85, box, leader: d > g + 1, clear: score === 0, v };
+        }
+        if (score === 0 && !tie) break search;
+      }
+      if (!bestScore) break search;
     }
     if (best && (best.clear || it.must)) { out.set(it.id, best); taken.push(best.box); }
   }

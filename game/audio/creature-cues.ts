@@ -30,12 +30,51 @@ export function cueShape(kind: CreatureSound, clip: AudioBuffer): Shape {
 }
 
 const phrases: Partial<Record<CreatureSound, number>> = {
-  clicks: 2.4, hiss: 2.25, screech: 3.35, call: 5.3,
+  clicks: 2.4, hiss: 2.25, screech: 3.35, call: 3.94,
 };
 
 /** The last bit of an old call must not cover the next stop to listen. */
 export function phraseLength(kind: CreatureSound, clip: AudioBuffer, offset: number, rate: number) {
   return Math.min(phrases[kind] ?? Infinity, (clip.duration - offset) / rate);
+}
+
+/** The mountain carries a cry across the whole basin. Range is horizontal
+ * like the encounter tests, while the HRTF keeps the den's real elevation. */
+export function lairPlan(distance: number) {
+  if (!(distance>=0 && distance<=950)) return;
+  const far=Math.max(0,(distance-150)/800);
+  return { level:.114/(1+.64*far), cutoff:1750-660*far, echo:.27+.13*far };
+}
+
+/** A single ragged cry and a darker return from the ridge. Both reach the
+ * same point panner so the echo cannot suggest a second approaching animal. */
+export function lairCry(c: BaseAudioContext, clip: AudioBuffer, pan: PannerNode, plan: NonNullable<ReturnType<typeof lairPlan>>, now: number) {
+  const gain=c.createGain(), air=c.createBiquadFilter(), cry=c.createBufferSource(), echo=c.createBufferSource();
+  const rock=c.createBiquadFilter(), bounce=c.createGain();
+  const rate=.8+Math.random()*.11, delay=1.16+Math.random()*.31;
+  cry.buffer=echo.buffer=clip;
+  for (const source of [cry,echo]) {
+    const start=source===cry?now:now+delay;
+    source.playbackRate.setValueAtTime(rate,start);
+    source.playbackRate.linearRampToValueAtTime(rate*1.16,start+.48);
+    source.playbackRate.linearRampToValueAtTime(rate*.96,start+.88);
+    source.playbackRate.linearRampToValueAtTime(rate*1.07,start+1.14);
+    source.playbackRate.linearRampToValueAtTime(rate*.71,start+2.6);
+  }
+  air.type=rock.type='lowpass'; air.Q.value=rock.Q.value=-.8;
+  air.frequency.value=plan.cutoff; rock.frequency.value=830; bounce.gain.value=plan.echo;
+  cry.connect(air);
+  echo.connect(rock).connect(bounce).connect(air);
+  air.connect(gain).connect(pan);
+  const until=now+4.95;
+  gain.gain.setValueAtTime(0,now);
+  gain.gain.linearRampToValueAtTime(plan.level,now+.36);
+  gain.gain.setValueAtTime(plan.level,now+1.23);
+  gain.gain.linearRampToValueAtTime(plan.level*.64,now+2.65);
+  gain.gain.linearRampToValueAtTime(0,until);
+  cry.start(now);echo.start(now+delay);
+  cry.stop(until);echo.stop(until+.01);
+  return { cry, echo, gain, nodes:[air,rock,bounce,gain,pan], until };
 }
 
 type Point = { x: number; y: number; z: number };
@@ -77,11 +116,11 @@ export function createCreatureVoice() {
   }
   return {
     follow, cut,
-    start(voice: Voice, now: number) {
+    start(voice: Voice, now: number, fixed = false) {
       cut(now);
       const p = voice.origin;
       current = { ...voice, origin: { x:p.x, y:p.y, z:p.z },
-        body: actor && Math.hypot(actor.x-p.x,actor.z-p.z)<6 ? {...actor} : undefined };
+        body: !fixed && actor && Math.hypot(actor.x-p.x,actor.z-p.z)<6 ? {...actor} : undefined };
     },
   };
 }

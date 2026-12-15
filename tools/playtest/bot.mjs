@@ -235,7 +235,7 @@ export async function playNight({ style, seed, minutes = 15, untilDawn = true, o
   const events = [];
   const spawn = L.SPAWN, player = new THREE.Vector3(spawn.x, heightAt(spawn.x, spawn.z), spawn.z);
   // Each trace entry is stamped with how far the player was from where it happened.
-  const world = await createHeadlessWorld({ creatureSeed: seed * 131 + 7, opening, trace: e => events.push(e.x === undefined ? e : { ...e, distance: Math.hypot(e.x - player.x, e.z - player.z) }) });
+  const world = await createHeadlessWorld({ creatureSeed: seed * 131 + 7, opening: opening || 'night', trace: e => events.push(e.x === undefined ? e : { ...e, distance: Math.hypot(e.x - player.x, e.z - player.z) }) });
   const { encounters, collisions, world2, view, dayNoise } = world;
   // The run, put at `startHour` of day 1 (half an hour before dusk: the bot plays the night, not the day it sleeps through). Dusk sends the
   // Listener out; being taken ends the night (the player wakes at dawn), as in the game.
@@ -256,7 +256,7 @@ export async function playNight({ style, seed, minutes = 15, untilDawn = true, o
   for (let frame = 0; ; frame++) {
     const dt = FRAME; elapsed += dt; world.setClock(elapsed);
     if (!grab) {
-      hours = (hours + dt / 60) % 24;
+      hours = (hours + dt * R.runClockRate(gameRun.day, hours, 0, 0) / 60) % 24;
       for (const e of gameRun.advance(hours)) {
         log.runEvents.push({ t: elapsed, ...e });
         if (e.type === 'dusk') { const l = dayNoise.loudest(); encounters.dusk(l ? { x: l.x, z: l.z } : null); }
@@ -306,6 +306,7 @@ export async function playNight({ style, seed, minutes = 15, untilDawn = true, o
     const teleported = Math.hypot(player.x - lastFoot.x, player.z - lastFoot.z) > dt * 12;
     lastGroundSpeed = teleported ? 0 : Math.hypot(player.x - lastFoot.x, player.z - lastFoot.z) / dt;
     const senses = { vx: teleported ? 0 : (player.x - lastFoot.x) / dt, vz: teleported ? 0 : (player.z - lastFoot.z) / dt, sprinting: hurry && !crouch, crouching: crouch, flashlightOn: torch, inWater, onLadder: false, indoors, untouchable: !!grab, blackout: !!grab && LV.grabTimeline(grab.t).black >= 1, day: gameRun.day, breathHeld: false };
+    if (R.openingGrace(gameRun.day, hours, elapsed, seed * 131 + 7)) senses.untouchable = true;
     const wasVisible = probe.visible;
     encounters.update(dt, elapsed, player, forward, darkness, hours, senses); lastFoot.copy(player);
     if (encounters.takeStrike() && !grab) {

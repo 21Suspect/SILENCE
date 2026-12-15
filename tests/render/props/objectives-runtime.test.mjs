@@ -106,8 +106,8 @@ test('a guest sees the closed case and only sees the part after a shared search'
   host.use('case:well');guest.rt.setState(structuredClone(host.rt.state));
   assert.ok(h.visible && cord.enabled() && !guest.ok('case:well'));
   assert.ok(Math.abs(noises[0].x-2.15)<.01 && Math.abs(noises[0].z-3.8)<.01);
-  assert.match(cord.work().verb,/K first/);
-  holding = true;assert.match(cord.work().verb,/quietly/);
+  assert.match(cord.work().verb,/starter cord.*rings the bell\n.*hold K first/);
+  holding = true;assert.match(cord.work().verb,/quietly\nKeep holding K/);
   for(let i=1;i<=12;i++)guest.rt.update(i/20);
   assert.ok(box.children[0].rotation.x < 0);
   box.updateMatrixWorld(true);

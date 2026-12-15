@@ -7,7 +7,7 @@ export const volumeKeys=['masterVolume','ambienceVolume','creatureVolume'] as co
 export type VolumeKey=typeof volumeKeys[number];
 /** Slider percent to gain. Squared, so the steps feel even to the ear: 50% is a quarter of the power, and 100% leaves the mix untouched. */
 export const volumeGain=(percent:number)=>{const v=Math.max(0,Math.min(100,percent))/100;return v*v;};
-export const defaults=():Settings=>({settingsVersion:3,quality:'high',resolution:DEFAULT_RESOLUTION,shadows:4096,shadowRate:0,waterDetail:2,fog:1,ambientOcclusion:2,reflections:768,aa:4,anisotropy:16,frameCap:60,fov:69,sensitivity:1,masterVolume:100,ambienceVolume:100,creatureVolume:100,objectiveHints:true,reducedMotion:typeof matchMedia!=='undefined'&&matchMedia('(prefers-reduced-motion: reduce)').matches,perfOverlay:false,bindings:{...defaultBindings}});
+export const defaults=():Settings=>({settingsVersion:3,quality:'high',resolution:DEFAULT_RESOLUTION,shadows:4096,shadowRate:0,waterDetail:2,fog:1,ambientOcclusion:2,reflections:768,aa:4,anisotropy:16,frameCap:0,fov:69,sensitivity:1,masterVolume:100,ambienceVolume:100,creatureVolume:100,objectiveHints:true,reducedMotion:typeof matchMedia!=='undefined'&&matchMedia('(prefers-reduced-motion: reduce)').matches,perfOverlay:false,bindings:{...defaultBindings}});
 export function validKey(code:string){return /^(Key[A-Z]|Digit[0-9]|Tab|ShiftLeft|ShiftRight|ControlLeft|ControlRight|Space|ArrowUp|ArrowDown|ArrowLeft|ArrowRight)$/.test(code);}
 export function bindKey(settings:Settings,action:Action,code:string){
  if(!validKey(code))return false;
@@ -49,4 +49,4 @@ export function readSettings(value:string|null){const result=defaults();try{cons
  }
  }
  }catch{}return result;}
-export const keyLabel=(code:string)=>code.replace('Key','').replace('Digit','').replace('Left',' left').replace('Right',' right').replace('Arrow','Arrow ');
+export const keyLabel=(code:string)=>code.replace('Key','').replace('Digit','').replace('Left',' left').replace('Right',' right').replace(/^Arrow(?=[A-Z])/, 'Arrow ');

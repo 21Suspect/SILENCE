@@ -28,7 +28,7 @@ Stereo recordings from the game were reviewed with the corresponding camera fram
 
 ## Browser measurements
 
-Chrome using D3D11 on an RTX 5070 Ti, island 7741, comparing revision `add39c6` with the overhaul. The frame probe used native 1920 × 1080, the high preset and the in-game limiter disabled. The browser topped out around 165 Hz. The default game cap is still 60 FPS. Each row gives the median of three warm 360-frame samples, with the creature parked. The walking sample holds forward for the same number of frames, so the distance varies with FPS.
+Chrome using D3D11 on an RTX 5070 Ti, island 7741, comparing revision `add39c6` with the overhaul. The frame probe used native 1920 × 1080, the high preset and the in-game limiter disabled. The browser topped out around 165 Hz. At the time of this test the game defaulted to a 60 FPS cap. Each row gives the median of three warm 360-frame samples, with the creature parked. The walking sample holds forward for the same number of frames, so the distance varies with FPS.
 
 | View | Original FPS | Overhaul FPS | Original p95 frame time | Overhaul p95 |
 | --- | ---: | ---: | ---: | ---: |
@@ -43,6 +43,22 @@ The trail submitted about 3.39 million triangles per frame, down from 6.42 milli
 A warm local development load took about 64 seconds to settle on the original revision. The new development builds settled in roughly 10–16 seconds in repeated warm checks. The time to a usable start button and the time when every nearby job finishes are different measurements. The production build over loopback took 18.2 seconds to the enabled start button in a fresh Chrome profile and 12.5 seconds on repeat. Resource Timing in the main page reported 223.93 MB transferred on the first load and 0.08 MB on repeat. Worker traffic is separate. A slower connection can take considerably longer on a first visit.
 
 We compared matching camera positions and daylight at the mine, shoreline, road, mountains, cabin, launch and landing pad. A separate flight checked the distant chapel and helipad materials on approach, retreat and re-entry. Full textures returned without a second network download. The GPU samples of the small landing pad texture differed from the corresponding full mip by at most one 8-bit channel value.
+
+## Chrome on the M5 Pro
+
+On seed 7741 we followed the main trail for 13 seconds in daylight, set the clock to midnight and equipped the flashlight, continued for 13 seconds, then turned back for 23 seconds. We let the initial developer teleport settle before recording. Chrome ran on Metal with a 1921 × 1080 drawing buffer, High settings and the creature active. The paired runs used the same camera motions and held inputs with browser and game limits disabled. Frame intervals come from wall time between animation callbacks, including the first frame after the clock change. These measurements include the change from 4× MSAA plus FXAA to FXAA on Apple Metal.
+
+| 49-second walk | Before | After |
+| --- | ---: | ---: |
+| Mean FPS | 63.8 | 84.0 |
+| 99th percentile interval | 29.6 ms | 20.1 ms |
+| First midnight frame | 80.5 ms | 11.8 ms |
+| Intervals over 25 ms | 108 | 6 |
+| Intervals over 33.3 ms | 7 | 0 |
+
+The first night draw waited on the star field's shader. The loading pass now draws the stars once behind the veil. A separate 52-second windowed Chrome run with normal browser pacing averaged 84.3 FPS with a 21.2 ms 99th percentile interval. The longest interval was 29.4 ms. These are sample runs on one machine. Large developer teleports can still rebuild the local forest synchronously.
+
+A separate 104-second midnight walk averaged 84 FPS with four intervals over 34 ms and none over 50 ms. Its daylight lead-in had one 122 ms interval shortly after the test teleport. The renderer stalled during submission, with no matching shader log. The first encounter exposed another first-use wait, 26.8 ms for the Listener’s bristle depth shader. We then added skinned meshes to the shadow warm-up. A shorter staged encounter recorded 1.4 ms for that lookup. That last check used a different approach and distance, so it only verifies the shader path.
 
 ## Repeating the checks
 

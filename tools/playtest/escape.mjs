@@ -5,7 +5,7 @@
  *   node --experimental-strip-types --no-warnings tools/playtest/escape.mjs --seeds 20 [--from 1] [--jobs 4]
  *        [--route boat|mine|helicopter] [--pace sprint|walk|adapt] [--luck seeded|worst] [--search] [--quiet-cord] [--creature] [--no-bank] [--trace] [--out work/playtest/escape.json]
  *   --pace adapt sprints until the first catch, then walks to make less noise. It never consults the lair location.
- *   --search on boat and mine visits nearby cases without knowing their contents. --quiet-cord attempts the held-breath release.
+ *   --search on boat and mine tries cases in the bot’s own order, following packing slips without knowing case contents. --quiet-cord attempts the held-breath release.
  *   --drop checks recovery of hand, pack and heavy items. --miss-flight waits out one rescue and recovers after the pad runs dry.
  *   node ... tools/playtest/escape.mjs --seed 7 --trace        (one seed in this process, steps printed as they happen)
  *
@@ -96,9 +96,11 @@ for (const seed of seeds) {
   const r = results.get(seed), first = r.issues[0];
   lines.push(`${pad(seed, 6)}${pad(r.ok ? 'escaped' : r.escaped ? 'ESCAPED*' : 'FAILED', 9)}${padL(r.steps, 6)}${padL((r.hours ?? 0).toFixed(1), 8)}${padL(r.day ?? '-', 5)}${padL(r.metres ?? 0, 10)}${padL(r.pulls ?? '-', 6)}${padL(r.boardWindow ?? '-', 9)}  ${first ? `[step ${first.step} "${first.stepName}" ${first.at ?? ''}] ${first.kind}: ${first.detail}`.slice(0, 260) : ''}`);
 }
+const { RUN } = await import('../../game/sim/run/run.ts');
+const availableHours = RUN.days * 24 + RUN.dawnHour - RUN.startHour;
 const ok = [...results.values()].filter(r => r.ok), hoursOf = ok.map(r => r.hours).sort((a, b) => a - b);
 lines.push('', `${ok.length} of ${seeds.length} escaped cleanly`
-  + (ok.length ? `; game hours used: min ${hoursOf[0].toFixed(1)}, median ${hoursOf[Math.floor(hoursOf.length / 2)].toFixed(1)}, max ${hoursOf.at(-1).toFixed(1)} (of 120); walked ${Math.min(...ok.map(r => r.metres))} to ${Math.max(...ok.map(r => r.metres))} m` : ''));
+  + (ok.length ? `; game hours used: min ${hoursOf[0].toFixed(1)}, median ${hoursOf[Math.floor(hoursOf.length / 2)].toFixed(1)}, max ${hoursOf.at(-1).toFixed(1)} (of ${availableHours}); walked ${Math.min(...ok.map(r => r.metres))} to ${Math.max(...ok.map(r => r.metres))} m` : ''));
 if (options.creature) {
   const played = [...results.values()].filter(r => r.threat);
   lines.push(`caught: ${seeds.map(s => `${s}:${results.get(s).caught ?? 0}`).join(' ')}`);

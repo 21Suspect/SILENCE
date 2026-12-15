@@ -17,7 +17,7 @@ import worldAssets from '../data/world-assets.json';
 import { createStory } from '../render/props/story';
 import { createStableSunShadow, installSunBlend } from '../render/world/shadows';
 import { renderRatio, configureAuto } from './quality';
-import { detectDevice, describeDevice } from './device';
+import { detectDevice, describeDevice, presetAA } from './device';
 import { createCollisionWorld, moveCharacter, characterSupportAt, solidContact } from '../sim/world/collision';
 import { createAdmin } from '../ui/admin';
 import { createSky } from '../render/world/sky';
@@ -38,17 +38,19 @@ import { createBreathHold } from '../sim/player/breath-hold';
 import { surfaceAt, stepSurfaceOf } from '../sim/world/surface';
 import type { CreatureSenses, CreatureMode } from '../render/creature/encounters';
 import { canCallRescue, canSprint, heldItem, heldKind, isHeavy, rewindClock, type ObjectiveEvent, type Exit } from '../sim/objectives/objectives';
-import { clockText, EXIT_NAME, GEAR, notebook, routeClue, routeOf, routeProgress, urgentPickup, type Goal } from '../sim/objectives/guide';
+import { clockText, EXIT_NAME, GEAR, pickupAlert, planStatus, routeClue, routeOf, routeProgress, type Goal } from '../sim/objectives/guide';
 import { createFieldNotes } from '../sim/run/field-cases';
 import { createFieldHud } from '../ui/field-hud';
-import { createPebble } from '../sim/player/pebble';
+import { createGroundPebbles } from '../render/props/ground-pebbles';
+import { createPebble, PEBBLE_CAPACITY } from '../sim/player/pebble';
 import { createObjectiveHud } from '../ui/objective-hud';
 import { createInventory } from '../ui/inventory';
 import { createIslandMap } from '../ui/island-map';
 import { createPlaceBanner, createBannerTracker } from '../ui/place-banner';
 import { placeAt } from '../sim/world/places';
 import { createPerfOverlay, PERF_OVERLAY_KEY } from '../ui/perf-overlay';
-import { POI_PLACEMENTS, LAIR_ID, LANDING_PAD, placeLocal } from '../sim/world/world-layout';
+import { MOUNTAIN_LAIR, lairRock } from '../sim/world/lair';
+import { POI_PLACEMENTS, LANDING_PAD, placeLocal } from '../sim/world/world-layout';
 import { createBicycle, BICYCLE, cabinBikeBay } from '../sim/player/bicycle';
 import { createBicycleView } from '../render/props/bicycle';
 import { landingMaterial } from '../audio/impact-surface';
@@ -130,6 +132,7 @@ export async function createGame(container:HTMLElement,hud?:LoadingHud):Promise<
   const renderer=new THREE.WebGLRenderer({antialias:false,powerPreference:'high-performance',alpha:false});
   // What this is running on (device.ts): the per-device policies are read from here, and the line in the console says which apply.
   const device=detectDevice(renderer.getContext());configureAuto(device.policy.nativeRows);scene.userData.device=device;
+  if(settings.quality!=='custom'&&perfOn('deviceAA'))settings.aa=presetAA(device,settings.quality);
   console.info(`SILENCE: ${describeDevice(device)} (${device.discrete?'discrete':'shared-memory'} GPU, ${device.highDensity?'high':'standard'}-density screen).`);
   let pixelRatio=renderRatio(settings.resolution,window.innerWidth,window.innerHeight,window.devicePixelRatio);
   renderer.outputColorSpace=THREE.LinearSRGBColorSpace;
@@ -151,7 +154,7 @@ export async function createGame(container:HTMLElement,hud?:LoadingHud):Promise<
   const sunShadow=createStableSunShadow(sun,renderer.capabilities.maxTextureSize,()=>perfOn('sunShadowThrottle'),sunProbe,renderer);
   scene.add(sun,sun.target,sunProbe);
   startupMark('renderer');const sky=createSky(renderer,scene,sun,hemi);startupMark('sky');
-  // A new game starts at 07:00 on day 1, waking beside the cabin's bed (the trail spawn only if the model has none).
+  // A new game starts at 13:00 on day 1, waking beside the cabin's bed (the trail spawn only if the model has none).
   const home=WORLD_V2?bedWakePoint():undefined;
   const player=home?new THREE.Vector3(home.x,heightAt(home.x,home.z),home.z):new THREE.Vector3(pathX(12),heightAt(pathX(12),12),12);
   // The sun's shadows over the whole island (far-shadow.ts): the distant ground and the forest cast into it and sample it.
@@ -178,11 +181,12 @@ export async function createGame(container:HTMLElement,hud?:LoadingHud):Promise<
   const story=createStory(scene,heightAt);startupMark('story');
   const collisions=createCollisionWorld();scene.userData.treesNear=(x:number,z:number,r:number)=>collisions.nearby(x,z,r);   // the fog shades itself under the crowns (atmosphere.ts)
   collisions.replace('story',story.solidColliders);
+  if(WORLD_V2)collisions.replace('lair',[lairRock()]);
   let forestCollisionVersion=-1,terrainCollisionVersion=-1;
   startupMark('collisions');const atmosphere=createAtmosphere(renderer,scene,camera,terrain.water,sun,terrain.heightGrid??terrain.heightGridReady);startupMark('atmosphere');
   const audio=new ForestAudio();audio.setVolumes(settings);
   let stepSound:'dirt'|'forest'|'wood'|'road'|'beach'|'water'='dirt';
-  // The run (game/sim/run/run.ts): five days, dawn 06:00, a start at 07:00 on day 1. Being taken or sleeping moves the run's own time
+  // The run (game/sim/run/run.ts): five days, dawn 06:00, a start at 13:00 on day 1. Being taken or sleeping moves the run's own time
   // (caught(), sleep()) and the clock is set to where it says: advance() is never called across such a jump, or it would count it twice.
   const gameRun=createRun(),dayNoise=createDayNoise(),breathHold=createBreathHold();
   let hours:number=RUN.startHour;
@@ -200,16 +204,16 @@ export async function createGame(container:HTMLElement,hud?:LoadingHud):Promise<
   // The run's machines as world-v2 reports them (the relay's and the pad's generators, the helicopter while its rotors turn): synced
   // each frame into the creature's running sources and, for a generator, the game's own engine voice (syncMachines).
   const machines=new Map<string,{x:number;y:number;z:number;kind:'generator'|'helicopter'}>();
-  let route:Exit='boat',hudRoute:Exit='boat',briefed=false,guide:Goal|undefined,reading=false;
-  const routes={current:()=>route,choose:(next:Exit)=>{route=next;briefed=true;mapAt=-Infinity;}};
+  let route:Exit|undefined,hudRoute:Exit|undefined,guide:Goal|undefined,reading=false;
+  const routes={current:()=>route,choose:(next:Exit)=>{route=next;mapAt=-Infinity;}};
   const fieldNotes=createFieldNotes();
-  await buildStage('Putting up the buildings',.04);const world2=WORLD_V2?createWorldV2({scene,camera,container,heightAt:perfOn('sparseSurvey')?surveyHeightAt:heightAt,farShadow,collisions,flashlight,water:terrain.water,viewHeight:()=>renderer.domElement.height,riverX,exclusion,interactKey:()=>keyLabel(settings.bindings.interact),onSleep:()=>trySleep(),
-    localPlayer:channel.me,submit:action=>party?.submit(action)??false,doorRequest:door=>party?.door(door)??false,
+  await buildStage('Putting up the buildings',.04);const world2=WORLD_V2?createWorldV2({scene,camera,container,heightAt:perfOn('sparseSurvey')?surveyHeightAt:heightAt,farShadow,collisions,flashlight,water:terrain.water,viewHeight:()=>renderer.domElement.height,riverX,exclusion,interactCode:()=>settings.bindings.interact,onSleep:()=>trySleep(),
+    remembered:fieldNotes.remembered,canSleep:()=>gameRun.canSleepNow,localPlayer:channel.me,submit:action=>party?.submit(action)??false,doorRequest:door=>party?.door(door)??false,
     firstAid:{active:()=>channel.ids.length>1,claimed:site=>rescue.state().claimed.includes(site),take:site=>rescue.request({kind:'kit',site})},
     watch:keepWatch,reducedMotion:()=>settings.reducedMotion,
     breath:{held:()=>breathHeldNow,label:()=>coarse?'Breath':'['+keyLabel(settings.bindings.breath)+']'},
     routes,reading:open=>{
-      reading=open;briefed=true;clearInput();
+      reading=open;mapAt=-Infinity;clearInput();
       if(open){if(document.pointerLockElement===renderer.domElement)document.exitPointerLock();}
       else if(!grab&&!gameRun.over)start(coarse);
     },
@@ -224,9 +228,10 @@ export async function createGame(container:HTMLElement,hud?:LoadingHud):Promise<
   const objectiveHud=world2?createObjectiveHud(container,{enabled:()=>settings.objectiveHints,setEnabled:on=>{settings.objectiveHints=on;saveSettings();},keyName:()=>keyLabel(settings.bindings.hints)}):undefined;
   // The pack key (I by default): the backpack. Opening it frees the mouse to drag things about (the view stops turning, walking goes on); losing the pointer lock
   // for it is not a pause. Closing it takes the mouse back.
+  const pebbleCount=()=>party?.pebbles.count()??0;
   let inventoryOpen=false;
   const inventory=world2?createInventory(container,{
-    read:()=>world2.inventory(),
+    read:()=>world2.inventory(),pebbles:pebbleCount,
     torch:()=>flashlight.owned,kits:()=>channel.ids.length>1?rescue.state().kits:undefined,
     move:(from,to)=>{world2.moveItem(from,to);},
     drop:slot=>{if(world2.drop(slot))shadowDirty=true;},
@@ -236,9 +241,9 @@ export async function createGame(container:HTMLElement,hud?:LoadingHud):Promise<
       else if(!grab&&!gameRun.over)start(coarse);
     },
   }):undefined;
-  // M: the paper map (game/ui/island-map.ts), freeing the mouse like the backpack; the game goes on behind it. A place's name shows on walking in.
+  // The paper map frees the mouse like the backpack. The game goes on behind it.
   let mapOpen=false,mapAt=-1e9;
-  const islandMap=world2?createIslandMap(container,{routes,onOpenChange:open=>{mapOpen=open;clearInput();if(open){if(document.pointerLockElement===renderer.domElement)document.exitPointerLock();}else if(!inventoryOpen&&!grab&&!gameRun.over)start(coarse);}}):undefined;
+  const islandMap=world2?createIslandMap(container,{routes,mapKey:()=>keyLabel(settings.bindings.map),onOpenChange:open=>{mapOpen=open;mapAt=-Infinity;clearInput();if(open){if(document.pointerLockElement===renderer.domElement)document.exitPointerLock();}else if(!inventoryOpen&&!grab&&!gameRun.over)start(coarse);}}):undefined;
   const placeBanner=world2?createPlaceBanner(container):undefined,bannerTracker=createBannerTracker();
   // Sprint stamina (game/sim/player/stamina.ts) and its bar, which only shows while stamina is below full (game/ui/stamina-hud.ts).
   const stamina=createStamina(),staminaHud=createStaminaHud(container);
@@ -262,16 +267,14 @@ export async function createGame(container:HTMLElement,hud?:LoadingHud):Promise<
   };
   // The places the old patrol walked, kept as the brain's fallback round: the rebuilt world's landmarks, or the classic destinations.
   const creaturePlaces=WORLD_V2?POI_PLACEMENTS.filter(p=>['cabin','hut','generator','mast','lookout','logstack','camp','chapel','mine'].includes(p.asset)).map(p=>({x:p.x,z:p.z})):WORLD_DESTINATIONS.map(d=>({x:d.x,z:d.z}));
-  // Where it sleeps by day: the place this island's seed picked (world-layout LAIR_ID).
-  const lairPoi=WORLD_V2?POI_PLACEMENTS.find(p=>p.id===LAIR_ID):undefined,lair=lairPoi&&{x:lairPoi.x,z:lairPoi.z};
+  const lair=WORLD_V2?MOUNTAIN_LAIR:undefined;
   // Its night's round: the day's noisy places (the player's own doing, loudest first) and then the island's paths and roads from the lair
   // outward (game/sim/world/island-routes.ts), built on the first dusk.
   let routePoints:{x:number;z:number}[]|undefined;
   const islandRoutes=()=>routePoints??=WORLD_V2?islandRoutesFrom(lair):[];
   const creatureRound=()=>[...dayNoise.places(6).map(p=>({x:p.x,z:p.z})),...islandRoutes()];
-  // The scripted opening (a glimpse, then the tree) was built for a 16:00 start on the trail; the run starts at 07:00 in the cabin with the
-  // Listener asleep in its lair, so the opening is off (opening:false). Its code stays in creature-director.ts and encounters.ts.
-  startupMark('player and HUD');const encounters=createEncounters(scene,perfOn('sparseSurvey')?surveyHeightAt:heightAt,audio,collisions,readEncounterView,riverSurfaceAt,{places:creaturePlaces,seed:WORLD_SEED||7741,doorAt:world2?doorAt:undefined,opening:false,lair,round:creatureRound,
+  // The first encounter is part of the night patrol. The daylight warning never starts a hunt.
+  startupMark('player and HUD');const encounters=createEncounters(scene,perfOn('sparseSurvey')?surveyHeightAt:heightAt,audio,collisions,readEncounterView,riverSurfaceAt,{places:creaturePlaces,seed:WORLD_SEED||7741,doorAt:world2?doorAt:undefined,opening:WORLD_V2?'night':false,lair,den:lair,round:creatureRound,
     forest:farForest?{origin:player,trees:()=>listenerTrees,radius:forest.impostorSource.radius}:undefined,
     buildings:WORLD_V2?creatureBuildings(POI_PLACEMENTS,worldAssets as unknown as Parameters<typeof creatureBuildings>[1]):undefined,doors:world2?.debug.doors});startupMark('creature');
   // What syncMachines last told the creature and the speakers was running, and when each was last written into the day's noise.
@@ -317,6 +320,13 @@ export async function createGame(container:HTMLElement,hud?:LoadingHud):Promise<
   const forward=new THREE.Vector3(0,0,-1);
   const keys=new Set<string>();
   let yaw=home?home.yaw:Math.atan2(player.x-pathX(player.z-8),8),pitch=home?-.08:-.045,elapsed=0,cameraHeight=1.69;
+  // Introduce the first interaction in view. Only the initial wake faces the
+  // backpack. Later dawns and the other hikers keep their usual room poses.
+  const packAtBed=home&&!channel.guest?world2?.interaction.position('pickup:backpack-cabin'):undefined;
+  if(packAtBed){
+    const dx=player.x-packAtBed.x,dz=player.z-packAtBed.z;
+    yaw=Math.atan2(dx,dz);pitch=Math.atan2(packAtBed.y-player.y-cameraHeight,Math.hypot(dx,dz))+.15;
+  }
   handPose.bodyYaw=yaw;
   const steps=createFootfalls();
   const startPoint={x:player.x,z:player.z,yaw};
@@ -424,7 +434,6 @@ export async function createGame(container:HTMLElement,hud?:LoadingHud):Promise<
   type Scene={t:number;kind:'caught'|'sleep'|'lost';respawned:boolean;sleep?:Extract<SleepResult,{ok:true}>};
   let grab:Scene|undefined,wokeAt=-Infinity,breathHeldNow=false,reloading=false;
   let grip=0,lean=0,landing=0,pressure=0,impact=0,lastYaw=yaw,caughtBy='';
-  let warned=false,firstSearch=false;
   let taken:string|undefined,wakeCount=0,remoteWake:number|undefined,blinkUntil=0;
   const lastFoot=new THREE.Vector3(player.x,player.y,player.z);
   const blackout=document.createElement('div');blackout.style.cssText='position:absolute;inset:0;background:#000;z-index:4;pointer-events:none;opacity:0;display:flex;align-items:center;justify-content:center';
@@ -520,7 +529,7 @@ export async function createGame(container:HTMLElement,hud?:LoadingHud):Promise<
       else{hours=r.interruptedAt;cardTitle.textContent='Something is at the door.';cardLine.textContent='';door=true;}
     }
     placeAtHome();
-    if(!channel.guest){encounters.relocate(player,elapsed);wakeCount++;}
+    if(!channel.guest){encounters.relocate(player,elapsed,!door);wakeCount++;}
     // The Listener at the door: it is a very loud knock to it (250 m), so it runs to the door from wherever it was put and searches there.
     const doorPoint=door?world2?.doorPoint():undefined;
     if(doorPoint)encounters.hear({loudness:2.5,source:'door',x:doorPoint.x,z:doorPoint.z});
@@ -555,7 +564,7 @@ export async function createGame(container:HTMLElement,hud?:LoadingHud):Promise<
     ...(Math.hypot(player.x-lastFoot.x,player.z-lastFoot.z)>dt*12?{vx:0,vz:0}:{vx:(player.x-lastFoot.x)/Math.max(dt,.001),vz:(player.z-lastFoot.z)/Math.max(dt,.001)}),
     sprinting:hurry&&!crouch,crouching:crouch,flashlightOn:flashlight.active,inWater,onLadder:climbing,
     indoors:world2?.indoors(player)??false,untouchable:flying||!!grab||gameRun.over||sheltered(),blackout:!!grab&&(grab.kind==='lost'||screenOf(grab).black>=1),
-    day:gameRun.day,breathHeld:breathHeldNow,
+    day:gameRun.day,breathHeld:breathHeldNow,exploring:!mapOpen&&!inventoryOpen&&!reading&&!flying&&!grab&&!gameRun.over&&!rescue.mine(),
   });
   let cycleSpeed=1,flying=false;
   let disposed=false,raf=0,last=performance.now(),frameAverage=16.67;
@@ -572,15 +581,19 @@ export async function createGame(container:HTMLElement,hud?:LoadingHud):Promise<
   const perfOverlay=createPerfOverlay(container,renderer,{frameCap:()=>settings.frameCap,busy:()=>!!probe?.recording});
   const profileRows:{frame:number,update:number,forest:number,terrain:number,encounter:number,submit:number,calls:number,triangles:number,sunShadow:boolean,creature:boolean}[]=[];
   const coarse=matchMedia('(pointer: coarse)').matches;
-  const sheltered=(at:{x:number;z:number}=player)=>!!world2&&(openingGrace(gameRun.day,hours,elapsed)||
+  const sheltered=(at:{x:number;z:number}=player)=>!!world2&&(openingGrace(gameRun.day,hours,elapsed,WORLD_SEED)||
     (world2.objectiveState.pad.lit&&Math.hypot(at.x-LANDING_PAD.x,at.z-LANDING_PAD.z)<6.5));
+  const groundPebbles=world2?createGroundPebbles({scene,interaction:world2.interaction,heightAt,
+    taken:id=>party?.pebbles.taken(id)??false,count:pebbleCount,collect:id=>party?.pebbles.collect(id)}):undefined;
   const pebble=createPebble(p=>p.y<=movementGround(p.x,p.z)+.035||collisions.nearby(p.x,p.z,.04).some(c=>c.minY<p.y&&p.y<c.maxY&&solidContact(c,p.x,p.z,.035).depth>0));
   const stone=new THREE.Mesh(new THREE.IcosahedronGeometry(.043,0),new THREE.MeshStandardMaterial({color:0xb4a897,roughness:.89}));
   stone.visible=false;stone.name='Beach pebble';scene.add(stone);
   const toss=()=>{
     if(!isActive()||grab||rescue.mine()||rescue.carried()||rescue.attending!==undefined||bike.mounted||world2?.climbing)return;
-    if(pebble.toss(camera.position,camera.getWorldDirection(forward)))audio.foley('throw');
-    else field.note(`Next pebble in ${Math.ceil(pebble.cooling)}s`,.9);
+    if(pebble.flying||pebble.cooling>0||mapOpen||inventoryOpen||reading)return;
+    if(!party?.pebbles.toss()){field.note('No pebbles · look on the ground',1.45);return;}
+    pebble.toss(camera.position,camera.getWorldDirection(forward));audio.foley('throw');
+    field.note(`Pebbles · ${pebbleCount()}/${PEBBLE_CAPACITY}`,.95);
   };
   const finger=(a:Action,down:boolean)=>{if(down)keys.add(settings.bindings[a]);else keys.delete(settings.bindings[a]);};
   const markSpot=()=>{
@@ -707,7 +720,11 @@ export async function createGame(container:HTMLElement,hud?:LoadingHud):Promise<
     if(admin.open){if(e.code==='Escape'){e.preventDefault();admin.close();}return;}
     if(['KeyW','KeyA','KeyS','KeyD','ArrowUp','ArrowDown','ArrowLeft','ArrowRight','ShiftLeft','ShiftRight','ControlLeft','ControlRight','KeyF','Space'].includes(e.code))e.preventDefault();
     if(e.code==='Escape'&&!e.repeat&&(inventoryOpen||mapOpen)){e.preventDefault();inventory?.close();islandMap?.close();return;}
-    if(mapOpen){e.preventDefault();if(!e.repeat&&!islandMap?.shortcut(e.code)&&e.code===settings.bindings.map)islandMap?.close();return;}
+    if(mapOpen){
+      if(e.code===settings.bindings.map){e.preventDefault();if(!e.repeat)islandMap?.close();}
+      else if(!e.repeat&&islandMap?.shortcut(e.code))e.preventDefault();
+      return;
+    }
     if(inventoryOpen){if(e.code===settings.bindings.pack&&!e.repeat)inventory?.close();return;}
     if(e.code==='Escape'&&!e.repeat){e.preventDefault();admin.show();return;}
     if(rescue.mine()?.carrier)return;
@@ -804,7 +821,7 @@ export async function createGame(container:HTMLElement,hud?:LoadingHud):Promise<
   }
   let guestPlaced=false;
   const admin=createAdmin(container,{
-    settings,volumeChanged:()=>audio.setVolumes(settings),listening:(on)=>audio.listen(on),settingsChanged:()=>{try{localStorage.setItem('silence-settings',JSON.stringify(settings));}catch{}diagnosticRatio=undefined;resize();filterTextures();},
+    device,settings,volumeChanged:()=>audio.setVolumes(settings),listening:(on)=>audio.listen(on),settingsChanged:()=>{try{localStorage.setItem('silence-settings',JSON.stringify(settings));}catch{}diagnosticRatio=undefined;resize();filterTextures();},
     getState:()=>({hours,day:gameRun.day,cycleSpeed,flying,position:player.toArray(),fps:Math.round(1000/frameAverage),solids:collisions.stats().solids}),
     setHours:(h)=>{setClock(h);},setSpeed:(speed)=>{cycleSpeed=speed;},
     setFlying:(value)=>{flying=value;jumpVelocity=0;airborne=false;jumpRequested=false;velocity.set(0,0,0);if(!flying)player.y=characterSupportAt(player.x,player.z,player.y,heightAt,collisions);},
@@ -867,6 +884,11 @@ export async function createGame(container:HTMLElement,hud?:LoadingHud):Promise<
   waiting.textContent='Waiting for the host';container.appendChild(waiting);
   if(world2)party=createPartyGame(channel,world2,{
     pose,heard:hear,remoteSound:guestSound,note:text=>field.note(text),
+    pebblePicked(){
+      audio.foley('pickup');
+      const action=coarse?'Tap Pebble':`[${keyLabel(settings.bindings.lure)}]`;
+      field.note(`Pebbles ${pebbleCount()}/${PEBBLE_CAPACITY} · ${action} to throw`,1.6);
+    },
     attending:()=>rescue.attending,incapacitatedAt:id=>{const d=rescue.host.fallen(id);return d&&rescue.location(d);},
     intent(id,serial,request,receipt){
       if(channel.ids.length<2||grab)return;
@@ -1203,8 +1225,8 @@ export async function createGame(container:HTMLElement,hud?:LoadingHud):Promise<
           grab?.kind??(mapOpen?'map':inventoryOpen?'pack':reading?'board':waitingForHelp()?'down':rescue.carried()?'carrying':'play'),
         coordinates:'metres, +x east, -z north, y up, yaw zero toward -z',seed:WORLD_SEED,day:gameRun.day,hours,elapsed,
         player:{...pose(),speed:lastSpeed,velocity:velocity.toArray(),airborne,climbing:world2?.climbing,stamina:stamina.state,
-          breath:breathHold.state,pebble:pebble.cooling,torch:flashlight.inspect(),inventory:world2?.inventory()},
-        crew:party?[...party.others]:[],mark:party?.mark,route,guide,feedback:field.message,
+          breath:breathHold.state,pebble:pebble.cooling,pebbles:pebbleCount(),torch:flashlight.inspect(),inventory:world2?.inventory()},
+        crew:party?[...party.others]:[],mark:party?.mark,route:route??null,guide,feedback:field.message,
         rescue:channel.ids.length>1?rescue.state():undefined,
         focus:focus?{id:focus.id,text:world2?.interaction.text,progress:world2?.interaction.progress}:undefined,
         nearby:world2?.interaction.entries().filter(e=>e.enabled&&e.position.distanceTo(player)<9).map(e=>[e.id,e.position.toArray()]),
@@ -1260,6 +1282,12 @@ export async function createGame(container:HTMLElement,hud?:LoadingHud):Promise<
     const light=flashlight.light,wasVisible=creature.visible,beamWasVisible=light.visible,intensityWas=light.intensity,flashWas=scene.userData.flashlight;
     const listener=scene.getObjectByName('The Listener'),listenerWasVisible=listener?.visible;
     if(listener)listener.visible=true;
+    // Program linking alone leaves the first uniform lookup until draw. On
+    // Metal the hidden star field stalled that first night frame for 46–64 ms.
+    const stars=perfOn('starWarmup')?scene.getObjectByName('Resolved stellar points'):undefined;
+    const starsVisible=stars?.visible;
+    if(stars)stars.visible=true;
+    if(perfOn('shadowWarmup')&&perfOn('rigWarmup'))shadowPrograms.warmSkinnedUniforms();
     const restoreHands=flashlight.warmHands();
     creature.visible=true;light.visible=torchOnIn(warmupDraws);
     // The torch as it is when switched on: lit, and handed to the fog's beam (atmosphere.ts), so the beam's shadow-map and cookie reads
@@ -1273,7 +1301,7 @@ export async function createGame(container:HTMLElement,hud?:LoadingHud):Promise<
     if(perfOn('warmupUnculled'))scene.traverse(o=>{if(o.frustumCulled){o.frustumCulled=false;culled.push(o);}});
     renderer.shadowMap.needsUpdate=true;sun.shadow.needsUpdate=true;light.shadow.needsUpdate=light.visible;
     try{atmosphere.render(elapsed,darkness);}finally{
-      restoreHands();
+      restoreHands();if(stars)stars.visible=!!starsVisible;
       for(const o of culled)o.frustumCulled=true;
       unlit?.();creature.visible=wasVisible;if(listener)listener.visible=!!listenerWasVisible;light.visible=beamWasVisible;light.intensity=intensityWas;scene.userData.flashlight=flashWas;shadowDirty=true;
     }
@@ -1315,27 +1343,16 @@ export async function createGame(container:HTMLElement,hud?:LoadingHud):Promise<
     // The clock runs on through a catch (the run counts it) but stands still while a sleep fades out: the run has already moved to dawn.
     if(simulate){
       elapsed+=dt;
-      // Shorten the first quiet morning. Timed repairs and any running machinery use the normal
+      // Shorten the first quiet afternoon. Timed repairs and any running machinery use the normal
       // one-minute hour so an objective's displayed seconds always match play time.
       const rate=world2?runClockRate(gameRun.day,hours,machines.size,world2.objectiveState.repairs.pulls,cycleSpeed):cycleSpeed;
       if(!channel.guest&&(!grab||grab.kind==='caught')){hours=(hours+dt*rate/60)%24;onRunEvents(gameRun.advance(hours));}
       if(!channel.guest)world2?.time(absHours());
-      if(!channel.guest&&world2&&!grab&&gameRun.day===1){
-        if(!warned&&elapsed>74){warned=true;field.note('It is blind. It follows sound.',4);}
-        if(!firstSearch&&(elapsed>=125||gameRun.phase==='night')){
-          firstSearch=true;
-          const lead=dayNoise.loudest();
-          if(lead&&(lead.sustained||lead.loudness>=NOISE.sprintStep)&&encounters.probe().behaviour==='asleep'){
-            encounters.alert(lead);
-          }
-        }
-      }
       const hit=pebble.update(dt);
       stone.visible=pebble.flying;
       if(stone.visible)stone.position.copy(pebble.pos);
       if(hit){
         audio.foley('stone',hit);noise.emit({type:'noise',source:'stone',x:hit.x,z:hit.z,loudness:NOISE.alarm});
-        field.note('Pebble landed · listen for movement',1.45);
       }
     }
     if(noticeUntil&&now>noticeUntil){notice.style.opacity='0';noticeUntil=0;}
@@ -1525,6 +1542,7 @@ export async function createGame(container:HTMLElement,hud?:LoadingHud):Promise<
     rescue.frame(free,!bike.mounted&&!airborne&&!climb&&!swimming&&!flying,held('interact'));
     handPose.leftBusy=handPose.rightBusy=false;
     wearer.update(player,camera,velocity,handPose,perfOn('fieldBody')&&!loading&&!locked&&!flying&&!swimming&&!climb&&!world2?.ended,airborne,bike.mounted?bikeView:undefined);
+    groundPebbles?.update(player);
     const worldChanged=world2?world2.update({dt,time:elapsed,player,darkness,active:free&&!down&&!carrying&&!rescue.focus,simulate,handsHidden:locked||carrying||!!helping,
       work:!bike.mounted&&(held('interact')||drag||touchTapId!==undefined)}):false;
     if(world2?.ended)camera.getWorldDirection(forward);
@@ -1537,25 +1555,25 @@ export async function createGame(container:HTMLElement,hud?:LoadingHud):Promise<
       if(mapOpen&&(!active||grab))islandMap.close();
       if(now-mapAt>200){
         mapAt=now;const here=placeAt(player.x,player.z),state=world2.objectiveState;
-        const page={state,me:world2.localPlayer,route,torch:flashlight.owned,briefed,finalDay:gameRun.day===RUN.days,guest:channel.guest,touchdown:world2.touchdown};
-        const plan=notebook(page);
-        const boarding=urgentPickup(state,Math.hypot(player.x-LANDING_PAD.x,player.z-LANDING_PAD.z));
-        hudRoute=boarding?'helicopter':route;
-        guide=boarding?notebook({...page,route:hudRoute,briefed:true}):plan;
-        const relevant=Object.entries(state.items).filter(([,i])=>routeOf(i.kind)===route&&i.status==='world');
         const parts=fieldNotes.remembered(state.items,state.searched);
+        const boarding=pickupAlert(state,Math.hypot(player.x-LANDING_PAD.x,player.z-LANDING_PAD.z),world2.touchdown);
+        hudRoute=boarding?'helicopter':route;
+        guide=boarding??planStatus(state,route);
+        const relevant=Object.entries(state.items).filter(([,i])=>(!route||routeOf(i.kind)===route)&&i.status==='world');
         const dropped=relevant.flatMap(([,i])=>i.at?.y!==undefined?[i.at]:[]);
-        const note=routeClue(state,route);
+        const note=route&&routeClue(state,route);
         const crewMarks=party?[...party.others].map(([id,p])=>{
           const d=rescue.state().down.find(h=>h.id===id);
           if(!d)return p;
           const {x,z}=rescue.location(d);return {x,z,down:true};
         }):[];
-        islandMap.update(player.x,player.z,parts,yaw,plan,crewMarks,party?.mark,dropped,routeProgress(state,channel.me,route),state.searched,note?'Packing slip · '+note:'');
+        islandMap.update({x:player.x,z:player.z,yaw,items:parts,crew:crewMarks,mark:party?.mark,dropped,
+          day:`Day ${gameRun.day} of ${RUN.days}`,clock:clockText(hours),
+          checks:route?routeProgress(state,channel.me,route,parts):[],searched:state.searched,slip:note});
         if(active&&!locked&&!reading&&!mapOpen&&bannerTracker.update(here?.id,now/1000)&&here){placeBanner?.show(here.title);pace?.mark(here.title);}
       }
       objectiveHud?.update({now,allowed:active&&!locked&&!reading&&!mapOpen&&!inventoryOpen&&!helping&&!carrying&&!rescue.focus,text:guide,
-        day:`Day ${gameRun.day}/${RUN.days}   ·   ${clockText(hours)}   ·   ${EXIT_NAME[hudRoute]}   ${coarse?'':'['+keyLabel(settings.bindings.map)+']'}`});
+        day:`Day ${gameRun.day}/${RUN.days}   ·   ${clockText(hours)}${hudRoute?'   ·   '+EXIT_NAME[hudRoute]:''}${coarse?'':'   ·   ['+keyLabel(settings.bindings.map)+'] Map'}`});
     }
     placeStrapped();if(probe)probe.marks.world1=performance.now();
     const creatureWasVisible=creature.visible;
@@ -1605,7 +1623,7 @@ export async function createGame(container:HTMLElement,hud?:LoadingHud):Promise<
     const lightInView=hostile.visible&&d<30&&dx*forward.x+dz*forward.z>0;
     field.update({active:active&&!locked&&!reading&&!inventoryOpen&&!mapOpen,dt,now,breath:bh,capacity:breathHold.capacity,threat:pressure,
       assisting:!!helping||carrying||!!rescue.focus||!!grab,
-      phase:lightInView?hostile.stun:'none',pin:lightInView&&flashlight.active?tell.pin:0,left:tell.left,listening:listen,heldLight:flashlight.owned,bike:bike.mounted,online:channel.online,cooldown:pebble.cooling,impact,hint:settings.objectiveHints});
+      phase:lightInView?hostile.stun:'none',pin:lightInView&&flashlight.active?tell.pin:0,left:tell.left,listening:listen,heldLight:flashlight.owned,bike:bike.mounted,bikeSpeed:bike.speed,online:channel.online,pebbles:pebbleCount(),cooldown:pebble.flying?1:pebble.cooling,impact,hint:settings.objectiveHints});
     if(grab?.kind==='caught'&&!grab.respawned)capture.light(darkness);
     // The sun's shadow in two maps blended by the sun's progress between them (shadows.ts), or one map redrawn on a cadence (the dev switch off).
     const blend=perfOn('sunBlend');
@@ -1697,7 +1715,7 @@ export async function createGame(container:HTMLElement,hud?:LoadingHud):Promise<
   return ()=>{
     if(import.meta.env.DEV){delete testPage.advanceTime;delete testPage.render_game_to_text;}
     waiting.remove();party?.dispose();capture.dispose();rescue.dispose();wearer.dispose();firstAid.dispose();crew.dispose();arrival?.dispose();
-    offFeedback?.();field.dispose();stone.removeFromParent();stone.geometry.dispose();stone.material.dispose();
+    offFeedback?.();field.dispose();groundPebbles?.dispose();stone.removeFromParent();stone.geometry.dispose();stone.material.dispose();
     disposed=true;veil.remove();loadingHud.dispose();if(warmupFence)gl.deleteSync(warmupFence);manager.onStart=oldStart;manager.onLoad=oldLoad;manager.onProgress=oldProgress;cancelAnimationFrame(raf);if(document.pointerLockElement===renderer.domElement)document.exitPointerLock();
     window.removeEventListener('mouseup',mouseUp);window.removeEventListener('mousemove',mouseMove);window.removeEventListener('keydown',keyDown);window.removeEventListener('keyup',keyUp);window.removeEventListener('blur',blur);window.removeEventListener('focus',focus);window.removeEventListener('resize',resize);window.visualViewport?.removeEventListener('resize',resize);densityQuery?.removeEventListener('change',densityChanged);window.removeEventListener('orientationchange',clearInput);
     document.removeEventListener('pointerlockchange',lockChange);document.removeEventListener('pointerlockerror',lockError);document.removeEventListener('visibilitychange',visibilityChange);

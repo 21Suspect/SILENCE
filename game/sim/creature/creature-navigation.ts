@@ -13,7 +13,8 @@ export function obstacleClearance(c:SolidCollider,x:number,z:number){
   const co=Math.cos(c.yaw),si=Math.sin(c.yaw),dx=x-c.x,dz=z-c.z,lx=Math.abs(dx*co-dz*si)-c.halfX,lz=Math.abs(dx*si+dz*co)-c.halfZ;
   return Math.hypot(Math.max(0,lx),Math.max(0,lz))+Math.min(0,Math.max(lx,lz));
 }
-const ignored=(c:SolidCollider)=>c.tag?.startsWith('creature');
+// The Listener crawls under the overhang that closes the cliff to hikers.
+const ignored=(c:SolidCollider)=>c.tag==='lair rock'||c.tag?.startsWith('creature');
 /** Where a collider can be at all: x0, x1, z0, z1 (a box is taken at its widest turn). Anything outside this, whatever its margin, is clear of it. */
 const boundsOf=(c:SolidCollider):[number,number,number,number]=>{
   if(c.kind==='capsule')return[Math.min(c.ax,c.bx)-c.radius,Math.max(c.ax,c.bx)+c.radius,Math.min(c.az,c.bz)-c.radius,Math.max(c.az,c.bz)+c.radius];

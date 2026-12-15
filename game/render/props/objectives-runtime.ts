@@ -199,8 +199,9 @@ export function createObjectivesRuntime(o: ObjectivesRuntimeOptions) {
       id: `pickup:${id}`, position: pickup.position, range: 2.6,
       work: () => {
         if (!state.items[id]?.bell || !hasRoomFor(state, me, item.kind)) return;
-        return o.breath?.held() ? { verb: 'slip the cord off quietly', seconds: 2.7 } :
-          { verb: `take cord · rings the rescue bell\nHold ${o.breath?.label() ?? 'Breath'} first to keep it quiet`, seconds: .85 };
+        const breath = o.breath?.label() ?? 'Breath';
+        return o.breath?.held() ? { verb: `take the cord quietly\nKeep holding ${breath} until the cord comes free`, seconds: 2.7 } :
+          { verb: `take the starter cord · rings the bell\nTo stay quiet, hold ${breath} first and keep it down`, seconds: .85 };
       },
       // A heavy thing (a jerry can) needs the hands: a free pack slot is no room for it (the reducer refuses 'hands-full').
       label: () => item.kind === 'backpack' ? 'Left click to take the backpack' : hasRoomFor(state, me, item.kind) ? 'Left click to pick up ' + ITEM_NAME[item.kind].toLowerCase() :
