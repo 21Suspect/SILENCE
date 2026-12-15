@@ -96,7 +96,7 @@ Use Node.js 22.13 or newer. Install dependencies with `npm ci`, then use `npm ru
 
 ## Serving an online room
 
-For an IONOS setup, start with the [hosting handoff and two-client check](docs/ionos.md).
+The [Cloudflare setup](docs/cloudflare.md) serves the game and rooms together on Workers. For IONOS, see the [hosting handoff and two-client check](docs/ionos.md).
 
 The production build in `dist/` works on a static host at the domain root for solo. Online rooms also need a reachable WebSocket service. Pick one setup.
 

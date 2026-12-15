@@ -48,3 +48,6 @@ yarn-error.log*
 
 # Local visual review captures
 /output/
+
+# Local Cloudflare builds and emulated Durable Objects
+/.wrangler/

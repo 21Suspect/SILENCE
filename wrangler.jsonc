@@ -1,0 +1,20 @@
+{
+  "$schema": "./node_modules/wrangler/config-schema.json",
+  "name": "silence",
+  "main": "./tools/coop/cloudflare/worker.mjs",
+  "compatibility_date": "2026-12-01",
+  "build": { "command": "npm run build:cloudflare" },
+  "workers_dev": true,
+  "preview_urls": false,
+  "observability": { "enabled": false },
+  "upload_source_maps": false,
+  "assets": {
+    "directory": "./dist",
+    "html_handling": "auto-trailing-slash",
+    "not_found_handling": "none"
+  },
+  "durable_objects": {
+    "bindings": [{ "name": "LOBBY", "class_name": "Lobby" }]
+  },
+  "migrations": [{ "tag": "v1", "new_sqlite_classes": ["Lobby"] }]
+}

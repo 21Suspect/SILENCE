@@ -45,7 +45,7 @@ game/                 all game code
 tests/                node:test suites in the same folders as the code; tests/helpers lets Node load extensionless imports
 tools/
   assets/             Blender pipeline: world-v2 props (build.py, kit.py, review.py), creature-v2, coastal textures, audio
-  coop/               optional Node HTTP site and in-memory WebSocket room relay, also attached to the Vite servers
+  coop/               shared room protocol, Node and Vite relay, Cloudflare Worker and deployment checks
   ghosting/           the ground's texture-ghosting diagnostic: in-page runner, receiver, metrics, report (see AGENTS.md)
   playtest/           headless playtest bot, night runner and report, creature and navigation probes, map renderer
   sounds/             dev soundboard page (/tools/sounds/ under npm run dev)
@@ -133,6 +133,10 @@ The relay assigns a random room code, validates membership and forwards guest me
 movement locally and sends poses, sound, marks, door requests and actions. The host checks identifiers, prompt distance
 and inventory before resolving changes. It owns time, the Listener, doors and all objective state. This is a cooperative
 trust model. The relay has no world simulation, player accounts or persistent saves.
+
+The Node relay and the Workers Durable Object share `tools/coop/rooms.mjs`. All connections from one site
+meet in one lobby because the code arrives after the WebSocket opens. The Worker can hibernate. It restores
+membership and coat order from the open sockets and drops a room as soon as its host leaves.
 
 Every 80 ms the host can send poses, doors, clock, the Listener and recent sounds. A dirty state or a 450 ms interval
 adds a complete objective snapshot. Replicas animate the rig and play spatial cues without ticking the brain. A wake

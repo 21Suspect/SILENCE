@@ -14,7 +14,10 @@
     "relay": "node tools/coop/serve.mjs",
     "typecheck": "tsc --noEmit",
     "test": "node --experimental-strip-types --no-warnings --test 'tests/**/*.test.mjs'",
-    "lint": "eslint game tools tests vite.config.ts"
+    "lint": "eslint game tools tests vite.config.ts",
+    "build:cloudflare": "npm run build && node tools/coop/cloudflare/check-build.mjs",
+    "dev:cloudflare": "wrangler dev --local",
+    "deploy:cloudflare": "wrangler deploy"
   },
   "dependencies": {
     "three": "^0.180.0",
@@ -27,7 +30,8 @@
     "meshoptimizer": "0.22.0",
     "typescript": "5.9.3",
     "typescript-eslint": "8.59.3",
-    "vite": "8.0.13"
+    "vite": "8.0.13",
+    "wrangler": "4.173.1"
   },
   "type": "module",
   "license": "MIT"
