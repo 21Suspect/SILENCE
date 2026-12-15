@@ -56,20 +56,22 @@ test('the percentage and the bar follow the fraction, and broken or out-of-range
   frame(NaN, 'x'); assert.equal(pct.textContent, '0%');
 });
 
-test('the current line shows the latest label, and the two before it fade up above it', () => {
+test('only spoiler-free stages appear in the current line and both previous lines', () => {
   const { hud, text, old, older, frame } = make();
-  frame(.1, 'Terrain'); assert.equal(text.textContent, 'Terrain'); assert.equal(hud.current, 'Terrain');
-  frame(.2, 'Rocks'); assert.equal(text.textContent, 'Rocks'); assert.equal(old.textContent, 'Terrain');
-  frame(.3, 'Shaders'); assert.equal(text.textContent, 'Shaders'); assert.equal(old.textContent, 'Rocks'); assert.equal(older.textContent, 'Terrain');
-  frame(.4, 'Stumps'); assert.equal(old.textContent, 'Shaders'); assert.equal(older.textContent, 'Rocks');
+  frame(.1, 'Terrain'); assert.equal(text.textContent, 'Preparing the forest'); assert.equal(hud.current, text.textContent);
+  frame(.2, 'Model · Silence creature v2 mesh'); assert.equal(text.textContent, 'Loading the island');
+  frame(.3, 'Compiling shaders · Spider'); assert.equal(text.textContent, 'Preparing light');
+  assert.equal(old.textContent, 'Loading the island'); assert.equal(older.textContent, 'Preparing the forest');
+  frame(.4, 'Almost ready'); assert.equal(text.textContent, 'Almost ready');
+  assert.equal(old.textContent, 'Preparing light'); assert.equal(older.textContent, 'Loading the island');
 });
 
 test('a label that changes again within the hold is dropped, so a burst of files stays readable', () => {
   const { text, frame } = make();
-  frame(.1, 'One'); frame(.1, 'Two', 50); frame(.1, 'Three', 50);
-  assert.equal(text.textContent, 'One', 'held');
-  frame(.1, 'Four', 100);
-  assert.equal(text.textContent, 'Four', 'then it takes the current one');
+  frame(.1, 'Terrain'); frame(.1, 'Loading', 50); frame(.1, 'Compiling', 50);
+  assert.equal(text.textContent, 'Preparing the forest', 'held');
+  frame(.1, 'Ready', 100);
+  assert.equal(text.textContent, 'Ready', 'then it takes the current one');
 });
 
 test('a steady frame writes nothing at all', () => {
@@ -86,7 +88,7 @@ test('finish fills the bar, fades the corner out, and ignores later updates', ()
   hud.finish();
   assert.equal(hud.done, true); assert.equal(pct.textContent, '100%'); assert.equal(hud.fill, 1); assert.equal(root.style.opacity, '0');
   assert.match(root.style.cssText, /transition:opacity \d+ms ease/);
-  frame(.1, 'Late'); assert.equal(pct.textContent, '100%'); assert.equal(text.textContent, 'Compiling');
+  frame(.1, 'Late'); assert.equal(pct.textContent, '100%'); assert.equal(text.textContent, 'Preparing light');
 });
 
 test('dispose takes it off the page', () => {

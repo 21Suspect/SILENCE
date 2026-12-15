@@ -10,8 +10,8 @@ export function createArrival(container: HTMLElement, party: Coop, settings: Set
     <header><span>REC</span> Field recording &nbsp; / &nbsp; 01</header>
     <div class="sl-opening">
       <h1><img src="/ui/silence.svg" alt="Silence" width="730" height="154"></h1>
-      <p>Our boat hit the rocks. We have five days to get off the island. Something here hunts by sound.</p>
-      <p class="sl-whisper">“When the clicking stops, hold your breath.”</p>
+      <p>Our boat hit the rocks. We have five days to get off the island.</p>
+      <p class="sl-whisper">“We stopped walking. The footsteps didn’t.”</p>
       <div class="sl-start"><nav><button type="button" disabled></button><button type="button" disabled></button></nav></div>
       <input aria-label="Room invitation" readonly hidden><output role="status"></output>
     </div>

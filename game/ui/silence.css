@@ -23,7 +23,7 @@
   pointer-events: none;
 }
 .sl-arrival::before {
-  background: url('/ui/cover.webp') 66% center / cover no-repeat;
+  background: url('/ui/shore.webp') 70% center / cover no-repeat;
   animation: sl-develop 1.1s ease-out both;
 }
 .sl-arrival::after {
@@ -89,8 +89,7 @@
 .sl-arrival output {display:block;margin-top:16px;max-width:490px;color:#edb593;text-transform:none;font-weight:400;letter-spacing:.02em}
 .sl-start .sl-loading {left:0!important;bottom:12px!important;width:min(385px,100%)!important;font:500 12px/1.5 var(--mono)!important;color:#e4e6dc!important}
 .sl-loading>div:nth-child(-n+2) {visibility:hidden}
-.sl-loading>div:nth-child(3) span:first-child {font-size:0}
-.sl-loading>div:nth-child(3) span:first-child::before {font:500 12px/1.6 Consolas,monospace;letter-spacing:.12em;text-transform:uppercase;content:attr(data-stage)}
+.sl-loading>div:nth-child(3) span:first-child {font:500 12px/1.6 Consolas,monospace;letter-spacing:.12em;text-transform:uppercase}
 .sl-loading>div:last-child {overflow:hidden;position:relative}
 .sl-loading>div:last-child::after {content:'';position:absolute;inset:0;background:linear-gradient(90deg,transparent 65%,#ffb585,transparent 75%);animation:sl-scan 2.5s linear infinite}
 @keyframes sl-scan {from{transform:translateX(-80%)}to{transform:translateX(40%)}}
@@ -109,6 +108,20 @@
   .sl-arrival button {padding:10px 12px;gap:8px}
   .sl-arrival footer {display:none}
   .sl-arrival header {font-size:10px}
+}
+@media (max-aspect-ratio: 5/4) {
+  .sl-arrival::before {background-position:84% center}
+}
+@media (max-aspect-ratio: 3/4) {
+  .sl-arrival {align-items:start}
+  .sl-opening {margin-block:16vh 0}
+  /* Fit the boat below the controls on tall phones and fade the sky into the title. */
+  .sl-arrival::before {
+    background-size:auto min(100%,150vw);
+    background-position:90% bottom;
+    mask-image:linear-gradient(to top,black 105vw,transparent 150vw);
+  }
+  .sl-arrival::after {background:linear-gradient(#030808eb,#030808a6 38%,transparent 62%,#03080866)}
 }
 @media (prefers-reduced-motion: reduce) {
   .sl-arrival::before,.sl-loading>div:last-child::after {animation:none}

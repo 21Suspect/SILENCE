@@ -48,14 +48,17 @@ export function createLoadingHud(container: HTMLElement) {
 
   return {
     /** `now` is the frame's clock in ms. A label that changes again within the dwell is dropped; the next frame brings the current one. */
-    update({ fraction, label: next }: LoadingReport, now: number) {
+    update({ fraction, label: detail }: LoadingReport, now: number) {
       if (finished) return;
       setProgress(Number.isFinite(fraction) ? Math.min(1, Math.max(0, fraction)) : 0);
-      if (!next || next === label || now - changedAt < DWELL) return;
+      if (!detail || now - changedAt < DWELL) return;
+      // Keep filenames and shader names out of the page, including its accessible text.
+      const next = /shaders?|compiling/i.test(detail) ? 'Preparing light' :
+        /load|^model|^texture/i.test(detail) ? 'Loading the island' :
+        detail === 'Ready' || detail === 'Almost ready' ? detail : 'Preparing the forest';
+      if (next === label) return;
       if (label) { trail2 = trail1; trail1 = label; older.textContent = trail2; old.textContent = trail1; }
       label = next; text.textContent = label; changedAt = now;
-      text.setAttribute('data-stage', /shaders?|compiling/i.test(label) ? 'Preparing light' :
-        /load|^model|^texture|upload/i.test(label) ? 'Loading the island' : /ready/i.test(label) ? label : 'Preparing the forest');
     },
     /** Loading is over: the bar fills, the corner fades out. Later `update`s are ignored. */
     finish() {
