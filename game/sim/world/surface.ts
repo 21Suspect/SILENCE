@@ -20,8 +20,8 @@ export const PATH_MARGIN = .4;
 /** The off-trail value (vegetationExclusion) below which the ground is under trees, as the footstep rule has always read it. */
 export const FOREST_BELOW = .25;
 
-export function surfaceAt(x: number, z: number): Surface {
-  if (waterDepthAt(x, z) > WATER_DEPTH) return 'water';
+export function surfaceAt(x: number, z: number, supportY?: number): Surface {
+  if (waterDepthAt(x, z, supportY) > WATER_DEPTH) return 'water';
   if (roadDistance(x, z) < ROAD.footstep) return 'road';
   // The long strand trail is a curve in the terrain shader, separate from the spur polylines.
   if (trailPresence(x, z) > .2 && pathDistance(x, z) < pathWidth(z) + PATH_MARGIN) return 'path';

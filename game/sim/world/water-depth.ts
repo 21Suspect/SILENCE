@@ -6,11 +6,11 @@
  */
 import { heightAt, riverSurfaceAt } from './world';
 
-/** Metres of water over the ground at a point: the river (and its side channels), the lake and the sea. 0 on dry land; never negative. */
-export function waterDepthAt(x: number, z: number): number {
+/** Metres of water above the support underfoot. Without a known support layer, use the terrain. */
+export function waterDepthAt(x: number, z: number, supportY?: number): number {
   const surface = riverSurfaceAt(x, z);
   if (surface === undefined) return 0;
-  const depth = surface - heightAt(x, z);
+  const depth = surface - (supportY ?? heightAt(x, z));
   return depth > 0 && Number.isFinite(depth) ? depth : 0;
 }
 /** The deepest water a walker will enter: about the chest. Anything deeper is as good as a wall (there is no swimming). */

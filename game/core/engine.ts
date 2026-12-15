@@ -35,7 +35,7 @@ import { NOISE, footstepNoise, createFootfalls } from '../sim/noise/noise-scale'
 import { createRun, RUN, runClockRate, openingGrace, type RunEvent, type SleepResult } from '../sim/run/run';
 import { createDayNoise } from '../sim/run/day-noise';
 import { createBreathHold } from '../sim/player/breath-hold';
-import { surfaceAt, stepSurfaceOf } from '../sim/world/surface';
+import { surfaceAt, stepSurfaceOf, WATER_DEPTH } from '../sim/world/surface';
 import type { CreatureSenses, CreatureMode } from '../render/creature/encounters';
 import { canCallRescue, canSprint, heldItem, heldKind, isHeavy, rewindClock, type ObjectiveEvent, type Exit } from '../sim/objectives/objectives';
 import { clockText, EXIT_NAME, GEAR, pickupAlert, planStatus, routeClue, routeOf, routeProgress, type Goal } from '../sim/objectives/guide';
@@ -338,13 +338,15 @@ export async function createGame(container:HTMLElement,hud?:LoadingHud):Promise<
   const cabinBay=()=>cabinSeat?(([x,z])=>({x,z,yaw:cabinSeat.yaw}))(placeLocal(cabinSeat,...cabinBikeBay(channel.slot))):undefined;
   let bikeSpot=cabinBay();
   const bike=createBicycle(bikeSpot??{x:player.x,z:player.z}),bikeAudio=createBicycleAudio();
-  const bikeSurface=()=>surfaceAt(player.x,player.z);
-  const bikeView=world2&&bikeSpot?createBicycleView({scene,ground:(x,z)=>characterSupportAt(x,z,(bike.mounted?player.y:heightAt(x,z))+.3,heightAt,collisions,.05)}):undefined;
+  // Keep the wheels on their current layer even after the rider walks off a bridge.
+  let parkedY:number|undefined;
+  const bikeSurface=()=>surfaceAt(player.x,player.z,player.y);
+  const bikeView=world2&&bikeSpot?createBicycleView({scene,ground:(x,z)=>characterSupportAt(x,z,(bike.mounted?player.y:parkedY??heightAt(x,z))+.3,heightAt,collisions,.05)}):undefined;
   const BIKE_BODY=.45,LOOK_LIMIT=100*Math.PI/180;
   let rideHeading=0,rideSpeed=0,rideInput={throttle:0,brake:0,steer:0},wasRolling=false;
   const resetBike=()=>{
     if(!bikeView||!bikeSpot)return;
-    bike.home();rideSpeed=0;bikeView.park(bikeSpot.x,bikeSpot.z,bikeSpot.yaw);
+    bike.home();parkedY=undefined;rideSpeed=0;bikeView.park(bikeSpot.x,bikeSpot.z,bikeSpot.yaw);
   };
   if(bikeView&&bikeSpot)resetBike();
   function seatBike(){
@@ -390,15 +392,17 @@ export async function createGame(container:HTMLElement,hud?:LoadingHud):Promise<
   function dismountBike(){
     const loaded=!!bike.loadKind;
     if(!bikeView||!bike.dismount())return;
+    parkedY=player.y;
     if(loaded)rackHint('hand');
     const at=bikeView.yaw,right=new THREE.Vector3(-Math.cos(at),0,Math.sin(at)),back=new THREE.Vector3(-Math.sin(at),0,-Math.cos(at));
     // Beside it on a free spot: the right, the left, behind, ahead; the bicycle itself stays where it stands.
-    const free=(x:number,z:number)=>surfaceAt(x,z)!=='water'&&!collisions.nearby(x,z,.5).some(c=>!(c.minY>player.y+1.69+.025||c.maxY<player.y-.12)&&solidContact(c,x,z,.3).depth>0);
+    const free=(x:number,z:number,y:number)=>waterDepthAt(x,z,y)<=WATER_DEPTH&&!collisions.nearby(x,z,.5).some(c=>c.minY<=y+1.69+.025&&c.maxY>y+.025&&solidContact(c,x,z,.3).depth>0);
     const spots=[[right,.95],[right,-.95],[back,1.25],[back,-1.25]] as const;
     for(const[direction,distance]of spots){
       const x=player.x+direction.x*distance,z=player.z+direction.z*distance;
       if(party&&[...party.others.values()].some(p=>blocksDismount(p,x,player.y,z)))continue;
-      if(free(x,z)){player.x=x;player.z=z;player.y=characterSupportAt(x,z,player.y+.3,movementGround,collisions);break;}
+      const y=characterSupportAt(x,z,player.y+.3,movementGround,collisions);
+      if(free(x,z,y)){player.set(x,y,z);break;}
     }
     bikeView.park(bike.position.x,bike.position.z,at);rideSpeed=0;velocity.set(0,0,0);
   }
@@ -1095,7 +1099,7 @@ export async function createGame(container:HTMLElement,hud?:LoadingHud):Promise<
     /** The bicycle: its state, the view's parts, and where it stands. Dev only. */
     bike(){return{mounted:bike.mounted,speed:bike.speed,heading:bike.heading,position:{...bike.position},load:bike.loadKind,lean:bikeView?.lean,steer:bikeView?.steer,wheel:bikeView?.wheelAngle,crank:bikeView?.crankAngle,roll:bikeView?.roll,loaded:bikeView?.loaded,surface:bikeSurface()};},
     /** Stand at the bicycle and get on it (facing the way you look). Returns whether it worked. */
-    rideNow(){if(!bikeView||bike.mounted)return bike.mounted;teleport(bike.position.x,bike.position.z);player.y=characterSupportAt(player.x,player.z,player.y+.5,movementGround,collisions);return mountBike();},
+    rideNow(){if(!bikeView||bike.mounted)return bike.mounted;teleport(bike.position.x,bike.position.z);player.y=characterSupportAt(player.x,player.z,(parkedY??player.y)+.5,movementGround,collisions);return mountBike();},
     dismountNow(){dismountBike();return !bike.mounted;},
     ringBell(){ringBell();},
     /** Where its face is, for aiming the torch at it. */
@@ -1447,6 +1451,10 @@ export async function createGame(container:HTMLElement,hud?:LoadingHud):Promise<
         // Signed: negative while backing up, which turns the wheels the other way in the view.
         rideSpeed=ride.reversing?-ride.speed:ride.speed;
         const next=moveCharacter(player,-Math.sin(ride.heading)*rideSpeed*dt,-Math.cos(ride.heading)*rideSpeed*dt,1.69,movementGround,collisions,BIKE_BODY);
+        // Stop at the last dry spot so the rider can back out without losing the bike or its load.
+        if(waterDepthAt(next.x,next.z,next.y)>WATER_DEPTH){
+          next.x=player.x;next.z=player.z;next.y=player.y;rideSpeed=0;bike.limitSpeed(0);
+        }
         const moved=Math.hypot(next.x-player.x,next.z-player.z);
         player.x=next.x;player.z=next.z;player.y=THREE.MathUtils.damp(player.y,next.y,18,dt);
         // A wall or a trunk takes the speed it stopped; the bicycle cannot go on at 5 m/s with its nose against it.

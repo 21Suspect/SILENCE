@@ -18,6 +18,20 @@ test('the road centre line is road, and the verge past the footstep width is not
   assert.ok(found, 'the road ends somewhere');
 });
 
+test('a bicycle on the bridge rides the road while the channel below stays wet', () => {
+  const bridge = l.ROAD_CROSSING;
+  let overWater = 0;
+  for (let t = -l.BRIDGE_HALF_SPAN; t <= l.BRIDGE_HALF_SPAN; t += .25) {
+    const [x, z] = l.placeLocal(bridge, t, 0);
+    assert.equal(s.surfaceAt(x, z, bridge.level), 'road');
+    if (wd.waterDepthAt(x, z) <= s.WATER_DEPTH) continue;
+    overWater++;
+    assert.equal(s.surfaceAt(x, z, w.heightAt(x, z)), 'water');
+    assert.equal(wd.waterDepthAt(x, z, bridge.level), 0);
+  }
+  assert.ok(overWater > 0);
+});
+
 test('the trail lines are path (away from the road and water)', () => {
   let checked = 0;
   for (const line of l.TRAIL_LINES) for (const [x, z] of line) {
