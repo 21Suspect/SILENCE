@@ -1,5 +1,7 @@
 # The Listener: behaviour, lethality and sound plan
 
+> History. The creature is being redone from the ground up: [new-direction.md](new-direction.md) says what for and what has already failed.
+
 Approved by Oscar on 2026-11-10 ("you have my full go, all of the points"). This is the plan of record for
 turning the creature from a scheduled apparition into a persistent, sensing, adaptive hunter.
 

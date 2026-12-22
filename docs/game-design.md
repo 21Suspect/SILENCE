@@ -1,5 +1,8 @@
 # SILENCE: game design
 
+> Since 22 December 2026 [new-direction.md](new-direction.md) leads: a military and industrial island, a creature that may see, real
+> hiding places and reworked escapes. This page describes the game as it is built today.
+
 Design notes include future ideas. See the [player guide](../README.md) for what is in the current build.
 
 ## The pitch
