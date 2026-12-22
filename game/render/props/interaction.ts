@@ -19,6 +19,8 @@ export type Interactable = {
    * platform it comes up to, through that platform's rail. Such things must be tight in `enabled` instead.
    */
   seeThrough?: boolean;
+  /** While enabled it is offered whatever the eye is on, ahead of everything else (getting out of a hide). */
+  exclusive?: boolean;
   /**
    * Run by the interact key only, never by a mouse click (a click away from anything else works the torch). For things the
    * player does deliberately, like a door. The prompt names the key: "E to open". A tap still works on touch screens.
@@ -79,6 +81,7 @@ export function createInteraction(container: HTMLElement, camera: THREE.Perspect
   function pick(): Interactable | undefined {
     camera.getWorldDirection(direction); eye.copy(camera.position);
     let best: Interactable | undefined, bestScore = -Infinity;
+    for (const item of list) if (item.exclusive && item.enabled()) return item;
     for (const item of list) {
       const range = item.range ?? DEFAULT_RANGE;
       toItem.subVectors(item.position, eye); const distance = toItem.length();

@@ -30,8 +30,10 @@ test('crowns stay within budget, keep their cards on the atlas, and light outwar
     assert.ok(far < near * .25, 'the distant crown is not much lighter');
     const uv = t.crown.attributes.uv.array;
     for (let i = 0; i < uv.length; i++) assert.ok(uv[i] >= 0 && uv[i] <= 1);
-    assert.ok(species === 'pine' ? t.crownBase > 14 : t.crownBase < 7, `${species} crown base ${t.crownBase}`);
+    // An old spruce of a closed stand has lost its lower limbs: its live crown starts higher, dead ones below it.
+    assert.ok(species === 'pine' ? t.crownBase > 14 : t.crownBase < 10, `${species} crown base ${t.crownBase}`);
     const crownLod = t.farCrown.attributes.crownLod.array;
     assert.ok(crownLod.every(v => v === 1));
   }
 });
+

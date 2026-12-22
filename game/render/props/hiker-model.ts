@@ -2,6 +2,8 @@ import * as THREE from 'three';
 import { buildHand } from './hand-model';
 import { handLibrary, hikerWrist } from './crew-hand';
 import { UPPER_ARM } from './crew-arm';
+import { wearHikerSkin } from './hiker-skin';
+import { throwsShadow } from '../world/body-shadows';
 
 type V = [number, number, number];
 type Ring = [height: number, across: number, depth: number, z?: number, x?: number];
@@ -291,8 +293,13 @@ export function hikerModel(index:number,hands?:ReturnType<typeof handLibrary>) {
     const hold=hikerWrist(torso,{s,arm,elbow},library);
     return {s,leg,calf,foot,arm,elbow,wrist:hold.pivot,glove:hold.glove,hold};
   });
-  return { root, torso, head, light, sides, attachStraps:()=>piece(root,'Rack straps',rackStraps()),
-    pack(worn:boolean){torso.geometry.setDrawRange(0,worn?Infinity:coatMesh.packStart);},
-    opacity(value:number){ fabric.opacity=value;lamp.opacity=value;root.visible=value>0; },
-    dispose(){root.removeFromParent();for(const g of geometry)g.dispose();if(!hands)library.dispose();fabric.dispose();lamp.dispose();} };
+  // The clothes proper go over these pieces as soon as they have loaded; `dressed` tells whoever patches materials (body-cam.ts).
+  let dressed: ((material:THREE.MeshStandardMaterial)=>void)|undefined, clothes:THREE.MeshStandardMaterial|undefined;
+  const skin=wearHikerSkin({root,torso,head,sides},coat,index,material=>{clothes=material;dressed?.(material);});
+  let packed=true;const noShadow=throwsShadow({root,torso,head,sides,packed:()=>packed});
+  return { root, torso, head, light, sides, onDressed(use:(material:THREE.MeshStandardMaterial)=>void){dressed=use;if(clothes)use(clothes);},
+    attachStraps:()=>piece(root,'Rack straps',rackStraps()),
+    pack(worn:boolean){packed=worn;torso.geometry.setDrawRange(0,worn?Infinity:coatMesh.packStart);skin.pack(worn);},
+    opacity(value:number){ fabric.opacity=value;lamp.opacity=value;skin.opacity(value);root.visible=value>0; },
+    dispose(){noShadow();skin.dispose();root.removeFromParent();for(const g of geometry)g.dispose();if(!hands)library.dispose();fabric.dispose();lamp.dispose();} };
 }

@@ -1,5 +1,6 @@
 import { LIGHT_TUNING } from '../../core/light-tuning';
 import * as THREE from 'three';
+import { SUN_FLARE_GLSL, createSunFlare, type FlareInput } from './sun-flare';
 
 /**
  * The last stage of the picture: from the lit, fogged scene in linear HDR to the 8-bit image on screen.
@@ -17,6 +18,8 @@ import * as THREE from 'three';
  *     highlights, and at night the eye's own grading: colour drains to a warm grey where the light is low (rods take over).
  *  4. The tone curve (ACES or AgX, three.js's own fits), then the sRGB encoding, film grain weighted towards the shadows, and
  *     triangular dither of one 8-bit step so dark gradients do not band.
+ *  5. Towards the sun or the moon, the glare through the walker's glasses (sun-flare.ts), over the picture after the curve and
+ *     before the grain.
  */
 
 export type Grade = {
@@ -27,6 +30,8 @@ export type Grade = {
   /** White balance: -1 cool .. +1 warm, and green-magenta tint. */
   temperature: number; tint: number;
   saturation: number; contrast: number;
+  /** The tone curve: 0 ACES, 1 the softer AgX (which rolls bright sun off without burning or shifting its colour). */
+  film: number;
   shadows: THREE.Color; highlights: THREE.Color;
   /** 0..1: how much the night grade (blue-grey where it is dark) applies. */
   scotopic: number;
@@ -84,9 +89,11 @@ export function createFinalImage(renderer: THREE.WebGLRenderer) {
         gl_FragColor=vec4(c/16.,1.);
       }`,
   });
+  const flareStage = createSunFlare(renderer);
   const finalUniforms = {
+    ...flareStage.uniforms,
     tHdr: { value: null as THREE.Texture | null }, tBloom: { value: null as THREE.Texture | null },
-    toneMapper: { value: TONE_MAPPERS.aces as number }, exposure: { value: 1 },
+    toneMapper: { value: TONE_MAPPERS.aces as number }, film: { value: 0 }, exposure: { value: 1 },
     whiteBalance: { value: new THREE.Vector3(1, 1, 1) }, saturation: { value: 1 }, contrast: { value: 1 },
     shadowTint: { value: new THREE.Color(1, 1, 1) }, highlightTint: { value: new THREE.Color(1, 1, 1) }, scotopic: { value: 0 },
     vignette: { value: .2 }, grain: { value: .02 }, bloom: { value: .04 }, frame: { value: 0 }, resolution: { value: new THREE.Vector2(1, 1) },
@@ -96,9 +103,10 @@ export function createFinalImage(renderer: THREE.WebGLRenderer) {
     uniforms: finalUniforms, vertexShader, depthTest: false, depthWrite: false,
     fragmentShader: `precision highp float;varying vec2 vUv;
       uniform sampler2D tHdr,tBloom;uniform int toneMapper;
-      uniform float exposure,saturation,contrast,scotopic,vignette,grain,bloom,frame;uniform vec2 resolution;
+      uniform float exposure,saturation,contrast,scotopic,vignette,grain,bloom,frame,film;uniform vec2 resolution;
       uniform float lens,shock;
       uniform vec3 whiteBalance,shadowTint,highlightTint;
+      ${SUN_FLARE_GLSL}
       vec3 RRTAndODTFit(vec3 v){vec3 a=v*(v+.0245786)-.000090537;vec3 b=v*(.983729*v+.4329510)+.238081;return a/b;}
       vec3 aces(vec3 color){
         const mat3 inM=mat3(vec3(.59719,.07600,.02840),vec3(.35458,.90834,.13383),vec3(.04823,.01566,.83777));
@@ -152,8 +160,10 @@ export function createFinalImage(renderer: THREE.WebGLRenderer) {
         color=max(color,0.);
         vec3 logc=log2(color+1e-5);color=exp2((logc-log2(.18))*contrast+log2(.18))-1e-5;
         lum=dot(color,vec3(.2126,.7152,.0722));color=max(lum+(color-lum)*saturation,0.);
-        color=toneMapper==1?agx(color):toneMapper==2?neutral(color):aces(color);
+        color=toneMapper==1||film>=1.?agx(color):toneMapper==2?neutral(color):film>0.?mix(aces(color),agx(color),film):aces(color);
         color=srgb(color);
+        // The walker's glasses towards the sun or moon (sun-flare.ts): glare and lens reflections over the eye's picture.
+        if(flareLight.z>0.)color=sunFlare(color,uv,vUv);
         // Film grain: zero-mean, a little stronger in the shadows, new every frame.
         float n=hash(gl_FragCoord.xy+frame*vec2(37.,17.))+hash(gl_FragCoord.xy*1.37+frame*vec2(11.,29.))-1.;
         float display=dot(color,vec3(.2126,.7152,.0722));
@@ -179,9 +189,10 @@ export function createFinalImage(renderer: THREE.WebGLRenderer) {
       for (const target of chain) { cw = Math.max(1, Math.ceil(cw / 2)); ch = Math.max(1, Math.ceil(ch / 2)); target.setSize(cw, ch); }
       finalUniforms.resolution.value.set(w, h);
     },
-    /** `hdr` (linear scene light) to `output` (null: the canvas). */
-    render(hdr: THREE.Texture, output: THREE.WebGLRenderTarget | null, grade: Grade, dt: number, toneMapper: ToneMapper = 'aces', lens = false, shock = 0) {
+    /** `hdr` (linear scene light) to `output` (null: the canvas). `flare`: what the glare through the glasses needs to know. */
+    render(hdr: THREE.Texture, output: THREE.WebGLRenderTarget | null, grade: Grade, dt: number, toneMapper: ToneMapper = 'aces', lens = false, shock = 0, flare?: FlareInput) {
       const autoClear = renderer.autoClear, exposure = exposureOf(grade) * 2 ** (grade.bias + LIGHT_TUNING.exposure);
+      flareStage.update(flare, dt);
       // Down the chain.
       let source = hdr, sw = width, sh = height;
       for (let i = 0; i < LEVELS; i++) {
@@ -200,7 +211,7 @@ export function createFinalImage(renderer: THREE.WebGLRenderer) {
       const u = finalUniforms;
       u.lens.value = lens ? 1 : 0; u.shock.value = lens ? shock : 0;
       u.tHdr.value = hdr; u.tBloom.value = chain[0].texture;
-      u.toneMapper.value = TONE_MAPPERS[toneMapper]; u.exposure.value = exposure;
+      u.toneMapper.value = TONE_MAPPERS[toneMapper]; u.exposure.value = exposure; u.film.value = toneMapper === 'aces' ? grade.film : 0;
       // White balance as a cheap Kelvin-like shift: warm lifts red and lowers blue, the tint trades green for magenta.
       white.set(1 + .09 * grade.temperature, 1 - .04 * grade.tint, 1 - .13 * grade.temperature);
       u.whiteBalance.value.copy(white); u.saturation.value = grade.saturation; u.contrast.value = grade.contrast;
@@ -211,7 +222,10 @@ export function createFinalImage(renderer: THREE.WebGLRenderer) {
     },
     /** The bloom chain, for diagnostics. */
     debugTargets() { return { chain }; },
+    /** The glare's own stage, for diagnostics and measurements. */
+    get flare() { return flareStage; },
     dispose() {
+      flareStage.dispose();
       for (const t of chain) t.dispose();
       for (const m of [downMaterial, upMaterial, finalMaterial]) m.dispose();
       quad.geometry.dispose();

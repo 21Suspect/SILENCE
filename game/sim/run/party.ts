@@ -104,6 +104,10 @@ export function guestAction(a: ObjectiveAction, player: string, p: Pose, locate:
     case 'insert-fuse': return Number.isInteger(a.slot) && a.slot >= 0 && a.slot < FUSE_SLOTS && close('hut:fusebox') ? { type: a.type, player, slot: a.slot } : undefined;
     case 'transmit': return close('hut:radio') ? { type: a.type, player } : undefined;
     case 'read-board': return close('board') ? { type: a.type, player } : undefined;
+    // The places with a job: only the hiker and the reach count. The host fills in what the job needs to know.
+    case 'ring-bell': return close('job:bell') ? { type: a.type, player } : undefined;
+    case 'wind-siren': return close('job:siren') ? { type: a.type, player } : undefined;
+    case 'sight-finder': return close('job:sight') ? { type: a.type, player } : undefined;
     case 'board': return close('helicopter:left') || close('helicopter:right') ? { type: a.type, player } : undefined;
     case 'pad-fit-bulbs': return ['box', '0', '1', '2', '3'].some(id => close('pad:bulbs:' + id)) ? { type: a.type, player } : undefined;
     case 'pad-lay-cable': return close('pad:cable') ? { type: a.type, player } : undefined;

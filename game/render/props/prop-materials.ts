@@ -1,13 +1,15 @@
 import { LIGHT_TUNING, lightTuningVersion } from '../../core/light-tuning';
 import * as THREE from 'three';
 import { createAtlasStream, type AtlasApp, type AtlasBinding, type AtlasStream } from './prop-textures';
+import { patchRock, type RockMaterial } from './prop-rock';
 
 /**
  * The shared material library for buildings (tools/assets/world-v2/library.py and tiled.py). A tiled prop's GLB carries
  * plain materials that name a library entry in their extras (`lib`), metric tiling UVs on TEXCOORD_0 and its own small
  * macro map on TEXCOORD_1 in the occlusion slot: R ambient occlusion, G moss, B grime, A tone variation; a prop with lamps
  * also carries their baked light in the emissive slot (TEXCOORD_1). Here every such material gets the entry's colour, normal
- * and ORM maps (one GPU copy for all props) and a patch that reads the macro and lamp maps.
+ * and ORM maps (one GPU copy for all props) and a patch that reads the macro and lamp maps. Two materials' extras change the
+ * reading: `tri` (sculpted rock, laid from three axes: prop-rock.ts) and `stain` (the tunnel's concrete, whose A is rust).
  *
  * Why: one unique atlas per building gave the cabin 123 texels per metre (work/gfx/research/texture-audit.md); the
  * library scans tile at 900 to 2000.
@@ -199,9 +201,59 @@ ${shader.fragmentShader.includes('uLampCandela;') ? '' : 'uniform float uLampCan
     .replace('#include <lights_fragment_end>', `#include <lights_fragment_end>${ROOM_FRAGMENT}`);
 }
 
+/**
+ * Library materials that differ only in numbers (tint, roughness, metalness, relief, tone variation, greyness) on the same maps
+ * become one material, the numbers looked up per vertex (merge-parts.ts): the props' 651 primitives share 397 such sets, and
+ * three.js spends about 6 us of the CPU on every draw it sets up.
+ */
+export const MERGE_PARTS = 16;
+/** What two library materials must share to become one, or undefined if `material` is never merged (glass, a lamp's globe or lit
+ *  window, sculpted rock, a door leaf, a map that is streamed finer later). */
+export function partKey(material: THREE.Material): string | undefined {
+  if (!(material instanceof THREE.MeshStandardMaterial)) return;
+  const u = material.userData;
+  if (typeof u.lib !== 'string' || u.tri || u.glow || u.leaf || u.parts || material.transparent || /glow|glass/i.test(material.name) || material.map?.userData.detailUrl) return;
+  const texture = (t: THREE.Texture | null) => t ? `${t.source.uuid}:${t.channel}` : '';
+  return [u.lib, texture(material.map), texture(material.normalMap), texture(material.roughnessMap), texture(material.metalnessMap), texture(material.aoMap),
+    texture(material.emissiveMap), texture(material.alphaMap), material.side, material.alphaTest, material.depthWrite, material.polygonOffset, material.vertexColors, material.flatShading, material.aoMapIntensity,
+    material.envMapIntensity, material.emissive.getHex(), material.emissiveIntensity, u.lampMax ?? 0, u.shift ?? 0, String(u.stain ?? '')].join('|');
+}
+/** One material for `materials` (which share a partKey): vertex attribute `propPart` says which's numbers a vertex takes. */
+export function mergedLibraryMaterial(materials: readonly THREE.MeshStandardMaterial[]): THREE.MeshStandardMaterial {
+  const first = materials[0], merged = first.clone();
+  merged.name = materials.map(m => m.name).join(' + ');
+  merged.color.setRGB(1, 1, 1);
+  merged.userData.parts = materials.map(m => [m.color.r, m.color.g, m.color.b, m.roughness, m.metalness, m.normalScale.x, Number(m.userData.vary ?? .15), Number(m.userData.grey ?? 0)]);
+  patch(merged, Number(first.userData.vary ?? .15), Number(first.userData.lampMax ?? 0), Number(first.userData.grey ?? 0), Number(first.userData.shift ?? 0));
+  return merged;
+}
+/** The library shader reading its numbers per part instead of from the material. */
+function perPart(shader: THREE.WebGLProgramParametersWithUniforms, parts: readonly number[][]) {
+  const vectors = (from: number) => Array.from({ length: MERGE_PARTS }, (_, i) => new THREE.Vector4().fromArray(parts[i] ?? parts[0], from));
+  shader.uniforms.uPartA = { value: vectors(0) };
+  shader.uniforms.uPartB = { value: vectors(4) };
+  const swap = (chunk: keyof typeof THREE.ShaderChunk, from: string, to: string) => {
+    shader.fragmentShader = shader.fragmentShader.replace(`#include <${chunk}>`, THREE.ShaderChunk[chunk].replace(from, to));
+  };
+  shader.vertexShader = `attribute float propPart;\nvarying float vPropPart;\n${shader.vertexShader}`.replace('#include <uv_vertex>', '#include <uv_vertex>\n  vPropPart = propPart;');
+  // partA: tint and roughness; partB: metalness, relief strength, tone variation, greyness.
+  shader.fragmentShader = `uniform vec4 uPartA[${MERGE_PARTS}], uPartB[${MERGE_PARTS}];\nvarying float vPropPart;\n${shader.fragmentShader}`
+    .replace('vec4 diffuseColor = vec4( diffuse, opacity );', `int propPartIndex = int( vPropPart + .5 );
+  vec4 partA = uPartA[ propPartIndex ], partB = uPartB[ propPartIndex ];
+  vec4 diffuseColor = vec4( diffuse * partA.rgb, opacity );`)
+    .replace('uniform float uPropVary,uPropGrey,uLampMax,uLampCandela;', 'uniform float uPropVary,uPropGrey,uLampMax,uLampCandela;\n#define uPropVary partB.z\n#define uPropGrey partB.w');
+  swap('roughnessmap_fragment', 'float roughnessFactor = roughness;', 'float roughnessFactor = partA.a;');
+  swap('metalnessmap_fragment', 'float metalnessFactor = metalness;', 'float metalnessFactor = partB.x;');
+  swap('normal_fragment_maps', 'mapN.xy *= normalScale;', 'mapN.xy *= vec2( partB.y, - partB.y );');
+}
+
 function patch(material: THREE.MeshStandardMaterial, vary: number, lampMax: number, grey = 0, shift = 0) {
   roomMaterials.add(material);
+  const parts = material.userData.parts as number[][] | undefined;
+  // `stain`: what the albedo is multiplied by where the macro map's A is set (rust running down concrete).
+  const stain = Array.isArray(material.userData.stain) ? material.userData.stain.map(Number) : [1, 1, 1];
   material.onBeforeCompile = shader => {
+    shader.uniforms.uPropStain = { value: new THREE.Vector3(stain[0], stain[1], stain[2]) };
     shader.uniforms.uPropVary = { value: vary };
     shader.uniforms.uPropGrey = { value: grey };
     shader.uniforms.uPropShift = { value: shift };
@@ -213,7 +265,7 @@ function patch(material: THREE.MeshStandardMaterial, vary: number, lampMax: numb
     shader.uniforms.uLampCandela = PROP_LAMP.candela;
     shader.uniforms.uLampColour = PROP_LAMP.colour;
     shader.fragmentShader = shader.fragmentShader
-      .replace('#include <common>', '#include <common>\nuniform float uPropVary,uPropGrey,uLampMax,uLampCandela;\nuniform vec3 uPropMoss,uLampColour;')
+      .replace('#include <common>', '#include <common>\nuniform float uPropVary,uPropGrey,uLampMax,uLampCandela;\nuniform vec3 uPropMoss,uLampColour,uPropStain;')
       // The emissive slot carries the baked lamp light (sRGB-encoded irradiance per candela over uLampMax), not a glow.
       .replace('#include <emissivemap_fragment>', `
   #ifdef USE_EMISSIVEMAP
@@ -240,6 +292,7 @@ function patch(material: THREE.MeshStandardMaterial, vary: number, lampMax: numb
     // Moss takes the cracks first, so its edge follows the scan instead of a soft stain.
     propMoss = smoothstep( .25, .6, propMacro.g + ( 1. - rel ) * .35 * propMacro.g );
     diffuseColor.rgb = mix( diffuseColor.rgb, uPropMoss * ( .55 + .6 * rel ), propMoss );
+    diffuseColor.rgb *= mix( vec3( 1. ), uPropStain, propMacro.a );
   }
   #endif`)
       .replace('#include <roughnessmap_fragment>', `#include <roughnessmap_fragment>
@@ -253,8 +306,8 @@ function patch(material: THREE.MeshStandardMaterial, vary: number, lampMax: numb
   // Loose library-textured things (a door leaf) take the room's light; a prop with its own baked lamp (the cabin) already has it
   // and takes only the room's daylight fill (see PROP_ROOM).
   const own = material.onBeforeCompile;
-  material.onBeforeCompile = (shader, renderer) => { own.call(material, shader, renderer); interior(shader, material, lampMax ? 1 : 0); };
-  material.customProgramCacheKey = () => `silence-prop-library-v6-${lampMax ? 'lit' : 'room'}`;
+  material.onBeforeCompile = (shader, renderer) => { own.call(material, shader, renderer); if (parts) perPart(shader, parts); interior(shader, material, lampMax ? 1 : 0); };
+  material.customProgramCacheKey = () => `silence-prop-library-v7-${lampMax ? 'lit' : 'room'}${parts ? '-parts' : ''}`;
 }
 
 /**
@@ -310,6 +363,17 @@ export async function dressProp(root: THREE.Object3D, slab?: AtlasApp): Promise<
     const tint = m.userData.tint;
     if (Array.isArray(tint) && tint.length === 3) m.color.setRGB(Number(tint[0]), Number(tint[1]), Number(tint[2]), THREE.LinearSRGBColorSpace);
     m.map = e.map; m.normalMap = e.normalMap; m.roughnessMap = e.orm; m.metalnessMap = e.orm;
+    if (m.userData.tri) {
+      const lichen = entry(String(m.userData.lichen ?? 'rock'), false);
+      m.metalnessMap = null;
+      (m as RockMaterial).lichenMap = lichen.map;
+      // It lies out in the open: never the room's light.
+      roomMaterials.add(m);
+      patchRock(m as RockMaterial);
+      m.needsUpdate = true;
+      waits.push(e.ready, lichen.ready);
+      continue;
+    }
     if (distantSlab) for (const slot of ['map','normalMap','roughnessMap','metalnessMap'] as const) {
       const preview = m[slot];
       if (preview) bindings.push({ material:m, slot, preview });

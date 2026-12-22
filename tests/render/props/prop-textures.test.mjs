@@ -4,12 +4,15 @@ import assert from 'node:assert/strict';
 import * as THREE from 'three';
 import { setImmediate as tick } from 'node:timers/promises';
 import { readFile } from 'node:fs/promises';
-import { fileURLToPath } from 'node:url';
-import { join } from 'node:path';
+import { atlasFixture } from '../../helpers/atlas-fixture.mjs';
 import { integrity, manifest, readAtlas } from '../../../tools/assets/prop-previews.mjs';
 import { previewBytes } from '../../../tools/assets/prop-delivery.mjs';
 const { atlasDistance, createAtlasStream, canStreamAtlas, loadDistantProp } = await import('../../../game/render/props/prop-textures.ts');
 const { skinImageSize } = await import('../../../game/render/creature/spider-rig.ts');
+// No shipped prop carries its own large bake now, so a made one stands for the next that does.
+const fixture = await atlasFixture();
+const SAMPLE = fixture.name, PROPS = new Set([SAMPLE]);
+const shipped = JSON.parse(await readFile(new URL('../../../' + manifest, import.meta.url), 'utf8'));
 
 test('close-up face retains source detail while motion and roughness atlases decode smaller', () => {
   for (const name of ['skin-face-normal','skin-face-color','bristles','']) assert.equal(skinImageSize(name),undefined);
@@ -19,7 +22,10 @@ test('close-up face retains source detail while motion and roughness atlases dec
 
 test('only known large distant atlases stream, with a quiet band between entering and leaving', () => {
   for (const name of ['cabin','bicycle','fuse','backpack','noticeboard']) assert.equal(canStreamAtlas(name),false);
-  assert.equal(canStreamAtlas('chapel'),true);
+  // The game's own set answers unless a test hands in another, and a shipped record outside it would never be fetched.
+  assert.equal(canStreamAtlas(SAMPLE),false);
+  assert.equal(canStreamAtlas(SAMPLE,PROPS),true);
+  for (const name of Object.keys(shipped)) assert.equal(canStreamAtlas(name),true,name);
   assert.equal(atlasDistance(120,false),false);
   assert.equal(atlasDistance(120,true),true);
   assert.equal(atlasDistance(165,true),false);
@@ -28,11 +34,11 @@ test('only known large distant atlases stream, with a quiet band between enterin
 
 function setup(decode) {
   const preview=new THREE.Texture({width:1024,height:1024});
-  preview.name='atlas_chapel_orm';
+  preview.name='atlas_'+SAMPLE+'_orm';
   const geometry=new THREE.MeshStandardMaterial({roughnessMap:preview,metalnessMap:preview});
   const callbacks=[],levels=[];
   const bindings=['roughnessMap','metalnessMap'].map(slot=>({slot,preview,material:geometry}));
-  const stream=createAtlasStream('chapel',{
+  const stream=createAtlasStream(SAMPLE,{
     gpuWarmup:{add:item=>callbacks.push(item)},
     limitLod:(_t,level)=>levels.push(level),
   },bindings,decode);
@@ -42,7 +48,7 @@ function setup(decode) {
 test('no half-drawn maps, no duplicate image for two channels, and a reversible fade with disposal',async()=>{
   let closed=0,reads=0;
   const {stream,callbacks,levels,geometry,preview}=setup(async name=>{
-    assert.equal(name,'atlas_chapel_orm');reads++;
+    assert.equal(name,'atlas_'+SAMPLE+'_orm');reads++;
     return {width:4096,height:4096,close(){closed++;}};
   });
   stream.update(100,0);stream.update(98,1);
@@ -100,13 +106,11 @@ test('moving out of range cancels an outstanding atlas fetch and allows the next
   assert.equal(callbacks.length,0);
 });
 
-// Use the actual Three parser and a supplied GLB. Only bitmap decoding
+// Use the actual Three parser and the fixture's GLB. Only bitmap decoding
 // and the request transport are stubbed, so no browser or GPU is needed.
-for (const mode of ['deferred','stale','missing']) test('chapel restores every original WebP with '+mode+' preview delivery',{timeout:5000}, async t=>{
-  const root=fileURLToPath(new URL('../../../',import.meta.url));
-  const entry=JSON.parse(await readFile(join(root,manifest),'utf8')).chapel;
-  const url='/world/chapel.glb', source=await readFile(join(root,'public',url));
-  const preview=mode==='deferred' ? await previewBytes({root,publicDir:join(root,'public')},'chapel',entry,assert.fail) : source;
+for (const mode of ['deferred','stale','missing']) test('a prop with its own bake restores every original WebP with '+mode+' preview delivery',{timeout:5000}, async t=>{
+  const {entry,url,source}=fixture;
+  const preview=mode==='deferred' ? await previewBytes(fixture.config,SAMPLE,entry,assert.fail) : source;
   const warning=t.mock.method(console,'warn',()=>{});
   const nativeFetch=globalThis.fetch, NativeRequest=globalThis.Request, requests=[];
   const fakes={
@@ -136,9 +140,9 @@ for (const mode of ['deferred','stale','missing']) test('chapel restores every o
   const levels=[];
   let warm=Promise.withResolvers();
   let stream;
-  const loaded=await loadDistantProp(url,'chapel',{
+  const loaded=await loadDistantProp(url,SAMPLE,{
     gpuWarmup:{ add:task=>warm.resolve(task) }, limitLod:(_map,n)=>levels.push(n),
-  },s=>{stream=s;});
+  },s=>{stream=s;},{props:PROPS,previews:fixture.records});
   assert.ok(stream);
   let material;
   loaded.scene.traverse(o=>{if(o.material?.map)material=o.material;});
@@ -159,7 +163,7 @@ for (const mode of ['deferred','stale','missing']) test('chapel restores every o
     assert.equal(material.normalMap.image.width,2048);
     assert.equal(material.metalnessMap,material.roughnessMap);
     assert.equal(material.onBeforeCompile,patch);
-    const pictures=readAtlas('chapel',source).images;
+    const pictures=readAtlas(SAMPLE,source).images;
     for (const texture of [material.map,material.normalMap,material.roughnessMap]) {
       assert.equal(texture.image.digest,integrity(pictures.find(i=>i.name===texture.name).bytes));
     }

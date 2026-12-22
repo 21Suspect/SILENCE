@@ -2,31 +2,26 @@ import { startWorldWorker } from './start-world-worker';
 import * as THREE from 'three';
 import type { FarShadow } from './far-shadow';
 import { createImpostorAtlas, impostorMaterial, buildImpostors, orderImpostor, mapsLoaded, type ImpostorInstance } from './impostors';
-import { FLORA } from '../../sim/world/ecology';
+import { FAR, FLORA, type Flora } from '../../sim/world/ecology';
+import { forestScale } from './tree-range';
 
 /**
- * The undergrowth past where it is streamed (undergrowth.ts: tussocks to 20 m, herbs to 34, shrubs to 40, ferns to 48): the very
+ * The undergrowth past where it is streamed (undergrowth.ts: 30 to 48 m by plant): the very
  * same plants, grown by the same ecology and made by the same rules (far-plants-worker.ts), each the impostor of its own model
  * (impostors.ts). Each kind takes over across the band where its streamed plants dissolve out (the last 7 m of its range) and
  * dissolves in turn once a few pixels tall. The island's 190,000 plants are grown in a worker nearest first and come in as they
  * are grown, a few chunks a frame.
  */
-type PlantKind = { flora: string; range: number; models: { geometry: THREE.BufferGeometry; material: THREE.Material }[] };
+/** `as`: drawn with another plant's models (marram is sedge bleached). */
+type PlantKind = { flora: Flora; range: number; models: { geometry: THREE.BufferGeometry; material: THREE.Material }[]; as?: Flora };
 export type PlantSource = { plants?: PlantKind[] };
-/** Where each kind is gone in turn: a metre-high fern or shrub is two or three pixels at 150 m; a tussock half that. */
-const OUT: Record<string, readonly [number, number]> = { fern: [130, 170], shrub: [130, 170], herb: [110, 150], tussock: [80, 110], fine: [70, 95], meadow: [75, 100] };
-/** The short grass is grown on every fourth candidate of its lattice each way (far-plants-worker.ts): each tuft or sward is drawn
- *  this many times as wide, the way its own farther levels widen (undergrowth.ts midFine, farFine, meadow levels). */
-const GRASS_WIDEN = 4;
-/** Kind numbers past the ecology's flora: the short grass's fine tufts and swards (far-plants-worker.ts). */
-const GRASS_KINDS: Record<string, number> = { fine: 100, meadow: 101 };
 const CHUNK = 96;
 /** Floats per plant as the worker posts them (far-plants-worker.ts): x, y, z, yaw, size, stretch, flora, variant, tint r, g, b. */
 const PLANT_STRIDE = 11;
 
 export function createFarPlants(scene: THREE.Scene, renderer: THREE.WebGLRenderer, source: PlantSource, eye: THREE.Vector3, farShadow?: FarShadow) {
   let atlas: ReturnType<typeof createImpostorAtlas> | undefined, material: THREE.Material | undefined, worker: Worker | undefined, disposed = false;
-  const kinds = new Map<number, { row: number; count: number; range: number; name: string; widen: number; fade?: readonly [number, number, number, number] }>(), pending: Float32Array[] = [];
+  const kinds = new Map<number, { row: number; count: number; range: number; name: Flora; widen: number; fade?: readonly [number, number, number, number] }>(), pending: Float32Array[] = [];
   const chunks = new Map<string, { items: ImpostorInstance[]; built?: { meshes: THREE.Mesh[]; dispose(): void }; dirty: boolean; x: number; z: number; reach: number }>();
   const eyeUniform = { value: eye }, since = performance.now();
 
@@ -37,20 +32,22 @@ export function createFarPlants(scene: THREE.Scene, renderer: THREE.WebGLRendere
     if (!mapsLoaded(maps, since)) return false;
     const models: { parts: { geometry: THREE.BufferGeometry; material: THREE.Material; foliage: boolean }[] }[] = [];
     for (const k of plants) {
-      kinds.set(GRASS_KINDS[k.flora] ?? FLORA.indexOf(k.flora as typeof FLORA[number]), { row: models.length, count: k.models.length, range: k.range, name: k.flora, widen: GRASS_KINDS[k.flora] ? GRASS_WIDEN : 1 });
+      const shared = k.as && kinds.get(FLORA.indexOf(k.as));
+      kinds.set(FLORA.indexOf(k.flora), { row: shared ? shared.row : models.length, count: shared ? shared.count : k.models.length, range: k.range, name: k.flora, widen: FAR[k.flora]?.widen ?? 1 });
       for (const m of k.models) models.push({ parts: [{ geometry: m.geometry, material: m.material, foliage: true }] });
     }
     atlas = createImpostorAtlas(renderer, models, { frame: 128, clear: [.05, .07, .03] });
     atlas.bake();
-    // Lit as the streamed plants are (undergrowth.ts: no light through the leaf, the whole sky), nothing added.
-    material = impostorMaterial(atlas, scene, eyeUniform, { fadeIn: [0, 1], instanceFade: true }, farShadow, 'plants');
+    // Lit as the far level of the streamed plants is: hardly any light through the leaf, and of the sky's light the share their
+    // own occlusion leaves (floor.glb's vertex colour averages .7 to .86), which is never painted into their colour.
+    material = impostorMaterial(atlas, scene, eyeUniform, { fadeIn: [0, 1], instanceFade: true, sky: .78, reach: forestScale.plants }, farShadow, 'plants');
     return true;
   }
   function take(data: Float32Array) {
     for (let o = 0; o < data.length; o += PLANT_STRIDE) {
       const kind = kinds.get(data[o + 6]);
       if (!kind) continue;
-      const out = OUT[kind.name] ?? [120, 160], size = data[o + 4];
+      const out = FAR[kind.name]?.out ?? [120, 160], size = data[o + 4];
       kind.fade ??= [kind.range - 7, kind.range, out[0], out[1]];
       const x = data[o], z = data[o + 2], key = `${Math.floor(x / CHUNK)},${Math.floor(z / CHUNK)}`;
       let chunk = chunks.get(key);

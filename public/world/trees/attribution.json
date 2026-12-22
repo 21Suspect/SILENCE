@@ -2,7 +2,7 @@
  "provider": "Poly Haven",
  "license": "CC0-1.0",
  "license_url": "https://polyhaven.com/license",
- "built_by": "tools/assets/trees/pack.py and sprays.py (textures only; the trees are grown by game/render/world/conifer.ts and broadleaf.ts). bark-height.jpg is the displacement map, high-passed and levelled (see pack.py).",
+ "built_by": "tools/assets/trees/pack.py, then bark.py (run it after pack.py, which writes the older bark maps), and sprays.py (textures only; the trees are grown by game/render/world/conifer.ts and broadleaf.ts). bark-height.jpg is the displacement map, high-passed and levelled (see pack.py).",
  "assets": [
   {
    "asset": "pine_tree_01",
@@ -12,8 +12,16 @@
    ],
    "source": "https://polyhaven.com/a/pine_tree_01",
    "license": "CC0-1.0",
-   "used": "pine/: twig atlas (needle sprays) and bark (colour, normal, roughness, height)",
-   "bark_height_source": "https://dl.polyhaven.org/file/ph-assets/Models/jpg/2k/pine_tree_01/pine_tree_01_bark_disp_2k.jpg"
+   "used": "pine/: twig atlas (needle sprays)"
+  },
+  {
+   "asset": "pine_bark",
+   "authors": [
+    "Dimitrios Savva"
+   ],
+   "source": "https://polyhaven.com/a/pine_bark",
+   "license": "CC0-1.0",
+   "used": "pine/: bark (colour, normal, roughness; the height is integrated from the normals by tools/assets/trees/bark.py)"
   },
   {
    "asset": "fir_tree_01",
@@ -23,7 +31,7 @@
    ],
    "source": "https://polyhaven.com/a/fir_tree_01",
    "license": "CC0-1.0",
-   "used": "spruce/: twig atlas (needle sprays) and bark (colour, normal, roughness, height)",
+   "used": "spruce/: twig atlas (needle sprays) and bark (colour, normal, roughness, height; contrast restored by tools/assets/trees/bark.py)",
    "bark_height_source": "https://dl.polyhaven.org/file/ph-assets/Models/jpg/2k/fir_tree_01/fir_tree_01_bark_disp_2k.jpg"
   },
   {

@@ -32,3 +32,46 @@ export function guardUnlitLights(idleSlots = true) {
   THREE.ShaderChunk.lights_fragment_begin = source;
   return { shadows, calls };
 }
+
+/**
+ * three.js writes the whole lighting out once for every light: three lamps on the landing pad and for a flare, the torch and three street
+ * lamps made eight copies in every material, seven of them for lights that are off for most of a run. Only the lights that cast a shadow
+ * or throw a picture need a copy of their own (their textures cannot be chosen by a loop's index); the others go through one loop that asks
+ * for the colour first. Less to compile too. Runs after guardUnlitLights.
+ */
+export function loopPlainLights() {
+  const source = THREE.ShaderChunk.lights_fragment_begin;
+  if (source.includes('plainLight')) return true;
+  const points = 'for ( int i = 0; i < NUM_POINT_LIGHTS; i ++ ) {', spots = 'for ( int i = 0; i < NUM_SPOT_LIGHTS; i ++ ) {', end = '#pragma unroll_loop_end';
+  const call = 'if ( directLight.visible && dot( directLight.color, vec3( 1.0 ) ) > 0.0 ) RE_Direct( directLight, geometryPosition, geometryNormal, geometryViewDir, geometryClearcoatNormal, material, reflectedLight );';
+  const a = source.indexOf(points), aEnd = source.indexOf(end, a), b = source.indexOf(spots), bEnd = source.indexOf(end, b);
+  if (a < 0 || b < aEnd || !source.slice(a, aEnd).includes('NUM_POINT_LIGHT_SHADOWS') || !source.slice(b, bEnd).includes('NUM_SPOT_LIGHT_SHADOWS')) {
+    console.warn('SILENCE: three.js words the light loops differently: every light keeps its own copy of the lighting (light-guards.ts).'); return false;
+  }
+  const loop = (kind: 'Point' | 'Spot') => {
+    const name = kind.toLowerCase(), NUM = `NUM_${kind.toUpperCase()}_LIGHT`;
+    // Asked for all together first: going round the loop only to find each one off still took .2 to .3 ms of the frame.
+    return `
+	float ${name}Sum = 0.0;
+	#pragma unroll_loop_start
+	for ( int i = 0; i < ${NUM}S; i ++ ) {
+		#if UNROLLED_LOOP_INDEX >= ${NUM}_SHADOWS
+		${name}Sum += dot( ${name}Lights[ i ].color, vec3( 1.0 ) );
+		#endif
+	}
+	#pragma unroll_loop_end
+	if ( ${name}Sum > 0.0 ) for ( int plainLight = ${NUM}_SHADOWS; plainLight < ${NUM}S; plainLight ++ ) {
+		${name}Light = ${name}Lights[ plainLight ];
+		if ( dot( ${name}Light.color, vec3( 1.0 ) ) > 0.0 ) {
+			get${kind}LightInfo( ${name}Light, geometryPosition, directLight );
+			${call}
+		}
+	}
+`;
+  };
+  // A light that throws a picture without a shadow (there is none in the game) would lose it: say so while compiling.
+  THREE.ShaderChunk.lights_fragment_begin = source.slice(0, a) + points.replace('NUM_POINT_LIGHTS', 'NUM_POINT_LIGHT_SHADOWS') + source.slice(a + points.length, aEnd + end.length) + loop('Point')
+    + source.slice(aEnd + end.length, b) + spots.replace('NUM_SPOT_LIGHTS', 'NUM_SPOT_LIGHT_SHADOWS') + source.slice(b + spots.length, bEnd + end.length)
+    + '\n\t#if NUM_SPOT_LIGHT_MAPS > NUM_SPOT_LIGHT_SHADOWS_WITH_MAPS\n\t#error A spot light with a picture needs a shadow (light-guards.ts loopPlainLights)\n\t#endif' + loop('Spot') + source.slice(bEnd + end.length);
+  return true;
+}

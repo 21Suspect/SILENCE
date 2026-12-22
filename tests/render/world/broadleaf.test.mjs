@@ -12,7 +12,7 @@ test('a seed always grows the same broadleaf, and different seeds grow different
   }
 });
 
-test('the trunk keeps the ring layout, and its bark texels stay square up the taper', () => {
+test('the trunk keeps the ring layout, and its bark texels stay square up the taper (the scans are 1 x 2 m)', () => {
   for (const species of ['oak', 'birch']) {
     const { trunk, farTrunk } = buildBroadleaf(species, 1);
     for (const g of [trunk, farTrunk]) {
@@ -21,14 +21,14 @@ test('the trunk keeps the ring layout, and its bark texels stay square up the ta
       const ringTop = (TRUNK_RINGS.length - 1) * (TRUNK_SEGMENTS + 1);
       assert.ok(Math.abs(p.getY(ringTop) - (TRUNK_RINGS.at(-1) - .08)) < 1e-6);
       for (const name of ['uv', 'color', 'rootIndex', 'streamDetail', 'normal']) assert.ok(g.getAttribute(name), name);
-      // Texels square within 15%: texture distance per model unit round the trunk (averaged over the two rings of a step,
-      // as the radius may halve within one at an oak's fork) equals that along it.
+      // Texels square within 15%: the bark maps are 2048 x 4096, so a v unit covers twice the metres of a u unit (model units
+      // round the trunk per u, averaged over the two rings of a step as the radius may halve within one at an oak's fork).
       const row = TRUNK_SEGMENTS + 1, chord = k => Math.hypot(p.getX(k + 1) - p.getX(k), p.getZ(k + 1) - p.getZ(k)) / (uv.getX(k + 1) - uv.getX(k));
-      for (let r = 4; r < TRUNK_RINGS.length - 3; r++) {
+      for (let r = TRUNK_RINGS.indexOf(2.4); r < TRUNK_RINGS.length - 3; r++) {
         const i = r * row, j = (r + 1) * row;
         const around = (chord(i) + chord(j)) / 2;
         const up = Math.hypot(p.getX(j) - p.getX(i), p.getY(j) - p.getY(i), p.getZ(j) - p.getZ(i)) / (uv.getY(j) - uv.getY(i));
-        assert.ok(Math.abs(around / up - 1) < .15, `${species} ring ${r}: ${(around / up).toFixed(2)}`);
+        assert.ok(Math.abs(around * 2 / up - 1) < .15, `${species} ring ${r}: ${(around * 2 / up).toFixed(2)}`);
       }
     }
   }

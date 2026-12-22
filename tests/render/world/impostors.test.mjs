@@ -2,7 +2,7 @@ import '../../helpers/register-ts-hooks.mjs';
 import test from 'node:test';
 import assert from 'node:assert/strict';
 const THREE = await import('three');
-const { buildImpostors, impostorMaterial, impostorCasterMaterial } = await import('../../../game/render/world/impostors.ts');
+const { buildImpostors, createImpostorAtlas, impostorMaterial, impostorCasterMaterial } = await import('../../../game/render/world/impostors.ts');
 const { rangeShadowMoved } = await import('../../../game/render/world/far-forest.ts');
 
 const item = x => ({ x, y: 0, z: 0, yaw: 0, height: 1, width: 1, model: 0 });
@@ -83,4 +83,14 @@ test('distant trees stagger coverage by stable model and yaw while keeping the s
     assert.ok(shader.indexOf(fade) > shader.indexOf('dFdx(vAtlasA)'));
     assert.ok(shader.indexOf(fade) < shader.indexOf('uvA=ffView('));
   }
+});
+
+test('a frame may be taller than it is wide: the atlas is eight views across and a row a model', () => {
+  const renderer = {}, model = { parts: [{ geometry: new THREE.BoxGeometry(2, 8, 2), material: new THREE.MeshStandardMaterial() }] };
+  const tall = createImpostorAtlas(renderer, [model, model], { frame: [224, 384] });
+  assert.deepEqual([tall.width, tall.height], [224 * 8, 384 * 2]);
+  assert.deepEqual([tall.albedo.width, tall.albedo.height, tall.normals.width, tall.normals.height], [1792, 768, 896, 384]);
+  const square = createImpostorAtlas(renderer, [model], { frame: 128 });
+  assert.deepEqual([square.width, square.height], [1024, 128]);
+  tall.dispose(); square.dispose();
 });

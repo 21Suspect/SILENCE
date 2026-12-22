@@ -4,7 +4,7 @@ import os
 
 import numpy as np
 
-from kit import Model, poster_material, ROOT
+from kit import Model, poster_material, norm, ROOT
 
 ART = os.path.join(ROOT, "assets/world-v2/art")
 
@@ -61,7 +61,7 @@ def noticeboard():
 
 def roadsign():
     poster_material("sign_road", os.path.join(ART, "sign_road.png"))
-    m = Model("roadsign", tex=1024, seed=62, tiled=True)
+    m = Model("roadsign", tex=512, seed=62, tiled=True)
     m.cyl((0, -.15, -.03), (.012, 2.42, -.03), .03, "galv", 10)
     # Plate with a rolled edge, on a strut, clamped to the post.
     m.box((0, 2.06, .0), (.8, .6, .012), "galv", chamfer=.004)
@@ -121,64 +121,138 @@ def pole():
 
 
 def deerstand():
-    m = Model("deerstand", tex=1024, seed=64)
+    """A hunters' high seat: four peeled poles leaning in, ringed and braced with squared timber, a boarded box on a plank floor
+    under a tin roof, and a ladder of nailed rungs. Built tiled: the library's scans, every board its own piece, every nail where
+    two pieces meet."""
+    import parts_hq as hq
+    import parts_small as ps
+    m = Model("deerstand", tex=512, seed=64, tiled=True)
+    rng = m.rng
     FL = 3.1
+    # No two boards weathered alike: some silvered grey, some still brown, each a shade of its own (up to 15 % either way).
+    tint, shades = ps.Tint(m), np.random.default_rng(640)
+
+    def timber(a, b, w, h, mat="wood", **k):
+        v, kind = shades.uniform(.72, .98), shades.random()
+        colour = (v * .9, v * .97, min(1.0, v * 1.12)) if kind < .35 else (min(1.0, v * 1.03), v * .98, v * .9) if kind < .7 else (v, v, v)
+        mat = {"wood": "stand_board", "wood_dark": "stand_beam"}.get(mat, mat)
+        if mat == "stand_new":
+            colour = (1.0, 1.0, 1.0)
+        with tint(colour):
+            ps.timber(m, a, b, w, h, mat, ends="stand_end", **k)
+
     def leg(sx, sz, y):
         t = (y + .1) / (FL + 1.85)
         return np.array((sx * (1.05 - .37 * t), y, sz * (1.05 - .37 * t)))
+    nails, normals = [], []
+
+    def nail(p, n, k=1, spread=(0, .018, 0)):
+        for i in range(k):
+            off = np.asarray(spread, float) * (i - (k - 1) / 2) * 2
+            nails.append(np.asarray(p, float) + off)
+            normals.append(n)
     for sx in (-1, 1):
         for sz in (-1, 1):
-            m.log(leg(sx, sz, -.1), leg(sx, sz, FL + 1.75), .06, "logwood", sides=8, segs=3)
+            hq.round_log(m, leg(sx, sz, -.1), leg(sx, sz, FL + 1.75), .064, "logwood", cap="end_old", sides=14, seg=.4, taper=.22, sweep=.014, wobble=.045, bevel=.01)
             m.collide_post(sx * 1.0, sz * 1.0, sx * .7, sz * .7, .08, 0, FL, "stand leg")
-    for y in (1.0, 2.0):
+    # Two rings of braces nailed to the faces of the poles.
+    for y, lift in ((1.0, 0.0), (2.0, .06)):
         for s in (-1, 1):
             a, b = leg(-1, s, y), leg(1, s, y)
-            m.beam(a, b, .05, .05, "wood_dark", up=(0, 1, 0))
-            m.lash(a, (0, 1, 0), .07)
-            m.lash(b, (0, 1, 0), .07)
-            a, b = leg(s, -1, y), leg(s, 1, y)
-            m.beam(a, b, .05, .05, "wood_dark", up=(0, 1, 0))
-    # Cross bracing on the back and both sides, bolted where the pieces meet.
-    for (p, q, r_, s_) in ((leg(-1, -1, .2), leg(1, -1, FL - .1), leg(1, -1, .2), leg(-1, -1, FL - .1)), (leg(-1, -1, .2), leg(-1, 1, FL - .1), leg(-1, 1, .2), leg(-1, -1, FL - .1)), (leg(1, -1, .2), leg(1, 1, FL - .1), leg(1, 1, .2), leg(1, -1, FL - .1))):
-        m.beam(p, q, .06, .025, "wood_dark", up=(0, 0, 1) if abs(p[2] - q[2]) < .05 else (1, 0, 0))
-        m.beam(r_, s_, .06, .025, "wood_dark", up=(0, 0, 1) if abs(p[2] - q[2]) < .05 else (1, 0, 0))
+            z = np.array((0, 0, s * .072))
+            timber(a + z - (.1, 0, 0), b + z + (.1, 0, 0), .032, .085, "wood_dark", chamfer=.005, segs=2, warp=.004)
+            for p in (a, b):
+                nail(p + z + (0, 0, s * .017), (0, 0, s), 2, (0, .02, 0))
+            a, b = leg(s, -1, y + .09), leg(s, 1, y + .09)
+            x = np.array((s * .072, 0, 0))
+            timber(a + x - (0, 0, .1), b + x + (0, 0, .1), .032, .085, "wood_dark", chamfer=.005, segs=2, warp=.004)
+            for p in (a, b):
+                nail(p + x + (s * .017, 0, 0), (s, 0, 0), 2, (0, .02, 0))
+    # Cross bracing on the back and both sides, the two flats lying one over the other and nailed through where they meet.
+    faces = [((-1, -1), (1, -1), np.array((0, 0, -1.0))), ((-1, -1), (-1, 1), np.array((-1.0, 0, 0))), ((1, -1), (1, 1), np.array((1.0, 0, 0)))]
+    for (ax, az), (bx, bz), out in faces:
+        for k, (p, q) in enumerate(((leg(ax, az, .2), leg(bx, bz, FL - .16)), (leg(bx, bz, .2), leg(ax, az, FL - .16)))):
+            off = out * (.106 + .022 * k)
+            timber(p + off, q + off, .022, .075, "wood", up=np.cross(out, q - p), chamfer=.004, segs=3, warp=.006)
+            for e in (p, q):
+                nail(e + off + out * .012, tuple(out), 2, tuple(norm(np.cross(out, q - p)) * .018))
+        # Where the two flats cross: the legs lean in, so that is above half height.
+        low, high = .2, FL - .16
+        w0, w1 = abs(leg(1, 1, low)[0]), abs(leg(1, 1, high)[0])
+        cross = low + (high - low) * w0 / (w0 + w1)
+        mid = (leg(ax, az, cross) + leg(bx, bz, cross)) / 2 + out * .1392
+        nail(mid, tuple(out))
+    # The floor: joists between the legs, boards across with daylight between them.
     for s in (-1, 1):
-        a, b = leg(-1, s, FL - .08), leg(1, s, FL - .08)
-        m.beam(a, b, .06, .1, "wood_dark")
-    for x in np.arange(-.77, .8, .155):
-        m.plank((x, FL + .01, -.82), (x, FL + .01, .82), .15, .03, warp=.004, segs=2)
+        a, b = leg(-1, s, FL - .09), leg(1, s, FL - .09)
+        timber((-.83, FL - .075, s * .66), (.83, FL - .075, s * .66), .06, .11, "wood_dark", chamfer=.008, segs=2)
+        for p in (a, b):
+            m.bolt((p[0], FL - .075, s * .7), (0, 0, s), .012, "iron_old")
+    x = -.775
+    while x < .77:
+        w = rng.uniform(.14, .158)
+        timber((x + w / 2, FL + .0, -.82 - rng.uniform(0, .025)), (x + w / 2, FL + .0, .82 + rng.uniform(0, .025)), w, .034, "wood", chamfer=.005, segs=3, warp=.004)
+        for s in (-1, 1):
+            nail((x + w / 2, FL + .018, s * .66), (0, 1, 0), 2, (w * .25, 0, 0))
+        x += w + rng.uniform(.006, .016)
     for s in (-1, 1):
-        m.beam((s * .79, FL - .08, -.82), (s * .79, FL - .08, .82), .06, .1, "wood_dark")
-    for i in range(5):
-        y_ = FL + .13 + i * .17
-        m.plank((-.84, y_, -.78), (.84, y_, -.78), .165, .02, up=(0, 0, 1), warp=.004, segs=1)
-        m.plank((-.84, y_, .78), (-.3, y_, .78), .165, .02, up=(0, 0, 1), warp=.004, segs=1)
-        m.plank((.3, y_, .78), (.84, y_, .78), .165, .02, up=(0, 0, 1), warp=.004, segs=1)
-    for x in (-.78, .78):
-        for i in range(5):
-            y_ = FL + .13 + i * .17
-            m.plank((x, y_, -.84), (x, y_, .84), .165, .02, up=(1, 0, 0), warp=.004, segs=1)
+        timber((s * .805, FL - .05, -.82), (s * .805, FL - .05, .82), .045, .11, "wood_dark", chamfer=.008)
+    # The box: corner posts and boards nailed to them, none quite alike.
     for sx in (-.8, .8):
         for sz in (-.8, .8):
-            m.beam((sx, FL, sz), (sx * .9, FL + 1.68, sz * .9), .05, .05, "wood_dark")
+            timber((sx * .94, FL - .02, sz * .94), (sx * .86, FL + 1.7, sz * .86), .06, .06, "wood_dark", up=(0, 0, 1), chamfer=.007)
+    widths = [rng.uniform(.15, .175) for _ in range(5)]
+    for i in range(5):
+        y_ = FL + .13 + i * .17
+        lean = 1 - (y_ - FL) * .045
+        walls = [((-.84, y_, -.79), (.84, y_, -.79), (0, 0, -1)), ((-.84, y_, .79), (-.3, y_, .79), (0, 0, 1)), ((.3, y_, .79), (.84, y_, .79), (0, 0, 1)),
+                 ((-.79, y_, -.84), (-.79, y_, .84), (-1, 0, 0)), ((.79, y_, -.84), (.79, y_, .84), (1, 0, 0))]
+        for w_, (a, b, out) in enumerate(walls):
+            a, b, out = np.asarray(a, float), np.asarray(b, float), np.asarray(out, float)
+            if i == 2 and w_ == 4:      # the board somebody replaced: pale, a touch narrow, nailed on a little askew and proud
+                a, b = a * (lean, 1, lean) + out * .004, b * (lean, 1, lean) + out * .004
+                timber(a + (0, -.008, .015), b + (0, .012, -.01), .022, widths[i] - .022, "stand_new", chamfer=.0025, segs=3, warp=.002)
+                d = norm(b - a)
+                for k, e in enumerate((a + d * .06, b - d * .07)):
+                    for dy in (-.035, .038):
+                        m.nail(e + out * .0116 + (0, dy - .008 + .02 * k, 0), tuple(out), .006, "steel_worn")
+                continue
+            a, b = a * (lean, 1, lean), b * (lean, 1, lean)
+            tip = rng.uniform(-.008, .008)
+            d = norm(b - a)
+            timber(a - d * rng.uniform(0, .03) + (0, tip, 0), b + d * rng.uniform(0, .03) - (0, tip, 0), .022, widths[i] - rng.uniform(0, .012), "wood",
+                      chamfer=.0035, segs=3, warp=.006)
+            for e in (a + d * .05, b - d * .05):
+                nail(e + out * .0115, tuple(out), 2, (0, .04, 0))
     # Roof on purlins, carried by the leg tops.
     for z in (-.7, .7):
-        y = FL + 1.72 - z * .11
-        m.beam((-.8, y, z), (.8, y, z), .05, .07, "wood_dark")
-    for i in range(7):
-        m.tin_sheet((-.9 + i * .3, FL + 1.88, -1.05), (1, 0, 0), (0, -.23, 2.1), .31, 2.11, waves=2, droop=.0, curl=0)
-    # Ladder lashed at the head; its rails carry on above the deck as handholds.
+        y = FL + 1.728 - z * .11
+        timber((-.86, y, z), (.86, y, z), .055, .075, "wood_dark", chamfer=.008)
+    for i in range(3):
+        ps.roof_sheet(m, (-1.02 + i * .68, FL + 1.875 + (i % 2) * .017, -1.05), (1, 0, 0), (0, -.23, 2.1), .73, 2.11, droop=.0, curl=.05 if i == 2 else 0.0, rows=5)
+    heads_on_roof = [(-1.02 + i * .68 + dx, FL + 1.875 - .23 * (z + 1.05) / 2.1 + .02 + (i % 2) * .017, z) for i in range(3) for dx in (.114, .342, .57) for z in (-.7, .7)]
+    ps.heads(m, "iron_old", heads_on_roof, [(0, 1, .1)] * len(heads_on_roof), r=.009, height=.6)
+    # Ladder: two squared rails, the rungs nailed across their faces; the rails carry on above the deck as handholds.
     for s in (-.2, .2):
-        m.log((s, -.08, 1.45), (s, FL + .95, .54), .03, "logwood", sides=7, segs=2)
+        timber((s, -.08, 1.45), (s, FL + .95, .54), .05, .072, "wood", up=(0, .25, 1), chamfer=.009, segs=4, warp=.008)
+    slope = (.54 - 1.45) / (FL + 1.03)
+    front = norm((0, .91, FL + 1.03))
+    front = np.array((0, abs(front[1]), abs(front[2])))
     for i in range(10):
         t = (i + .6) / 10.4
-        y = t * (FL + .3)
-        z = 1.45 + (.54 - 1.45) * (y + .08) / (FL + 1.03)
-        m.log((-.24, y, z), (.24, y, z), .02, "logwood", sides=6, segs=1)
+        y = t * (FL + .3) + rng.uniform(-.008, .008)
+        z = 1.45 + slope * (y + .08)
+        c = np.array((0, y, z)) + front * .05
+        tip = rng.uniform(-.006, .006)
+        timber(c + (-.27 - rng.uniform(0, .02), tip, 0), c + (.27 + rng.uniform(0, .02), -tip, 0), .032, .052, "wood_dark" if i % 4 == 1 else "wood",
+                  up=tuple(np.cross((1, 0, 0), front)), chamfer=.006)
+        for s in (-.2, .2):
+            nail(c + (s, -tip * s / .27, 0) + front * .018, tuple(front), 2, (.012, 0, 0))
     y_l, z_l = FL + .02, 1.45 + (.54 - 1.45) * (FL + .1) / (FL + 1.03)
     for s in (-.2, .2):
-        m.lash((s, y_l, z_l - .01), (0, 1, 0), .036, turns=5, width=.014)
-    m.beam((-.32, y_l, z_l - .03), (.32, y_l, z_l - .03), .05, .05, "wood_dark")
+        m.lash((s, y_l - .02, z_l - .005), (0, 1, 0), .047, turns=5, width=.012, mat="rope")
+    timber((-.34, y_l - .02, z_l - .05), (.34, y_l - .02, z_l - .05), .05, .05, "wood_dark")
+    ps.heads(m, "iron_old", nails, normals, r=.0065, height=.45)
     m.collide_box(0, 0, .82, .82, FL - .12, FL + .03, tag="stand floor")
     m.collide_box(0, -.78, .84, .05, FL, FL + .95, tag="stand wall")
     for x_ in (-.78, .78):
@@ -194,20 +268,54 @@ def jerrycan():
     in each side, three handles, a cam-locked cap on a short neck. Olive enamel worn to steel at every edge and knock, rust in the
     seams, dust on top, dented on one side, DIESEL stencilled on the other (art_props.py jerry). Baked crisp (baked_hq.py)."""
     import baked_hq
+    import parts_hq as hq
+    import parts_small as ps
     baked_hq.define("jerry_paint", kind="enamel", colour=(.085, .1, .045), chip=.75, rust=.7, dust=.5, rough=.55,
                     stencil=dict(image="stencil_jerry.png", u="X", u0=-.13, u1=.13, v="Z", v0=.17, v1=.32, facing="Y", sign=-1.0, colour=(.6, .57, .48)))
     baked_hq.define("jerry_steel", kind="metal", colour=(.36, .35, .33), tarnish=(.12, .07, .04), rough=.45, metal=.7)
-    m = Model("jerrycan", tex=1024, seed=65)
+    m = Model("jerrycan", tex=2048, seed=65)        # carried in the hand: about 2000 texels a metre
     P = "jerry_paint"
     W, H, D = .17, .46, .085
-    m.box((0, H / 2 + .012, 0), (W * 2 - .004, H, D * 2 - .012), P, chamfer=.032)
+    # The can's edge and the rim round each pressing. Nothing is modelled behind the pressings (they cover it, and it would
+    # take texels from what is seen), and each strip is cut in four so the pieces pack.
+    def rounded(hx, y0, y1, r, z):
+        sides = []
+        corners = [((hx - r, y0 + r), -90), ((hx - r, y1 - r), 0), ((-hx + r, y1 - r), 90), ((-hx + r, y0 + r), 180)]
+        for k in range(4):
+            (cx_, cy_), a0 = corners[k]
+            (nx_, ny_), _ = corners[(k + 1) % 4]
+            arc = [np.array((cx_ + r * math.cos(math.radians(a0 + 90 * t)), cy_ + r * math.sin(math.radians(a0 + 90 * t)), z)) for t in np.linspace(0, 1, 7)]
+            end = np.array((nx_ + r * math.cos(math.radians(a0 + 90)), ny_ + r * math.sin(math.radians(a0 + 90)), z))
+            sides.append(arc + [arc[-1] + (end - arc[-1]) * t for t in np.linspace(0, 1, 6)[1:]])
+        return sides
+
+    def strip(a, b, facing):
+        grid = np.array((a, b))
+        n = hq._grid_normals(grid)
+        flip = float((n * facing(grid)).sum()) < 0
+        ps.grid_part(m, P, grid, flip=flip, normals=n)
+    mid = np.array((0, H / 2 + .012, 0))
+    x0, y0, y1, z0 = W - .002, .012, H + .012, D - .006
+    out_ = lambda g: g - mid - (g - mid) * np.array((0, 0, 1))
+    rings = [rounded(x0 - .006, y0 + .006, y1 - .006, .03, -z0), rounded(x0, y0, y1, .032, -z0 + .006),
+             rounded(x0, y0, y1, .032, z0 - .006), rounded(x0 - .006, y0 + .006, y1 - .006, .03, z0)]
+    for a, b in zip(rings, rings[1:]):
+        for side_a, side_b in zip(a, b):
+            strip(side_a, side_b, out_)
+    for s_ in (-1, 1):
+        outer, inner = rings[3 if s_ > 0 else 0], rounded(W - .022, .034, H - .006, .032, s_ * z0)
+        for side_a, side_b in zip(outer, inner):
+            strip(side_a, side_b, lambda g, s_=s_: np.broadcast_to(np.array((0, 0, s_), float), g.shape))
 
     def ridge(dist, width):
         return max(0.0, 1 - (dist / width) ** 2)
     for s in (-1, 1):
         def panel(u, v, s=s):
-            x = (u - .5) * 2 * (W - .018)
             y = .03 + v * (H - .03)
+            # The pressing's corners are rounded with the can's (the sheet stood out past them as little ears).
+            near, corner = min(y - .03, H - y), .036
+            inset = corner - math.sqrt(max(corner ** 2 - (corner - near) ** 2, 0.0)) if near < corner else 0.0
+            x = (u - .5) * 2 * (W - .018 - inset)
             a = (x / .125 - (y - .247) / .185) / 2
             b = (x / .125 + (y - .247) / .185) / 2
             # Two diagonal pressings and a rectangular rim, as raised beads in the sheet.
@@ -222,7 +330,8 @@ def jerrycan():
         m.surface(P, panel, 30, 38, (.7, .9), flip=s < 0)
     # The weld runs right around the can between the two halves.
     corners = [(-W, .03), (-W + .02, .012), (W - .02, .012), (W, .03), (W, H - .01), (W - .03, H + .012), (-W + .03, H + .012), (-W, H - .01), (-W, .03)]
-    m.tube([(x, y, 0) for x, y in corners], .0055, P, 6)
+    for run in (corners[0:4], corners[3:5], corners[4:8], corners[7:9]):     # by sides: one loop unwraps 1.6 m long and caps the atlas
+        m.tube([(x, y, 0) for x, y in run], .0055, P, 6)
     # Three parallel handles welded on across the top.
     for x in (-.115, -.055, .005):
         pts = [(x, H + .004, -.05), (x, H + .05, -.045), (x, H + .056, 0), (x, H + .05, .045), (x, H + .004, .05)]
@@ -293,7 +402,7 @@ def crate():
     import tiled
     tiled.TILED.update(STORES)
     poster_material("label_crate", os.path.join(ART, "label_crate.png"))
-    m = Model("crate", tex=1024, seed=67, tiled=True)
+    m = Model("crate", tex=512, seed=67, tiled=True)
     X, Z, Y0, TOP = .36, .31, .07, .69
     rng = m.rng
     B, BT = "crate_board", "crate_batten"
@@ -361,7 +470,7 @@ def chest():
     import tiled
     tiled.TILED.update(STORES)
     poster_material("label_trunk", os.path.join(ART, "label_trunk.png"))
-    m = Model("chest", tex=1024, seed=71, tiled=True)
+    m = Model("chest", tex=512, seed=71, tiled=True)
     X, Z, H, SEAM = .42, .24, .56, .43
     T, OAK, BR = "trunk_tin", "wood_clean", "trunk_brass"
     # Runners, the body and the lid (a hair's gap at the seam, the dark of the inside showing through it).
@@ -424,85 +533,90 @@ def chest():
 
 def drum():
     """A 200-litre steel drum (58.5 cm through, 88 cm tall: two rolling hoops, a chime top and bottom, two bungs in the lid), struck
-    more than once and left standing a long time: dents, the side seam's weld, oxide-red enamel chipped to steel at every edge,
-    rust grown out of the hoops and the chime and run down from them, DIESEL stencilled on (art_props.py drum). Baked crisp."""
-    import baked_hq
-    baked_hq.define("drum_paint", kind="enamel", colour=(.2, .04, .025), chip=.7, rust=1.0, dust=.4, rough=.55, streak=.55,
-                    stencil=dict(image="stencil_drum_mask.png", u="X", u0=-.24, u1=.24, v="Z", v0=.38, v1=.6, facing="Y", sign=-1.0, colour=(.62, .58, .5)))
-    baked_hq.define("drum_steel", kind="metal", colour=(.34, .33, .31), tarnish=(.13, .07, .035), rough=.5, metal=.6)
-    m = Model("drum", tex=2048, seed=68)
-    P = "drum_paint"
-    R, H = .29, .89
+    more than once and left standing a long time: dents, the side seam's weld, oxide-red enamel gone to rust at the foot and the
+    chimes where the water stands, DIESEL stencilled on. Built tiled."""
+    import parts_small as ps
+    m = Model("drum", tex=256, seed=68, tiled=True)
     dents = ((1.1, .28, .05, .24, .1), (3.9, .62, .035, .18, .08), (5.4, .86, .02, .14, .05), (4.6, .15, .02, .3, .06))
-    prof = [(R - .03, .0), (R - .004, .02), (R, .03), (R, .325), (R + .012, .335), (R + .012, .345), (R, .355), (R, .645), (R + .012, .655), (R + .012, .665), (R, .675), (R, .97), (R + .008, .98), (R + .006, 1.0)]
-
-    def body(u, v):
-        k = v * (len(prof) - 1)
-        i = min(int(k), len(prof) - 2)
-        a, b = prof[i], prof[i + 1]
-        r, t = a[0] + (b[0] - a[0]) * (k - i), a[1] + (b[1] - a[1]) * (k - i)
-        th = u * 2 * math.pi
-        push = sum(depth * math.exp(-(math.atan2(math.sin(th - c), math.cos(th - c)) / wa) ** 2 - ((t - tc) / wt) ** 2) for c, tc, depth, wa, wt in dents)
-        return np.array((math.cos(th) * (r - push), t * H, math.sin(th) * (r - push)))
-    m.surface(P, body, 48, 40, (3.6, 1.8), flip=True)
-    m.beam((math.cos(2.4) * (R + .001), .03, math.sin(2.4) * (R + .001)), (math.cos(2.4) * (R + .001), H - .03, math.sin(2.4) * (R + .001)), .01, .005, P, up=(math.cos(2.4), 0, math.sin(2.4)), chamfer=.002)
-    # The lid, a little below the chime, and its two bungs; the bottom shut likewise.
-    for y, rr in ((H - .014, R + .001), (.014, R - .009)):
-        ring = [(0, y, 0)] + [(math.cos(a) * rr, y, math.sin(a) * rr) for a in np.arange(40) * 2 * math.pi / 40]
-        tris = [(0, 1 + (i + 1) % 40, 1 + i) if y > .5 else (0, 1 + i, 1 + (i + 1) % 40) for i in range(40)]
-        m.add(P, ring, [(0, 1 if y > .5 else -1, 0)] * 41, [(p[0], p[2]) for p in ring], tris, metres_per_uv=1)
-    for x, z, r in ((.14, .06, .032), (-.15, -.05, .02)):
-        m.lathe([(r * 1.25, 0), (r * 1.25, .7), (r, .75), (r, 1), (0, 1)], (x, H - .015, z), (x, H + .004, z), "drum_steel", 12)
-        m.lathe([(0, 0), (r * .55, 0), (r * .55, 1), (0, 1)], (x, H + .0038, z), (x, H + .0046, z), "void", 8)
+    ps.drum(m, (0, 0, 0), dents=dents, sides=56, facing=math.pi / 2)
     m.collide_post(0, 0, 0, 0, .3, 0, .9, "drum")
     m.radius = .6
     return m
 
 
-def drum_built():
-    import baked_hq
-    return baked_hq.build(drum(), [((1.3, 1.5, 1.6), (0, .45, 0), 40), ((-1.6, 1.2, -1.0), (0, .45, 0), 40)])
-
-
 def tire():
-    """A dumped light-truck tyre (7.50 R16, about 80 cm across) lying flat: a lug tread in staggered blocks, a shouldered
-    sidewall with its moulded lettering (art_props.py tyre, raised a shade lighter than the rubber), sun-greyed and dusty where it
-    faces up, soil in every groove. Baked crisp (baked_hq.py)."""
-    import baked_hq
-    baked_hq.define("tyre_rubber", kind="enamel", colour=(.03, .03, .028), chip=0.0, rust=0.0, dust=.75, rough=.88,
-                    stencil=dict(image="stencil_tyre.png", u="X", u0=-.4, u1=.4, v="Y", v0=-.4, v1=.4, facing="Z", sign=1.0, colour=(.07, .068, .064), last=True))
-    m = Model("tire", tex=2048, seed=69)
-    rows = [(.075, .215), (.083, .235), (.1, .262), (.112, .3), (.116, .312), (.112, .324), (.118, .342), (.112, .362), (.096, .375), (.075, .379), (.05, .38), (.025, .38), (.0, .38)]
-    sections = [(-w, r) for w, r in rows] + [(w, r) for w, r in reversed(rows[:-1])]
-    n = len(sections) - 1
-    LUGS = 22
-
-    def fn(u, v):
-        j = int(round(v * n))
-        wx, r = sections[j]
-        th = u * 2 * math.pi
-        # A slow oval: tyres left flat take a set.
-        r *= 1 + .025 * math.cos(2 * th + 1)
-        return np.array((math.cos(th) * r, .125 + wx, math.sin(th) * r))
-    m.surface("tyre_rubber", fn, 72, n, (9, 1.6))
-    # Lug blocks with hard edges, two staggered rows either side of the centre groove.
+    """A dumped light-truck tyre (7.50 R16, about 80 cm across) lying flat: a lug tread in staggered blocks, shouldered
+    sidewalls with their raised rings and moulded size, the beads either side of the hole, sun-greyed and dusty where it faces
+    up, soil in every groove. Built tiled."""
+    import parts_hq as hq
+    import parts_small as ps
+    m = Model("tire", tex=256, seed=69, tiled=True)
+    # The section from the lower bead out to the crown and back to the upper bead: (height off the middle, radius).
+    half = [(.064, .212), (.082, .216), (.087, .234), (.102, .255), (.101, .262), (.111, .288), (.117, .308), (.112, .316), (.119, .334), (.11, .358), (.094, .374),
+            (.052, .38), (.044, .371), (.03, .372), (.008, .3805), (0, .374)]
+    sections = [(-w, r) for w, r in half] + [(w, r) for w, r in reversed(half[:-1])]
+    LUGS, around = 22, 80
+    squash = lambda th: 1 + .025 * math.cos(2 * th + 1)         # a slow oval: tyres left flat take a set
+    ths = np.linspace(0, 2 * math.pi, around + 1)
+    grid = np.array([[(math.cos(t) * r * squash(t), .125 + w, math.sin(t) * r * squash(t)) for t in ths] for w, r in sections])
+    normals = hq._grid_normals(grid, wrap_u=True)
+    ring = np.stack((np.cos(ths) * .29, np.full(around + 1, .125), np.sin(ths) * .29), -1)
+    flip = float(((grid - ring[None]) * normals).sum()) < 0
+    split = len(half) + 4                                      # rubber below, sun-greyed above
+    # Rolled out at one radius for every ring (each at its own, the rings slid past each other and the rubber smeared 8 to 1).
+    def rolled(g):
+        along = np.concatenate(([0.0], np.cumsum(np.linalg.norm(np.diff(g[:, 0], axis=0), axis=1))))
+        return np.stack(np.broadcast_arrays(ths[None, :] * .3, along[:, None]), -1)
+    for a, b, mat in ((0, split, "rubber_s"), (split - 1, len(sections), "rubber_dry")):
+        ps.grid_part(m, mat, grid[a:b], flip=flip, normals=normals[a:b], wrap=True, uv=rolled(grid[a:b]))
+    # The inside of the carcass, showing through the hole.
+    inner = [(-.064, .212), (-.07, .25), (-.08, .33), (-.05, .355), (0, .36), (.05, .355), (.08, .33), (.07, .25), (.064, .212)]
+    g2 = np.array([[(math.cos(t) * r * squash(t), .125 + w, math.sin(t) * r * squash(t)) for t in ths] for w, r in inner])
+    n2 = hq._grid_normals(g2, wrap_u=True)
+    ring2 = np.stack((np.cos(ths) * .29, np.full(around + 1, .125), np.sin(ths) * .29), -1)
+    ps.grid_part(m, "rubber_s", g2, flip=float(((g2 - ring2[None]) * n2).sum()) > 0, normals=n2, wrap=True, density=.4, uv=rolled(g2))
+    # Lug blocks: two staggered rows either side of the centre groove, each block sipes and a chamfer, stopping at the shoulder.
     for k in range(LUGS):
-        for row, (yc, off) in enumerate(((.125 + .046, 0.0), (.125 - .046, .5))):
-            th = (k + off) / LUGS * 2 * math.pi
-            r = .38 * (1 + .025 * math.cos(2 * th + 1)) + .0075
-            m.box((math.cos(th) * r, yc, math.sin(th) * r), (.058, .068, .018), "tyre_rubber", yaw=-(th + math.pi / 2), chamfer=.004)
+        for row, off in ((1, 0.0), (-1, .5)):
+            t0 = (k + off) / LUGS * 2 * math.pi
+            span = 2 * math.pi / LUGS * .7
+            rows = [(.014, .3795), (.02, .3885), (.072, .3875), (.098, .3815), (.114, .354)]
+            steps = 4
+            top = np.zeros((len(rows), steps, 3))
+            for i, (w, r) in enumerate(rows):
+                for j in range(steps):
+                    f = j / (steps - 1)
+                    t = t0 + span * f + (w - .06) * .55 * row        # the blocks sweep back in a shallow chevron
+                    rr = (r - (.0035 if j in (0, steps - 1) else 0)) * squash(t)
+                    top[i, j] = (math.cos(t) * rr, .125 + row * w, math.sin(t) * rr)
+            nt = hq._grid_normals(top)
+            centre = np.array((0, .125, 0))
+            ps.grid_part(m, "rubber_dry" if row > 0 else "rubber_s", top, flip=float(((top - centre) * nt).sum()) < 0, normals=nt)
+            loop = [top[0, j] for j in range(steps)] + [top[i, -1] for i in range(1, len(rows))] + [top[-1, j] for j in range(steps - 2, -1, -1)] + [top[i, 0] for i in range(len(rows) - 2, -1, -1)]
+            base = []
+            for p in loop:
+                radial = np.array((p[0], 0, p[2]))
+                base.append(p - norm(radial) * .014)
+            band = np.array((base, loop))
+            nb = hq._grid_normals(band)
+            mid = np.mean(loop, axis=0)
+            ps.grid_part(m, "rubber_s", band, flip=float(((band[1] - mid) * nb[1]).sum()) < 0, normals=nb, density=.3)
+    # The size moulded round the upper sidewall, twice.
+    for face, text in ((math.pi / 2, "7.50 R16"), (-math.pi / 2, "DIAGONAL")):
+        def at(x, y, face=face):
+            r = .287 + y
+            t = face + x / .287
+            w = float(np.interp(r, [s for _, s in half[:10]], [s for s, _ in half[:10]]))
+            rr = r * squash(t)
+            return np.array((math.cos(t) * rr, .125 + w + .0022, math.sin(t) * rr)), np.array((0, 1.0, 0))
+        ps.stencil(m, "rubber_letter", text, at, .028, weight=.16, density=.4, step=.014)
     m.radius = .6
     return m
-
-
-def tire_built():
-    import baked_hq
-    return baked_hq.build(tire(), [((1.1, 1.3, 1.3), (0, .1, 0), 40), ((.3, 1.2, .2), (0, .1, 0), 40)])
 
 
 SHOT = None
 ASSETS = {
     "noticeboard": (noticeboard, None), "roadsign": (roadsign, None), "pole": (pole, None),
     "deerstand": (deerstand, None), "jerrycan": (jerrycan_built, None), "fuse": (fuse_built, None),
-    "crate": (crate, None), "chest": (chest, None), "drum": (drum_built, None), "tire": (tire_built, None),
+    "crate": (crate, None), "chest": (chest, None), "drum": (drum, None), "tire": (tire, None),
 }

@@ -3,6 +3,8 @@ import { farShadowGLSL, type FarShadow } from '../world/far-shadow';
 import { createMeshSurface } from '../world/surface-support';
 import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js';
 import { readModel } from '../gpu/model-loader';
+import { splitSeeThrough } from '../gpu/see-through';
+import { freeze } from '../world/static';
 import type { SolidCollider } from '../../sim/world/collision';
 import * as layout from '../../sim/world/world-layout';
 import type { PoiFootprint, PoiPlacement } from '../../sim/world/world-layout';
@@ -13,6 +15,8 @@ import type { DoorSpec } from './doors';
 import type { GpuWarmup } from '../gpu/gpu-warmup';
 import { perfOn } from '../../core/perf-flags';
 import { dressProp } from './prop-materials';
+import { createScatterBatches, type ScatterModel } from './scatter-batches';
+import { mergeParts } from './merge-parts';
 import { canStreamAtlas, loadDistantProp, type AtlasStream } from './prop-textures';
 import propLods from '../../data/prop-lod.json';
 
@@ -52,6 +56,20 @@ export type PropLod = { url: string; prims: { vertices: number; indices: number 
  * back to the finer one only past LOD_BACK of that, so standing at a boundary never flickers between them.
  */
 const LOD_PIXELS = .5, LOD_BACK = 1.25;
+/** The shadow maps draw a level within this error even where the view draws the whole model: a sun texel is 1.8 cm, and the depth
+ *  they store is already pushed 7 mm and the slope back (propDepth) with the sun's own bias on top. Rocks cast with the plain depth
+ *  material, whose biases hold about 7 mm, so theirs stay within 3 mm. */
+const SHADOW_ERROR = .01, ROCK_SHADOW_ERROR = .003;
+/** Draws `mesh` into shadow maps with `index`, fewer triangles over the same vertices, whenever the view's list has more: three.js
+ *  reads geometry.index at the draw itself, after onBeforeShadow. */
+function castCoarser(mesh: THREE.Mesh, index: THREE.BufferAttribute) {
+  let held: THREE.BufferAttribute | null = null;
+  mesh.onBeforeShadow = (_renderer, _object, _camera, _shadowCamera, geometry) => {
+    const drawn = geometry.index;
+    if (drawn && drawn.count > index.count) { held = drawn; geometry.setIndex(index); }
+  };
+  mesh.onAfterShadow = (_renderer, _object, _camera, _shadowCamera, geometry) => { if (held) { geometry.setIndex(held); held = null; } };
+}
 
 const DEFAULT_DRAW = 150, LOAD_MARGIN = 60, HIDE_MARGIN = 12, SCATTER_STEP = 1.5;
 /**
@@ -262,6 +280,8 @@ type Model = {
   scene?: THREE.Object3D; scatterX: number; scatterZ: number; repack: boolean;
   /** Per primitive of a scattered model: its instanced mesh, the same at each mesh level (index i is level i), and its place in the model. */
   prims: { mesh: THREE.InstancedMesh; levels: THREE.InstancedMesh[]; rel: THREE.Matrix4 }[];
+  /** The scattered copies, listed for each camera and light (scatter-batches.ts); `prims` with ?perf-off=scatterCull. */
+  batch?: ScatterModel;
   /** True while the GPU warm-up (game/render/gpu/gpu-warmup.ts) is still bringing this model's textures in; nothing of it is drawn until then. */
   warming?: boolean;
   atlas?: AtlasStream;
@@ -269,6 +289,8 @@ type Model = {
   ready?: Promise<void>;
   /** Its whole meshes' geometries in load order, and per level the same with fewer triangles (the same vertex buffers). */
   base?: THREE.BufferGeometry[]; lods?: { error: number; geometries: THREE.BufferGeometry[] }[];
+  /** The level shadows are drawn with at least: 0 whole, n the n-th of `lods`. */
+  cast?: number;
   /** Settles once the GLB is in (the shared source scene) or has failed (undefined); set when loading begins. */
   done?: Promise<THREE.Object3D | undefined>;
 };
@@ -280,7 +302,7 @@ export type PoiSeat = { id: string; asset: string; def: PoiAsset; placement: Pla
  * Hand-authored places in the rebuilt world. Collision and hooks come from metadata and
  * exist from the first frame; each GLB streams in once the player is near, is loaded once
  * per asset, and is cloned (shared geometry and materials) per placement. Scatter pieces
- * share one InstancedMesh per GLB primitive instead of cloning.
+ * are instanced instead of cloned (scatter-batches.ts).
  */
 export function createPois(scene: THREE.Scene, heightAt: (x: number, z: number) => number,
   collisions?: { replace: (name: string, colliders: SolidCollider[]) => void }, options: PoiOptions = {}) {
@@ -289,14 +311,17 @@ export function createPois(scene: THREE.Scene, heightAt: (x: number, z: number) 
   const lodTable: Record<string, PropLod> = options.lods ?? (options.load ? {} : propLods as unknown as Record<string, PropLod>);
   const root = new THREE.Group(); root.name = 'World POIs'; scene.add(root);
   // Thin, double-sided cloth and plank faces need slope-aware shadow depth.
-  // PolygonOffset alone does not change the RGBA-packed depth Three samples.
+  // PolygonOffset alone does not change the RGBA-packed depth Three samples. The depth itself carries the same bias: that is what the
+  // lights compare with (gpu/shadow-depth.ts).
   // Apply this only to authored props, preserving tight tree/rock contact shadows.
   const propDepth = new THREE.MeshDepthMaterial({ depthPacking: THREE.RGBADepthPacking });
   propDepth.onBeforeCompile = shader => {
-    shader.fragmentShader = shader.fragmentShader.replace('packDepthToRGBA( fragCoordZ )',
-      'packDepthToRGBA( min( 1.0, fragCoordZ + min( 0.0003, 2.5 * max( abs( dFdx( fragCoordZ ) ), abs( dFdy( fragCoordZ ) ) ) + 0.00003 ) ) )');
+    shader.fragmentShader = shader.fragmentShader.replace('gl_FragColor = packDepthToRGBA( fragCoordZ )',
+      'gl_FragDepth = min( 1.0, fragCoordZ + min( 0.0003, 2.5 * max( abs( dFdx( fragCoordZ ) ), abs( dFdy( fragCoordZ ) ) ) + 0.00003 ) ); gl_FragColor = packDepthToRGBA( gl_FragDepth )');
   };
-  propDepth.customProgramCacheKey = () => 'silence-prop-slope-depth-v1';
+  propDepth.customProgramCacheKey = () => 'silence-prop-slope-depth-v2';
+
+  const scatterBatches = perfOn('scatterCull') ? createScatterBatches(scene, options.farShadow) : undefined;
 
   const models = new Map<string, Model>(), entries = new Map<string, Entry>(), warned = new Set<string>();
   const solidColliders: SolidCollider[] = [], ladders: WorldLadder[] = [], unlisted = new Set<string>();
@@ -345,6 +370,8 @@ export function createPois(scene: THREE.Scene, heightAt: (x: number, z: number) 
       // The same attribute objects, so the same buffers on the GPU: only the index list is new.
       for (const [name, attribute] of Object.entries(source.attributes)) g.setAttribute(name, attribute);
       g.setIndex(new THREE.BufferAttribute(at.wide ? new Uint32Array(data, at.offset, at.count) : new Uint16Array(data, at.offset, at.count), 1));
+      // Window glass is drawn as two groups (see-through.ts); its levels must be too.
+      for (const group of source.groups) g.addGroup(group.start, group.count, group.materialIndex);
       if (!source.boundingSphere) source.computeBoundingSphere();
       g.boundingSphere = source.boundingSphere; g.boundingBox = source.boundingBox; g.name = `${source.name} (within ${level.error} m)`;
       return g;
@@ -374,11 +401,20 @@ export function createPois(scene: THREE.Scene, heightAt: (x: number, z: number) 
     for (const o of stray) o.removeFromParent();
     // Window glass is see-through: it neither throws a shadow nor takes one.
     source.traverse(o => { if (o instanceof THREE.Mesh) { const clear = !Array.isArray(o.material) && o.material.transparent; o.castShadow = !clear; o.receiveShadow = !clear; } });
+    splitSeeThrough(source);
     source.updateMatrixWorld(true);
     model.scene = source; model.status = 'ready';
     const inverse = new THREE.Matrix4().copy(source.matrixWorld).invert();
-    const meshes: THREE.Mesh[] = []; source.traverse(o => { if (o instanceof THREE.Mesh && !(o as THREE.SkinnedMesh).isSkinnedMesh) meshes.push(o); });
+    const rock = model.name.startsWith('rock_') || model.name === 'minerock';
+    let meshes: THREE.Mesh[] = []; source.traverse(o => { if (o instanceof THREE.Mesh && !(o as THREE.SkinnedMesh).isSkinnedMesh) meshes.push(o); });
     levels(model, meshes, lodData);
+    // Primitives on the same scanned maps become one draw (merge-parts.ts).
+    if (perfOn('propMerge')) {
+      const merged = mergeParts(source, meshes, model.lods ?? []);
+      meshes = merged.meshes;
+      if (model.lods) { model.base = meshes.map(m => m.geometry); model.lods = merged.levels; }
+    }
+    model.cast = perfOn('shadowLod') ? (model.lods ?? []).filter(l => l.error <= (rock ? ROCK_SHADOW_ERROR : SHADOW_ERROR)).length : 0;
     // Its materials dissolve over the last quarter of its farthest placement's distance (fadeMaterial).
     {
       const end = model.entries.length ? Math.max(...model.entries.map(e => e.draw + radiusOf(e))) : ISLAND_RANGE;
@@ -407,10 +443,13 @@ export function createPois(scene: THREE.Scene, heightAt: (x: number, z: number) 
       const instanced = new THREE.InstancedMesh(geometry, mesh.material, scattered.length);
       if (!model.name.startsWith('rock_') && model.name !== 'minerock') instanced.customDepthMaterial = propDepth;
       instanced.name = label; instanced.castShadow = true; instanced.receiveShadow = true; instanced.count = 0; instanced.visible = false;
-      instanced.instanceMatrix.setUsage(THREE.DynamicDrawUsage); root.add(instanced);
+      instanced.instanceMatrix.setUsage(THREE.DynamicDrawUsage); root.add(instanced); freeze(instanced);
       return instanced;
     };
-    if (scattered.length) meshes.forEach((mesh, i) => {
+    if (scattered.length && scatterBatches) model.batch = scatterBatches.model(model.name, meshes.map((mesh, i) => ({
+      geometries: [mesh.geometry, ...(model.lods ?? []).map(l => l.geometries[i])], material: mesh.material,
+      rel: new THREE.Matrix4().multiplyMatrices(inverse, mesh.matrixWorld), depth: rock ? undefined : propDepth })), scattered.length);
+    else if (scattered.length) meshes.forEach((mesh, i) => {
       model.prims.push({ mesh: instancedOf(mesh.geometry, mesh, `Scatter ${model.name}`), levels: (model.lods ?? []).map(l => instancedOf(l.geometries[i], mesh, `Scatter ${model.name} (within ${l.error} m)`)),
         rel: new THREE.Matrix4().multiplyMatrices(inverse, mesh.matrixWorld) });
     });
@@ -423,7 +462,11 @@ export function createPois(scene: THREE.Scene, heightAt: (x: number, z: number) 
       // Placed once and never moved: stop three re-deriving every node's matrix each frame.
       object.traverse(o => { if (o instanceof THREE.Mesh && !model.name.startsWith('rock_') && model.name !== 'minerock') o.customDepthMaterial = propDepth; o.updateMatrix(); o.matrixAutoUpdate = false; });
       object.updateMatrixWorld(true);
-      if (model.lods) { const list: THREE.Mesh[] = []; object.traverse(o => { if (o instanceof THREE.Mesh && !(o as THREE.SkinnedMesh).isSkinnedMesh) list.push(o); }); e.lodMeshes = list; e.lod = -1; }
+      if (model.lods) {
+        const list: THREE.Mesh[] = []; object.traverse(o => { if (o instanceof THREE.Mesh && !(o as THREE.SkinnedMesh).isSkinnedMesh) list.push(o); });
+        e.lodMeshes = list; e.lod = -1;
+        if (model.cast) list.forEach((mesh, i) => { if (mesh.castShadow && !mesh.geometry.groups.length) castCoarser(mesh, model.lods![model.cast! - 1].geometries[i].index!); });
+      }
     }
     // Hooks and collision already came from the manifest. Only the few models that added
     // a walkable surface need to rebuild the island's collision list after their GLB arrives.
@@ -440,7 +483,7 @@ export function createPois(scene: THREE.Scene, heightAt: (x: number, z: number) 
       model.warming = true; model.ready = new Promise<void>(resolve => { release = resolve; });
       const done = () => { model.warming = false; model.repack = true; dirty = true; release(); };
       warm.add({ label: model.name, textures, object: source, urgent, cancelled, onDone: done });
-      for (const prim of model.prims) for (const object of [prim.mesh, ...prim.levels]) warm.add({ label: `${model.name} (scatter)`, textures: [], object, urgent, cancelled });
+      for (const object of model.batch?.views ?? model.prims.flatMap(prim => [prim.mesh, ...prim.levels])) warm.add({ label: `${model.name} (scatter)`, textures: [], object, urgent, cancelled });
     }
   }
 
@@ -479,6 +522,7 @@ export function createPois(scene: THREE.Scene, heightAt: (x: number, z: number) 
   function repack(model: Model, x: number, z: number) {
     let changed = false;
     const lods = model.lods ?? [], counts = new Array(lods.length + 1).fill(0), angle = options.pixelAngle && perfOn('propLod') ? options.pixelAngle() : 0;
+    model.batch?.begin();
     for (const e of model.entries) {
       if (!e.scatter) continue;
       const shown = !model.warming && within(e, x, z, e.shown ? HIDE_MARGIN : 0);
@@ -487,9 +531,11 @@ export function createPois(scene: THREE.Scene, heightAt: (x: number, z: number) 
       // The coarsest level whose error is under half a pixel at the copy's nearest surface (chooseLevels' rule).
       let level = 0;
       if (angle > 0) { const s = e.p.scale ?? 1, pixel = Math.max(1, Math.hypot(e.p.x - x, e.p.z - z) - radiusOf(e) * s) * angle / s; for (let i = 0; i < lods.length; i++) if (lods[i].error < pixel * LOD_PIXELS) level = i + 1; }
+      model.batch?.add(e.matrix, level, Math.max(level, model.cast ?? 0));
       for (const prim of model.prims) (level ? prim.levels[level - 1] : prim.mesh).setMatrixAt(counts[level], tmp.multiplyMatrices(e.matrix, prim.rel));
       counts[level]++;
     }
+    model.batch?.end();
     for (const prim of model.prims) [prim.mesh, ...prim.levels].forEach((mesh, level) => {
       const n = counts[level]; mesh.count = n; mesh.instanceMatrix.needsUpdate = true; if (n) mesh.computeBoundingSphere(); mesh.visible = n > 0;
     });
@@ -527,7 +573,7 @@ export function createPois(scene: THREE.Scene, heightAt: (x: number, z: number) 
           const shown = !model.warming && within(e, x, z, e.shown ? HIDE_MARGIN : 0);
           if (shown !== e.shown) { e.shown = e.object.visible = shown; changed = true; }
         }
-        if (model.prims.length && (model.repack || Math.hypot(x - model.scatterX, z - model.scatterZ) > SCATTER_STEP) && repack(model, x, z)) changed = true;
+        if ((model.batch || model.prims.length) && (model.repack || Math.hypot(x - model.scatterX, z - model.scatterZ) > SCATTER_STEP) && repack(model, x, z)) changed = true;
         // (perf A/B: with 'propLod' off every prop goes back to whole.)
         if (model.lods && angle > 0) chooseLevels(model, x, z, lod ? angle : 1e-12);
       }
@@ -573,11 +619,12 @@ export function createPois(scene: THREE.Scene, heightAt: (x: number, z: number) 
     stats() {
       const count = (status: Model['status']) => [...models.values()].filter(m => m.status === status).length;
       return { placements: entries.size, models: models.size, loading: count('loading'), loaded: count('ready'), failed: count('failed'),
-        colliders: solidColliders.length, visible: [...entries.values()].filter(e => e.shown).length, instances: [...models.values()].reduce((n, m) => n + (m.prims[0] ? m.prims[0].mesh.count + m.prims[0].levels.reduce((k, l) => k + l.count, 0) : 0), 0) };
+        colliders: solidColliders.length, visible: [...entries.values()].filter(e => e.shown).length, instances: [...models.values()].reduce((n, m) => n + (m.batch?.listed ?? (m.prims[0] ? m.prims[0].mesh.count + m.prims[0].levels.reduce((k, l) => k + l.count, 0) : 0)), 0) };
     },
     dispose() {
       disposed = true; scene.remove(root); collisions?.replace('pois', []);
       for (const model of models.values()) model.atlas?.dispose();
+      scatterBatches?.dispose();
       for (const m of models.values()) { for (const prim of m.prims) { prim.mesh.dispose(); for (const l of prim.levels) l.dispose(); } if (m.scene) disposeTree(m.scene); for (const l of m.lods ?? []) for (const g of l.geometries) g.dispose(); }
       propDepth.dispose(); models.clear(); entries.clear();
     },

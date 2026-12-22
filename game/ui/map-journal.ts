@@ -9,6 +9,8 @@ export type MapFrame = Point & {
   items?: Record<string, MapItem>; searched?: readonly string[]; slip?: string;
   crew: readonly (Point & { down?: boolean; slot?: number })[];
   mark?: Point; dropped: readonly Point[];
+  /** Unopened tool cases seen from the lookout. */
+  seen?: readonly Point[];
 };
 
 /** A choice of escapes, personal discoveries and a list of repairs.
@@ -39,6 +41,10 @@ export function createMapJournal(container: HTMLElement, routes: RoutePicker, ch
   symbol('road', 'Road'); symbol('path', 'Path'); symbol('ford', 'Crossing');
   const searched = symbol('searched', 'Searched'), left = symbol('left', 'Gear left'), dropped = symbol('drop', 'Dropped');
   const crew = symbol('crew', 'Crew'), mark = symbol('mark', 'Signal'), help = symbol('aid', 'Help');
+  const seen = symbol('seen', 'Seen from the lookout');
+  // Said on the sheet's own key, so nobody has to be told the map takes a pin.
+  const touch = typeof matchMedia === 'function' && matchMedia('(pointer: coarse)').matches;
+  const pinned = symbol('pin', '');
   const zoom = button('zoom', 'Zoom to my position');
   bar.append(key, zoom); chart.append(frame, bar);
 
@@ -61,7 +67,8 @@ export function createMapJournal(container: HTMLElement, routes: RoutePicker, ch
   function write(el: HTMLElement, text = '') { if (text !== el.textContent) el.textContent = text; }
   function show(el: HTMLElement, visible: boolean) { if (el.hidden === visible) el.hidden = !visible; }
   let previous: readonly ProgressRow[] = [];
-  function update(data: MapFrame, hasRings: boolean) {
+  function update(data: MapFrame, hasRings: boolean, hasPin = false) {
+    write(pinned, hasPin ? 'Your pin' : touch ? 'Tap to pin' : 'Click to pin');
     const selected = routes.current(), plan = selected && ESCAPE_PLANS[selected], steps = data.checks;
     write(heading, plan ? 'Escape plan' : 'Choose your escape');
     write(title, plan?.title);
@@ -70,7 +77,7 @@ export function createMapJournal(container: HTMLElement, routes: RoutePicker, ch
     show(slip, !!data.slip); write(clue, data.slip);
     write(day, data.day); write(clock, data.clock);
     show(searched, !!data.searched?.length);
-    show(left, hasRings); show(dropped, !!data.dropped.length);
+    show(left, hasRings); show(dropped, !!data.dropped.length); show(seen, !!data.seen?.length);
     show(crew, data.crew.some(p => !p.down)); show(mark, !!data.mark); show(help, data.crew.some(p => !!p.down));
     if (steps.length !== previous.length || steps.some((r, i) => r.label !== previous[i].label || r.state !== previous[i].state || r.done !== previous[i].done)) {
       previous = steps;

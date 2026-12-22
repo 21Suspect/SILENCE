@@ -16,6 +16,11 @@ import { ROAD } from './road-profile';
 import { roadGap, roadBeside, roadFrameAt, roadArc, roadUAtArc, faceRoadYaw } from './road-geometry';
 import { WORLD_V2 } from './world-flags';
 import { takeLayout, type LayoutPacket } from './layout-transfer';
+import { placeHides, hideSite, type HideSite } from './hide-sites';
+import { placeWayside } from './wayside-sites';
+import { skiffSpot } from './coastal-geography';
+import { cabinBikeBay } from '../player/bicycle';
+import { caseSite } from '../run/field-cases';
 
 export type PoiPad = { radius: number; falloff: number; rise?: number; fixed?: boolean; level?: number };
 export type PoiFootprint = { cx: number; cz: number; hx: number; hz: number };
@@ -967,6 +972,8 @@ if (WORLD_V2 && !shared) {
   }
 }
 
+/** The hides scatter() sited, whether or not their models are built yet. */
+let hidden: PoiPlacement[] = [];
 function scatter(): PoiPlacement[] {
   const out: PoiPlacement[] = [];
   const clearOfPlaces = (x: number, z: number, margin: number) => !POI_PLACEMENTS.some(p => p.pad && Math.hypot(p.x - x, p.z - z) < p.pad.radius + margin);
@@ -1318,10 +1325,45 @@ function scatter(): PoiPlacement[] {
   for (const s of out) if (s.asset === 'deerstand') levelled.push({ x: s.x, z: s.z, radius: 1.6, falloff: 3 });
   // Keep scattered props above the shoreline, including the margins of their
   // physical footprint. Small gravel at the river is deliberately exempt.
-  return out.filter(p => dryLand(p.x,p.z,p.id.startsWith('riprap-')?0:2) && landSlope(p.x,p.z,2)<.85);
+  const kept = out.filter(p => dryLand(p.x,p.z,p.id.startsWith('riprap-')?0:2) && landSlope(p.x,p.z,2)<.85);
+  if (!WORLD_V2) return kept;
+  const { reserved, skiff } = keepClear();
+  // Then the sites that give the emptiest stretches of trail something to come upon, clear of all of it.
+  const catalog = worldAssets as Record<string, { radius?: number }>;
+  const main: [number, number][] = [];
+  for (let z = MAIN_TRAIL_BOUNDS.south; z <= MAIN_TRAIL_BOUNDS.north; z += 6) main.push([pathX(z), z]);
+  const wayside = placeWayside({ pois: POI_PLACEMENTS, scatter: kept, paths: [...TRAIL_LINES, main], height: landform, dry: dryLand,
+    offRoad, offRiver, shore: coastDistance, reserved, radiusOf: asset => catalog[asset]?.radius ?? 1 });
+  kept.push(...wayside.placements); levelled.push(...wayside.pads);
+  // Hides last, so nothing else moves. pois draws the built ones; the others stand in (render/props/hides.ts).
+  const hides = siteHides(kept, reserved, skiff);
+  hidden = hides.placements; levelled.push(...hides.pads);
+  return kept.concat(hides.placements.filter(p => Object.hasOwn(worldAssets, p.asset)));
+}
+
+/** Ground nothing scattered may take: ways in, parking, cases, the boat, where the run begins. */
+function keepClear() {
+  const at = (p: { x: number; z: number; yaw: number }, lx: number, lz: number, r: number) => { const [x, z] = placeLocal(p, lx, lz); return { x, z, r }; };
+  const cabin = poi('cabin'), hut = poi('relay-hut'), mine = poi('mine'), pad = poi('landing-pad'), pump = poi('pumphouse'), camp = poi('hunter-camp');
+  const [ex, ez] = entranceOf(pad.id), skiff = skiffSpot([pathX(MAIN_TRAIL_BOUNDS.south), MAIN_TRAIL_BOUNDS.south], pump);
+  const reserved = [0, 1, 2, 3].map(slot => at(cabin, ...cabinBikeBay(slot), .9));
+  reserved.push(at(cabin, ...SITE_OFFSETS.cabinBoard, 2), at(pad, ...SITE_OFFSETS.generator, 2), at(pad, ...SITE_OFFSETS.padCrate, 1.2),
+    at(hut, -3.5, .6, 1.2), at(pump, 1.8, 3.42, 1.2), at(mine, 0, -5.38, 2),
+    { x: ex, z: ez, r: 8 }, { x: camp.x, z: camp.z, r: 8 }, { x: mine.x, z: mine.z, r: 20 }, { x: skiff.x, z: skiff.z, r: 7 },
+    { x: SPAWN.x, z: SPAWN.z, r: 4 });
+  for (const p of POI_PLACEMENTS) { const spot = caseSite(p); if (spot) reserved.push({ x: spot.x, z: spot.z, r: 1.5 }); }
+  return { reserved, skiff };
+}
+
+function siteHides(scattered: readonly PoiPlacement[], reserved: { x: number; z: number; r: number }[], skiff: { x: number; z: number }) {
+  return placeHides({ seed: WORLD_SEED, pois: POI_PLACEMENTS, scatter: scattered, trails: TRAIL_LINES, mainX: pathX, main: MAIN_TRAIL_BOUNDS,
+    height: landform, dry: dryLand, offRoad, offRiver, reserved, skiff });
 }
 
 export const SCATTER_PLACEMENTS: PoiPlacement[] = shared?.scatter ?? scatter();
+/** Every hide on the island (game/sim/player/hide.ts), sited with the scatter; workers receive them in layoutPacket. */
+export const HIDE_PLACEMENTS: PoiPlacement[] = shared?.hides ?? hidden;
+export const HIDE_SITES: readonly HideSite[] = HIDE_PLACEMENTS.flatMap(p => hideSite(p) ?? []);
 
 // Broken rock flanks the blasted face. The ledges are anchored to the level
 // of the fixed mine pad. Loose fragments seat on the sloping bank individually.
@@ -1415,7 +1457,7 @@ if (!shared) fitFootpaths();
 /** Send the finished pads too. Scatter levels the ground at benches, stands and other small props. */
 export function layoutPacket(): LayoutPacket {
   return { seed: WORLD_SEED, places: POI_PLACEMENTS, ground: GROUND_PADS, pad: LANDING_PAD, routes: ROUTED,
-    fords: FORDS, hole: PATH_HOLE, failed: ONWARD_FAILED_AT, scatter: SCATTER_PLACEMENTS };
+    fords: FORDS, hole: PATH_HOLE, failed: ONWARD_FAILED_AT, scatter: SCATTER_PLACEMENTS, hides: HIDE_PLACEMENTS };
 }
 
 // ---- the supply cache and landing site ----

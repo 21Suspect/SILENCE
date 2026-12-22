@@ -211,6 +211,8 @@ export function createSkyLut(renderer: THREE.WebGLRenderer, smooth: () => boolea
       renderer.setRenderTarget(target); renderer.render(scene, camera); renderer.setRenderTarget(previous);
       info.calls = calls; info.triangles = triangles;
     },
+    /** The table's picture is gone (a lost context): draw it again at the next update. */
+    invalidate() { last.x = Infinity; },
     dispose() { target.dispose(); material.dispose(); quad.geometry.dispose(); },
   };
 }

@@ -1,7 +1,8 @@
-"""Outcrops and the hillside the mine is cut into, sculpted as signed distance fields.
+"""Outcrops and the hillsides the mine and the road tunnel are cut into, sculpted as signed distance fields (rockkit.py).
 
-Rock forms from dipping strata and vertical joints, not from noise alone: a low mesh
-carries the silhouette and a normal map baked from the full-resolution surface carries the rest.
+The massing (a few tilted blocks of the hill, sheared by fracture planes) sets each rock's footprint, which the colliders
+follow; rockkit.fracture then breaks it into beds and jointed blocks. The game lays the island's own crag scan on them from
+three axes (prop-rock.ts), so a rock and the mountain behind it are one stone.
 """
 import math
 import os
@@ -12,7 +13,7 @@ import numpy as np
 sys.path.insert(0, os.path.join(os.path.dirname(__file__), "../creature-v2"))
 import sdf  # noqa: E402
 
-import kit  # noqa: E402
+import rockkit  # noqa: E402
 
 
 def _rotated_box(c, half, yaw, tilt, radius):
@@ -41,100 +42,38 @@ def cleave(field, seed, centre, radius, count=26, depth=(.72, 1.02)):
         n[1] = abs(n[1]) * .7 - .08    # mostly side and upper faces; slight undercuts allowed
         n /= np.linalg.norm(n)
         off = rng.uniform(*depth) * radius * np.array((1.0, .72, 1.0)).dot(np.abs(n))
-        plane = (x - cx) * n[0] + (y - cy) * n[1] + (z - cz) * n[2] - off
+        n = [float(v) for v in n]
+        plane = (x - cx) * n[0] + (y - cy) * n[1] + (z - cz) * n[2] - float(off)
         # Each fracture only reaches so far, so the body is not one convex gem.
         keep = rng.normal(size=3)
-        keep /= np.linalg.norm(keep)
-        patch_ = sdf.smoothstep(radius * .55, radius * .95, np.abs((x - cx) * keep[0] + (y - cy) * keep[1] + (z - cz) * keep[2]) * rng.uniform(.6, 1.3))
-        field.d[:] = np.maximum(field.d, plane + patch_ * radius * 1.4)
+        keep = [float(v) for v in keep / np.linalg.norm(keep)]
+        patch_ = sdf.smoothstep(radius * .55, radius * .95, np.abs((x - cx) * keep[0] + (y - cy) * keep[1] + (z - cz) * keep[2]) * float(rng.uniform(.6, 1.3)))
+        np.maximum(field.d, plane + patch_ * radius * 1.4, out=field.d, casting="unsafe")
 
 
-def weather(field, seed, amp=1.0, band=1.3, dip=.28, azimuth=.7):
-    """Ledges along irregular beds, joints that end and offset, and a little roughness."""
-    nx, ny, nz = math.sin(dip) * math.cos(azimuth), math.cos(dip), math.sin(dip) * math.sin(azimuth)
-    s = seed * 17.3
-    rng = np.random.RandomState(seed + 91)
-    sets = []
-    for _ in range(3):
-        a_, t_ = rng.uniform(0, 3.14), rng.uniform(-.3, .3)
-        sets.append((math.cos(a_) * math.cos(t_), math.sin(t_), math.sin(a_) * math.cos(t_), rng.uniform(.55, 1.5), rng.uniform(0, 9)))
-
-    def fn(p):
-        x, y, z = p
-        warp = sdf.fbm(x * .12 + s, y * .14, z * .12 - s, 3) * 1.6
-        h_ = x * nx + y * ny + z * nz + warp * 1.4
-        bed = (h_ + np.sin(h_ * .9 + s) * .7 + np.sin(h_ * 2.3 - s) * .22) * .62
-        phase = bed - np.floor(bed)
-        ledge = sdf.smoothstep(.0, .1, phase) * (1 - sdf.smoothstep(.85, 1.0, phase))
-        strength = sdf.smoothstep(-.2, .3, sdf.fbm(x * .19 - s, y * .27 + s, z * .19, 2))
-        ledges = (.5 - ledge) * .2 * strength
-        cracks = 0.0
-        for jx, jy, jz, freq, ph in sets:
-            coord = (x * jx + y * jy + z * jz + warp * .55) * freq + ph
-            line = np.abs(coord - np.round(coord))
-            # A joint opens along only part of its length, then pinches shut.
-            extent = sdf.smoothstep(.0, .35, sdf.fbm(x * .3 + ph, y * .3, z * .3 - ph, 2))
-            cracks = cracks + (1 - sdf.smoothstep(.0, .035, line)) * .2 * extent
-        broad = sdf.fbm(x * .3 + s, y * .36, z * .3 - s, 2) * .32
-        fine = sdf.fbm(x * 1.7, y * 2.0, z * 1.7, 3) * .05
-        return (broad + fine + ledges + cracks) * amp
-    field.displace(fn, band)
+def surface_toward(field, origin, direction, height, start, stop=0.0):
+    """How far out from `origin` the body's face stands at `height`, looking back from `start` metres along `direction`."""
+    r = np.arange(start, stop, -.08)
+    p = np.array(origin, float) + np.outer(r, direction)
+    p[:, 1] = height
+    hit = np.nonzero(field.sample(field.d, p) < 0)[0]
+    return r[hit[0]] if len(hit) else None
 
 
-def talus(field, rng, centre, r0, r1, count, s0=.14, s1=.5, band=None):
-    """Angular fallen pieces at the foot, sharp-cornered, never pebbles of toothpaste."""
-    for i in range(count):
-        a = rng.uniform(0, 6.28)
-        r = rng.uniform(r0, r1)
-        s = rng.uniform(s0, s1)
-        c = (centre[0] + math.cos(a) * r, s * .3, centre[2] + math.sin(a) * r)
-        fn, bounds = _rotated_box(c, (s * rng.uniform(.8, 1.3), s * rng.uniform(.55, .9), s * rng.uniform(.8, 1.3)), rng.uniform(0, 3.14), rng.uniform(-.4, .4), s * .08)
-        field.union(fn, bounds, k=.03)
-
-
-def close(field):
-    d = field.d
-    d[0, :, :] = d[-1, :, :] = d[:, 0, :] = d[:, -1, :] = d[:, :, 0] = d[:, :, -1] = .3
-
-
-def largest(verts, quads):
-    """Keeps only the main body: stray fragments of surface are not rocks."""
-    parent = np.arange(len(verts))
-
-    def find(a):
-        while parent[a] != a:
-            parent[a] = parent[parent[a]]
-            a = parent[a]
-        return a
-    for q in quads:
-        root = find(q[0])
-        for i in q[1:]:
-            parent[find(i)] = root
-    roots = np.array([find(i) for i in range(len(verts))])
-    used = roots[quads[:, 0]]
-    values, counts = np.unique(used, return_counts=True)
-    keep = values[counts.argmax()]
-    q = quads[used == keep]
-    idx, inverse = np.unique(q, return_inverse=True)
-    return verts[idx], inverse.reshape(q.shape)
-
-
-def meshes(f, step):
-    close(f)
-    hv, hq = largest(*sdf.surface_nets(f.d, f.lo, f.h))
-    hv = sdf.relax(hv, hq, 1, .5)
-    low = f.d[::step, ::step, ::step].copy()
-    low[0, :, :] = low[-1, :, :] = low[:, 0, :] = low[:, -1, :] = low[:, :, 0] = low[:, :, -1] = .3
-    lv, lq = largest(*sdf.surface_nets(low, f.lo, f.h * step))
-    lv = sdf.relax(lv, lq, 3, .55)
-    return hv, hq, lv, lq
+def fallen(field, rng, at, size, chips=3):
+    """A fallen block half sunk at `at` (x, z), with smaller breakage round it."""
+    x, z = at
+    rockkit.angular_block(field, (x, size * .2, z), (size * rng.uniform(.75, 1.25), size * rng.uniform(.42, .72), size * rng.uniform(.65, 1.1)), rng)
+    for _ in range(chips):
+        a, r, s = rng.uniform(0, 6.28), size * rng.uniform(1.0, 1.9), size * rng.uniform(.18, .42)
+        rockkit.angular_block(field, (x + math.cos(a) * r, s * .22, z + math.sin(a) * r), (s, s * rng.uniform(.5, .8), s * rng.uniform(.7, 1.2)), rng)
 
 
 def outcrop(name, seed):
     rng = np.random.RandomState(seed)
     size = rng.uniform(3.6, 5.6)
-    h = .06
-    f = sdf.Field((-size * 1.7 - 2, -1.3, -size * 1.7 - 2), (size * 1.7 + 2, size * 1.15 + 2, size * 1.7 + 2), h)
+    h = .055
+    f = sdf.Field((-size * 1.7 - 2, -1.3, -size * 1.7 - 2), (size * 1.7 + 2, size * 1.15 + 1.6, size * 1.7 + 2), h)
     n = 2 + seed % 3
     for i in range(n):
         a = i / n * 6.28 + rng.uniform(-.8, .8)
@@ -144,18 +83,41 @@ def outcrop(name, seed):
         fn, bounds = _rotated_box(c, half, rng.uniform(0, 3.14), rng.uniform(-.3, .3), .25)
         f.union(fn, bounds, k=.5)
     cleave(f, seed, (0, size * .1, 0), size * 1.15)
-    weather(f, seed, dip=rng.uniform(.12, .42), azimuth=rng.uniform(0, 6), band=1.0)
-    talus(f, rng, (0, 0, 0), size * .95, size * 1.45, 9, .34, .72)
-    f.d[:, :int(1.0 / h), :] = np.minimum(f.d[:, :int(1.0 / h), :], .3)
-    hv, hq, lv, lq = meshes(f, 5)
+    rockkit.fracture(f, seed, dip=rng.uniform(.14, .34), azimuth=rng.uniform(0, 6), bed=(.5, 1.25), joint1=(.8, 2.1), step=.22)
+    # Fallen blocks against the foot, where the face stands.
+    spill = np.random.RandomState(seed + 7)
+    for i in range(9):
+        a = i / 9 * 6.28 + spill.uniform(-.3, .3)
+        d = (math.cos(a), 0, math.sin(a))
+        face = surface_toward(f, (0, 0, 0), d, .25, size * 1.75)
+        if face is None:
+            continue
+        s = spill.uniform(.2, .62) * (1.5 if i % 4 == 0 else 1)
+        r = face + s * spill.uniform(.2, 1.1)
+        fallen(f, spill, (d[0] * r, d[2] * r), s, chips=spill.randint(1, 4))
+    # The buried skirt stays inside the footprint the game seats it by (pois.ts): on a steep bank nothing of it shows its underside.
+    low = f.region((-size * 3, -1.4, -size * 3), (size * 3, -.55, size * 3))
+    x, _, z = f.coords(low)
+    f.d[low] = np.maximum(f.d[low], np.sqrt(x * x + z * z) - float(size * .95 * .97))
+    rockkit.build(name, f, int(min(30000, max(21000, size * 5800))), "crag", seed)
     col = [dict(kind="capsule", ax=0, az=0, bx=0, bz=0, radius=size * .95, minY=-1, maxY=size * .9, tag="rock")]
-    return kit.build_rock(name, hv, hq, lv, lq, 2048, None, col, radius=size * 1.8)
+    return dict(url=f"/world/{name}.glb", radius=size * 1.8, colliders=col, hooks={})
+
+
+def _inside_dark(half_width, top, front, deep):
+    """Occlusion multiplier for a heading cut into the hill: daylight dies in the first metres behind the face."""
+    def fn(p):
+        x, y, z = p[:, 0], p[:, 1], p[:, 2]
+        inside = sdf.smoothstep(half_width + .4, half_width - .2, np.abs(x)) * sdf.smoothstep(top + .4, top - .2, y)
+        return 1 - .93 * inside * sdf.smoothstep(front, deep, z)
+    return fn
 
 
 def minerock():
     """Bedrock where the adit was driven; the hillside itself is terrain and buries everything behind."""
-    h = .085
+    h = .06
     f = sdf.Field((-12, -1.6, -14), (12, 10.1, 4), h)
+
     def face(p):
         """A blasted face across dipping beds. The rock at either side of the
         timbers is cut back further than the spurs on its flanks."""
@@ -175,7 +137,7 @@ def minerock():
         top += 3.85 * sdf.smoothstep(1.6, 9.95, -z) + .11 * x - .63 * joint
         top = np.maximum(4.1 + .21 * np.sin(.93 * x), top) - 4.5 * sdf.smoothstep(5.2, 10.4, np.abs(x))
         top = np.minimum(top, 8.86 + .24 * np.cos(strike * 1.53))
-        ridge = sdf.fbm(x * .64 + 3.1, y * .69, z * .65 - 1.7, 3) * .94
+        ridge = sdf.fbm(x * .5 + 3.1, y * .55, z * .5 - 1.7, 2) * .55
         return np.maximum(np.maximum(z - front + ridge, y - top + ridge * .7), -(z + 13.0)) * .72
     f.d[:] = np.minimum(f.d, np.asarray(face(f.coords(tuple(slice(0, n) for n in f.n))), f.d.dtype))
     # Interlocking beds carry the crown uphill. Their ends run deep into the
@@ -191,21 +153,34 @@ def minerock():
         ((5.94, 2.17, -.66), (1.91, 1.81, 2.76), -.16, .21),
     ):
         fn, bounds = _rotated_box(centre, half, yaw, dip, .14)
-        f.union(fn, bounds, k=.17)
+        f.union(fn, bounds, k=.55)
     cleave(f, 9, (0, 2.2, -5), 12.0, count=46, depth=(.8, 1.05))
     # Taper the projecting outer lip down into the talus.
     x, y, z = f.coords(tuple(slice(0, n) for n in f.n))
     f.d[:] = np.maximum(f.d, -x + .52 * y + .81 * z - 7.72)
-    weather(f, 9, 1.36, 1.2, dip=.22, azimuth=2.73)
+
+    def calm(p):
+        # Where a player walks up to the face beside the timbers the colliders keep them: less relief there.
+        x, y, z = p
+        return (1 - .45 * sdf.smoothstep(2.9, 2.0, y) * sdf.smoothstep(-1.2, .2, z) * sdf.smoothstep(6.4, 5.6, np.abs(x))).astype(np.float32)
+    rockkit.fracture(f, 9, dip=.2, azimuth=2.73, bed=(.55, 1.25), joint1=(.9, 2.2), joint2=(1.2, 3.0), step=.16, groove=.11, big=.3,
+                     terrace=.5, strength=calm)
+    # Fallen blocks at the foot of the spurs, clear of the tracks and the way past the cart.
+    spill = np.random.RandomState(31)
+    for x0, s in ((-8.6, .62), (-7.4, .34), (-6.1, .46), (-4.9, .27), (5.0, .3), (6.3, .55), (7.6, .38), (8.9, .66), (-9.9, .4)):
+        face_z = surface_toward(f, (x0, 0, 0), (0, 0, 1), .2, 3.9, -4)
+        if face_z is not None:
+            fallen(f, spill, (x0 + spill.uniform(-.2, .2), face_z + s * spill.uniform(.1, .5)), s, chips=2)
+
     # A squared heading with ragged rock around it; the timber set carries the opening.
     def bore(p):
         x, y, z = p
-        ragged = sdf.fbm(x * 1.4, y * 1.4, z * 1.4, 3) * .16 * sdf.smoothstep(-2.5, 1.5, z)
-        qx, qy, qz = np.abs(x) - 1.6, np.abs(y - 1.2) - 1.95, np.abs(z + 3.4) - 6.6
-        return np.maximum(np.maximum(qx, qy), qz) + ragged
-    f.subtract(bore, ((-2.6, -1.6, -10.5), (2.6, 3.8, 3.8)), k=.1)
+        ragged = sdf.fbm(x * 1.4, y * 1.4, z * 1.4, 3) * .16 * sdf.smoothstep(-2.5, 1.5, z) + rockkit.facets(*np.broadcast_arrays(x, y, z), .45, 3) * .07
+        qx, qy, qz = np.abs(x) - 1.62, np.abs(y - 1.2) - 1.97, np.abs(z + 3.4) - 6.6
+        return np.maximum(np.maximum(qx, qy), qz) + np.maximum(ragged, -.02)
+    f.subtract(bore, ((-2.6, -1.6, -10.5), (2.6, 3.8, 3.8)), k=.03)
     f.d[:, :int(1.3 / h), :] = np.minimum(f.d[:, :int(1.3 / h), :], .4)
-    hv, hq, lv, lq = meshes(f, 3)
+    rockkit.build("minerock", f, 56000, "crag", 9, darken=_inside_dark(1.75, 3.3, .9, -6.0))
     col = [
         dict(kind="box", x=-4.2, z=-5.4, halfX=2.6, halfZ=6.4, yaw=0, minY=-1, maxY=9, tag="rock"),
         dict(kind="box", x=4.2, z=-5.4, halfX=2.6, halfZ=6.4, yaw=0, minY=-1, maxY=9, tag="rock"),
@@ -216,17 +191,14 @@ def minerock():
         dict(kind="capsule", ax=-3.2, az=.09, bx=-5.15, bz=1.04, radius=1.14, minY=-1, maxY=4.7, tag="rock"),
         dict(kind="capsule", ax=3.18, az=.1, bx=5.16, bz=1.21, radius=1.24, minY=-1, maxY=4.7, tag="rock"),
     ]
-    kit.DEPTH_DARK = (-1.0, -6.5)
-    try:
-        return kit.build_rock("minerock", hv, hq, lv, lq, 2048, None, col, radius=13)
-    finally:
-        kit.DEPTH_DARK = None
+    return dict(url="/world/minerock.glb", radius=13, colliders=col, hooks={})
 
 
 def tunnelrock():
     """The rock the road tunnel is driven into: a face behind and above the portal, its flanks dying into the hillside."""
-    h = .1
+    h = .07
     f = sdf.Field((-14.5, -1.6, -14), (14.5, 12.0, 5.5), h)
+
     def face(p):
         x, y, z = p
         ax = np.abs(x)
@@ -237,21 +209,33 @@ def tunnelrock():
         return np.maximum(np.maximum(z - front + ridge, y - top + ridge * .55), -(z + 13.0)) * .72
     f.d[:] = np.minimum(f.d, np.asarray(face(f.coords(tuple(slice(0, n) for n in f.n))), f.d.dtype))
     cleave(f, 17, (0, 4.5, -5), 14.0, count=56, depth=(.8, 1.05))
-    weather(f, 17, 1.0, 1.2, dip=.3, azimuth=.9)
+    rockkit.fracture(f, 17, dip=.3, azimuth=.9, bed=(.55, 1.4), joint1=(.9, 2.4), joint2=(1.3, 3.2), step=.22, groove=.13, chips=.1, band=1.1)
+    # Blocks that have come down off the flanks.
+    spill = np.random.RandomState(43)
+    for x0, s in ((-11.6, .7), (-10.6, .4), (11.2, .62), (12.1, .36), (-12.6, .5), (10.2, .3)):
+        face_z = surface_toward(f, (x0, 0, 0), (0, 0, 1), .2, 5.4, -8)
+        if face_z is not None:
+            fallen(f, spill, (x0, face_z + s * .4), s, chips=2)
+
     # The bore. The concrete lining stands inside it, so it only has to be bigger than the lining and smaller than the headwall.
     def bore(p):
         x, y, z = p
         return np.maximum(np.maximum(np.abs(x) - 3.45, np.abs(y - 2.3) - 4.05), np.abs(z + 4.4) - 5.7)
     f.subtract(bore, ((-4.2, -1.6, -10.6), (4.2, 6.9, 1.8)), k=.1)
     f.d[:, :int(1.3 / h), :] = np.minimum(f.d[:, :int(1.3 / h), :], .4)
-    hv, hq, lv, lq = meshes(f, 3)
+
+    def knob(p):
+        x, y, z = p
+        return np.sqrt((x + 7.25) ** 2 + (y - 11.85) ** 2 + (z + 2.4) ** 2) - 1.05
+    f.subtract(knob, ((-8.6, 10.5, -3.8), (-5.9, 12.0, -1.0)), k=.15)     # a block left balanced on the skyline
+    rockkit.build("tunnelrock", f, 52000, "crag", 17, darken=_inside_dark(3.5, 6.3, -.4, -3.0))
     col = [
         dict(kind="box", x=-8.4, z=-6.8, halfX=4.9, halfZ=6.0, yaw=0, minY=-1, maxY=11, tag="rock"),
         dict(kind="box", x=8.4, z=-6.8, halfX=4.9, halfZ=6.0, yaw=0, minY=-1, maxY=11, tag="rock"),
         dict(kind="box", x=0, z=-11.6, halfX=3.5, halfZ=1.4, yaw=0, minY=-1, maxY=11, tag="rock"),
         dict(kind="box", x=0, z=-5.6, halfX=3.5, halfZ=4.6, yaw=0, minY=6.4, maxY=11, tag="rock"),
     ]
-    return kit.build_rock("tunnelrock", hv, hq, lv, lq, 4096, None, col, radius=18)
+    return dict(url="/world/tunnelrock.glb", radius=18, colliders=col, hooks={})
 
 
 def rock_builder(i, c):

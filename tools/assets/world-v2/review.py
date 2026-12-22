@@ -16,6 +16,9 @@ import numpy as np
 from mathutils import Vector
 from mathutils.bvhtree import BVHTree
 
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+import review_library  # noqa: E402
+
 ROOT = os.path.abspath(os.path.join(os.path.dirname(__file__), "../../.."))
 OUT = os.path.join(ROOT, "assets/world-v2/review")
 GLB = os.path.join(ROOT, "public/world")
@@ -27,7 +30,7 @@ FRAME = {"hut": 11.0, "fuse": .55, "stump_axe": 1.25, "cans": .6, "shovel": 1.0}
 # Game coordinates (x, y up, z). BODY: frame the views on this box instead of the whole bounds (a hut with 13 m of cable
 # is still a hut). CLOSE: where the sixth, close view stands and what it looks at.
 BODY = {"hut": ((0, 0, .3), 3.4, 3.2), "pole": ((0, 0, 0), 1.3, 10.0), "mast": ((0, 0, 0), 4.5, 37)}
-CLOSE = {"tunnel": ((1.5, 1.65, 13.0), (0, 2.6, 0)), "pumphouse": ((.55, 1.6, 3.6), (.45, 1.2, -.6)), "hut": ((1.3, 1.6, 6.4), (-.2, 1.35, 1.7)), "cabin": ((2.2, 1.65, 7.4), (.9, 1.5, 2.5)), "chapel": ((6.5, 1.65, 7.5), (2.5, 1.9, 2.0)),
+CLOSE = {"tunnel": ((-3.4, 1.65, 2.6), (-4.6, 1.2, 0)), "mine": ((-.2, 1.65, 2.7), (-1.45, 1.45, 1.0)), "pumphouse": ((.55, 1.6, 3.6), (.45, 1.2, -.6)), "hut": ((1.3, 1.6, 6.4), (-.2, 1.35, 1.7)), "cabin": ((2.2, 1.65, 7.4), (.9, 1.5, 2.5)), "chapel": ((6.5, 1.65, 7.5), (2.5, 1.9, 2.0)),
          "lookout": ((5.5, 1.65, 6.5), (0, 2.2, 0)), "mast": ((6, 1.65, 7), (0, 2.5, 0)), "pole": ((1.8, 1.65, 2.6), (0, 1.5, 0)),
          "logstack": ((-1.5, 1.65, 12.5), (-3.5, 1.4, 6.5)), "camp": ((1.5, 1.6, 4.2), (-.5, .5, -.4)), "roadbridge": ((-17, -1.2, 14), (-6, -2.2, 0))}
 names = argv or sorted(f[:-4] for f in os.listdir(GLB) if f.endswith(".glb") and f[:-4] not in ("minerock", "tunnelrock"))
@@ -38,10 +41,16 @@ def setup():
     scene = bpy.context.scene
     scene.render.engine = "CYCLES"
     p = bpy.context.preferences.addons["cycles"].preferences
-    p.compute_device_type = "METAL"
-    p.get_devices()
-    for d in p.devices:
-        d.use = d.type == "METAL"
+    for kind in ("METAL", "OPTIX", "CUDA"):     # a Mac, or an NVIDIA card on Windows
+        try:
+            p.compute_device_type = kind
+        except TypeError:
+            continue
+        p.get_devices()
+        if any(d.type == kind for d in p.devices):
+            for d in p.devices:
+                d.use = d.type == kind
+            break
     scene.cycles.device = "GPU"
     scene.cycles.samples = 48
     scene.cycles.use_denoising = False
@@ -225,10 +234,12 @@ for name in names:
     for o in list(bpy.data.objects):
         bpy.data.objects.remove(o)
     bpy.ops.import_scene.gltf(filepath=os.path.join(GLB, name + ".glb"))
-    obj = [o for o in bpy.context.scene.objects if o.type == "MESH"][0]
+    # The biggest mesh frames the views (a prop's window glass is a mesh of its own).
+    obj = max((o for o in bpy.context.scene.objects if o.type == "MESH"), key=lambda o: len(o.data.vertices))
     for extra in COMPANIONS.get(name, []):
         bpy.ops.import_scene.gltf(filepath=os.path.join(GLB, extra + ".glb"))
     bpy.context.view_layer.update()
+    review_library.dress()      # tiled props carry no colour of their own: hang the shared maps on them, as the game does
     report = audit(obj)
     report.update(render(obj, name))
     obj.data.calc_loop_triangles()

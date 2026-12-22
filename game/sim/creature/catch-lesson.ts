@@ -10,6 +10,8 @@ export function catchLesson(cause?: string): string {
     case 'bell': case 'rescue-bell': return 'It followed the bell.';
     case 'door': return 'It heard the door.';
     case 'ladder': return 'It heard the ladder.';
+    case 'hide': return 'It heard you climb in.';
+    case 'creak': return 'It heard you move inside. Look slowly.';
     case 'flashlight': return 'It heard the switch.';
     case 'latch': return 'It heard the latch.';
     case 'pickup': case 'drop': case 'bank': return 'It heard your gear.';

@@ -8,9 +8,12 @@ const geography={heightAt,exclusion:vegetationExclusion,biomeAt,riverX,riverPres
 test('natural solids have no intersections across cell borders, including river stones',()=>{
   const layout=createNaturalLayout(geography),cells=new Map();let rocks=0,river=0;
   for(let z=-4;z<=4;z++)for(let x=-4;x<=4;x++){const c=layout.cell(x,z);cells.set(`${x},${z}`,c);rocks+=c.rubble.length;river+=c.river.length;}
+  // One thing made of several parts may lean on itself (a log on its own root plate, the trunk that fell across it, the boulders
+  // of one family): its footprints share a group. Nothing else may touch, and no two trees even then.
+  const together=(a,b)=>a.group!==undefined&&a.group===b.group&&a.kind!=='trees'&&b.kind!=='trees';
   for(let z=-3;z<=3;z++)for(let x=-3;x<=3;x++){
     const c=cells.get(`${x},${z}`),near=[];for(let dz=-1;dz<=1;dz++)for(let dx=-1;dx<=1;dx++)near.push(...cells.get(`${x+dx},${z+dz}`).footprints);
-    for(const a of c.footprints)for(const b of near)if(a.id!==b.id)assert.equal(footprintsOverlap(a,b,.119),false,`${a.kind} ${a.id} intersects ${b.kind} ${b.id}`);
+    for(const a of c.footprints)for(const b of near)if(a.id!==b.id&&!together(a,b))assert.equal(footprintsOverlap(a,b,.119),false,`${a.kind} ${a.id} intersects ${b.kind} ${b.id}`);
   }
   assert.ok(rocks>40,'rock variety must remain visible');assert.ok(rocks<81*8*.8,'minimum spacing must thin the reduced candidates');assert.ok(river>30);
   for(let i=0;i<13;i++){

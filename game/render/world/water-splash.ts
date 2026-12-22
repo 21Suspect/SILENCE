@@ -25,7 +25,9 @@ export function createWaterSplash(scene: THREE.Scene, surfaceAt: (x: number, z: 
   geometry.setAttribute('aMeta', new THREE.InstancedBufferAttribute(meta, 2).setUsage(THREE.DynamicDrawUsage));
   geometry.instanceCount = COUNT;
   const material = new THREE.ShaderMaterial({
-    transparent: true, depthWrite: false, side: THREE.DoubleSide,
+    // Every drop faces the eye the same way round, so one pass draws them all; in two, three.js set needsUpdate and looked the
+    // program up twice a frame.
+    transparent: true, depthWrite: false, side: THREE.DoubleSide, forceSinglePass: true,
     uniforms: { uTint: { value: new THREE.Color(.72, .78, .76) }, uViewHeight: { value: 900 }, uStreak: { value: STREAK } },
     vertexShader: `
       attribute vec2 corner;attribute vec3 aPos,aVel;attribute vec2 aMeta;

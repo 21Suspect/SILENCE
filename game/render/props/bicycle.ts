@@ -2,6 +2,7 @@ import * as THREE from 'three';
 import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js';
 import worldAssets from '../../data/world-assets.json';
 import { dressProp } from './prop-materials';
+import { splitSeeThrough } from '../gpu/see-through';
 import { wheelTurn, crankTurn, steerAngle, leanFor, ease, angleDelta, frameOnGround } from './bicycle-math';
 
 /**
@@ -77,6 +78,7 @@ export function createBicycleView(o: BicycleViewOptions) {
   const fetchModel = (asset: string) => (o.load ? o.load(defs[asset].url) : loader!.loadAsync(defs[asset].url)).then(async g => {
     await dressProp(g.scene).catch(() => undefined);
     g.scene.traverse(x => { if (x instanceof THREE.Mesh) { x.castShadow = true; x.receiveShadow = true; } });
+    splitSeeThrough(g.scene);
     owned.push(g.scene);
     return g.scene;
   });

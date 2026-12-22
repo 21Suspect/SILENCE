@@ -12,6 +12,9 @@ Third-party content retains its own license; the MIT license does not replace it
   Fourteen prop atlases include baked derivatives of the additional scans.
 - Original creature and sky provenance: `public/creature/attribution.json` and
   `public/sky/attribution.json`.
+- The moon's face (`public/sky/moon.webp`) is not an original sky asset: it is baked from
+  NASA's CGI Moon Kit (credit: NASA's Scientific Visualization Studio, from Lunar
+  Reconnaissance Orbiter camera data). Source and checksum are in `public/sky/attribution.json`.
 - npm dependencies retain the licenses distributed in their respective packages.
 - The compact models use meshoptimizer by Arseny Kapoulkine. The build uses
   the meshoptimizer encoder and the browser loads the WebAssembly decoder

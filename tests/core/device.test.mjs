@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { classifyDevice, describeDevice, presetAA } from '../../game/core/device.ts';
+import { classifyDevice, describeDevice, deviceAA } from '../../game/core/device.ts';
 
 const WIN_UA = 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/157.0.0.0 Safari/537.36';
 const MAC_UA = 'Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/157.0.0.0 Safari/537.36';
@@ -40,10 +40,19 @@ test('phones, tablets, software rendering and a hidden renderer string fall back
   assert.equal(classifyDevice({ renderer: 'Mali-G78', userAgent: 'Mozilla/5.0 (Linux; Android 14)', devicePixelRatio: 3 }).os, 'android');
 });
 
-test('Apple Metal presets keep FXAA and other devices retain their existing sample counts', () => {
+test('Apple Metal presets keep FXAA and other devices retain their sample counts', () => {
   const mac = classifyDevice({ renderer: M5, userAgent: MAC_UA });
   const pc = classifyDevice({ renderer: RTX, userAgent: WIN_UA });
-  const samples = device => ['low','medium','high'].map(level => presetAA(device, level));
-  assert.deepEqual(samples(mac), [1,1,1]);
-  assert.deepEqual(samples(pc), [1,2,4]);
+  assert.deepEqual([0, 1, 2, 4].map(aa => deviceAA(mac, aa)), [0, 1, 1, 1]);
+  assert.deepEqual([0, 1, 2, 4].map(aa => deviceAA(pc, aa)), [0, 1, 2, 4]);
+});
+
+test('Intel Arc is a card only by its model, and AMD\'s numbered integrated parts are not cards', () => {
+  const discrete = (vendor, name) => classifyDevice({ renderer: `ANGLE (${vendor}, ${name} Direct3D11 vs_5_0 ps_5_0, D3D11)`, userAgent: WIN_UA, devicePixelRatio: 1 }).discrete;
+  for (const name of ['Intel(R) Arc(TM) B390 GPU (0x0000B080)', 'Intel(R) Arc(TM) 140V GPU (16GB) (0x000064A0)', 'Intel(R) Arc(TM) 130T GPU (16GB)', 'Intel(R) Arc(TM) Graphics (0x00007D55)']) assert.equal(discrete('Intel', name), false, name);
+  for (const name of ['Intel(R) Arc(TM) A310 Graphics', 'Intel(R) Arc(TM) A370M Graphics', 'Intel(R) Arc(TM) A580 Graphics', 'Intel(R) Arc(TM) B580 Graphics', 'Intel(R) Arc(TM) Pro B60 Graphics']) assert.equal(discrete('Intel', name), true, name);
+  for (const name of ['AMD Radeon(TM) 890M Graphics (0x0000150E)', 'AMD Radeon(TM) 880M Graphics', 'AMD Radeon 780M Graphics (0x000015BF)', 'AMD Radeon(TM) 8060S Graphics', 'AMD Radeon(TM) 8050S Graphics', 'AMD Radeon(TM) Vega 8 Graphics', 'AMD Radeon RX Vega 10 Graphics', 'AMD Radeon(TM) R5 Graphics']) assert.equal(discrete('AMD', name), false, name);
+  for (const name of ['AMD Radeon RX 6800M', 'AMD Radeon RX 580 Series', 'AMD Radeon RX Vega 64', 'AMD Radeon Pro 5500M']) assert.equal(discrete('AMD', name), true, name);
+  // "Corporation" holds "ati": it is not AMD's old name.
+  assert.equal(classifyDevice({ renderer: 'ANGLE (Intel Corporation, Intel(R) Graphics, OpenGL 4.6)', userAgent: WIN_UA, devicePixelRatio: 1 }).vendor, 'intel');
 });

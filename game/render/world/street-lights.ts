@@ -1,4 +1,5 @@
 import { LIGHT_TUNING } from '../../core/light-tuning';
+import { litInEveryPass } from './pass-lights';
 import * as THREE from 'three';
 import type { Pois } from '../props/pois';
 
@@ -156,7 +157,7 @@ export function createStreetLights(o: StreetLightOptions) {
       target.position.y = -1;
       // Also on the water's far reflection layer, so the reflected land is built for the same lights as the main view (no new
       // shader to compile the first time a lake comes into view).
-      light.layers.enable(3);
+      litInEveryPass(light);
       group.add(light, target); slots.push({ light, target, level: 0 });
     }
   }

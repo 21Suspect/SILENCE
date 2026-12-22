@@ -28,6 +28,7 @@ export function createBodyCam(scene: THREE.Scene, floor: Floor) {
     const rig=hikerModel(slot,hands);
     rig.pack(false);rig.head.visible=false;
     if(rig.torso.material instanceof THREE.MeshStandardMaterial)patchHandSpill(scene,rig.torso.material,'glove');
+    rig.onDressed(material=>patchHandSpill(scene,material,'glove'));
     root.add(rig.root);
     rig.torso.add(left.mesh,right.mesh);
     const limbs=rig.sides.map(side=>{

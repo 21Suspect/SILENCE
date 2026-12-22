@@ -4,6 +4,8 @@ import type { FarShadow } from '../world/far-shadow';
 import type { createCollisionWorld } from '../../sim/world/collision';
 import type { createFlashlight } from './flashlight';
 import { createPois } from './pois';
+import { createSignposts } from './signposts';
+import { islandSignposts } from '../../sim/world/signposts';
 import { createDoors } from './doors';
 import { doorTestPlacements } from '../../dev/door-test';
 import { createInteraction } from './interaction';
@@ -23,6 +25,7 @@ import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js';
 import { placeParts, partsToItems } from '../../sim/run/parts';
 import { salvage } from '../../sim/run/salvage';
 import { createEscapeStations } from './escape-stations';
+import { createPlaceJobs } from './jobs-runtime';
 import { SKIFF } from '../../sim/world/field-sites';
 import { WORLD_SEED } from '../../sim/world/world-flags';
 import { boardLines } from '../../sim/objectives/objective-text';
@@ -86,7 +89,9 @@ export type WorldV2Options = {
    */
   /** A pull of the relay generator's cord, caught or not, from where the cord is: the engine plays the sound (audio.generatorPull). */
   onGeneratorPull?: (at: { x: number; y: number; z: number }, caught: boolean, pull: number) => void;
-  onMachine?: (id: string, at: { x: number; y: number; z: number } | undefined, kind: 'generator' | 'helicopter') => boolean | void;
+  onMachine?: (id: string, at: { x: number; y: number; z: number } | undefined, kind: 'generator' | 'helicopter' | 'siren') => boolean | void;
+  /** Where the Listener is abroad (the host knows; undefined while it sleeps): the lookout names its bearing at night. */
+  listener?: () => { x: number; z: number } | undefined;
 };
 export type WorldV2Frame = { dt: number; time: number; player: THREE.Vector3; darkness: number; active: boolean; simulate: boolean; work?: boolean; handsHidden?: boolean };
 
@@ -174,7 +179,11 @@ export function cabinWakePoint() {
 export function createWorldV2(o: WorldV2Options) {
   // The engine owns registration: colliders go in now, before any GLB has loaded, and again whenever the version moves.
   const doorTest = doorTestPlacements(o.heightAt); // dev only: `?door-test` adds a pump house to try the doors on
+  // Finger posts at the trail junctions stand in the place of their plain waymarks (signposts.ts); their posts are solid like those.
+  const signposts = createSignposts({ scene: o.scene, heightAt: o.heightAt, posts: islandSignposts(), farShadow: o.farShadow });
+  o.collisions.replace('signposts', signposts.colliders);
   const pois = createPois(o.scene, o.heightAt, undefined, { placements: [...POI_PLACEMENTS, ...runPlacements(), ...doorTest], farShadow: o.farShadow,
+    scatter: SCATTER_PLACEMENTS.filter(p => !signposts.replaced.has(p.id)),
     pixelAngle: () => 2 * Math.tan(THREE.MathUtils.degToRad(o.camera.fov) / 2) / Math.max(1, o.viewHeight()) });
   // Buildings and props shade the land past the sun's own map too: a cabin's or the bridge's shadow does not stop where that map
   // does. Something crossing its draw distance redraws the island's map, at most once a second (a depth pass of the island).
@@ -214,14 +223,20 @@ export function createWorldV2(o: WorldV2Options) {
   const layout = placeParts(POI_PLACEMENTS, { seed: WORLD_SEED, cacheId: CACHE_ID });
   const audio = createRunAudio();
   audio.onMachine(o.onMachine);
+  let completeJob = (action: ObjectiveAction) => action;
   const objectives = createObjectivesRuntime({ scene: o.scene, camera: o.camera, heightAt: o.heightAt, pois, interaction,
-    localPlayer: o.localPlayer, submit: o.submit, boat: SKIFF, crouch: o.crouch, firstAid: o.firstAid, waterAt: riverSurfaceAt,
+    localPlayer: o.localPlayer, submit: o.submit, complete: action => completeJob(action), boat: SKIFF, crouch: o.crouch, firstAid: o.firstAid, waterAt: riverSurfaceAt,
     newState: () => {
       const gear = partsToItems(layout);
       return initialState({ ...gear, ...salvage(POI_PLACEMENTS, WORLD_SEED, gear) });
     } });
   const stations = createEscapeStations(o.scene, pois, objectives, interaction, audio, o.heightAt);
   o.collisions.replace('stations', stations.solids);
+  // The chapel's bell, the water tower's siren and the lookout's fire finder (jobs-runtime.ts).
+  const jobs = createPlaceJobs({ scene: o.scene, heightAt: o.heightAt, pois, interaction, state: () => objectives.state, dispatch: objectives.dispatch,
+    setState: objectives.setState, me: objectives.localPlayer, noise: event => objectives.emit(event), onMachine: o.onMachine, audio: () => audio.output, listener: o.listener });
+  completeJob = jobs.complete;
+  o.collisions.replace('jobs', jobs.solids);
   const seats = new Map(pois.seats().map(q => [q.id, q]));
   // The cabin's room: pickups and the door leaf inside it take its dim sky and its lantern's light (prop-materials.ts).
   {
@@ -407,7 +422,7 @@ export function createWorldV2(o: WorldV2Options) {
     /** What the objective HUD reads: the objective state, and which player is "me" in it. */
     get objectiveState() { return objectives.state; },
     get touchdown() { return helicopter?.phase === 'landed'; },
-    objectives, doors, interaction, stations,
+    objectives, doors, interaction, stations, jobs,
     get boardOpen() { return boardPanel.isOpen; },
     closeBoard: boardPanel.close,
     get ended() { return ending.playing; },
@@ -457,7 +472,7 @@ export function createWorldV2(o: WorldV2Options) {
     /** Whether the bar lies across the cabin's door (the bed will not be slept in otherwise). */
     cabinDoorBarred: () => doors.isBarred('cabin'),
     /** A restarted night: every objective back where it began, nobody on a ladder. */
-    restart() { climber.release(); objectives.reset(); humIn = GENERATOR_HUM.every; doors.reset(); helicopter?.reset(); ending.reset(); boardPanel.close(); },
+    restart() { climber.release(); objectives.reset(); jobs.reset(); humIn = GENERATOR_HUM.every; doors.reset(); helicopter?.reset(); ending.reset(); boardPanel.close(); },
     /** Returns true when shadow casters changed. */
     update(f: WorldV2Frame) {
       player = f.player;
@@ -497,6 +512,7 @@ export function createWorldV2(o: WorldV2Options) {
       }
       interaction.update(f.active && !boardPanel.isOpen && !ending.playing, f.dt, !!f.work);
       if (objectives.update(f.time, f.handsHidden)) changed = true;
+      if (jobs.update(f.dt, o.camera.position, f.simulate)) changed = true;
       // Check the state so a friend's successful escape ends the run on this screen too.
       if (objectives.state.phase === 'escaped' && !ending.playing) {
         boardPanel.close(); o.onEscaped?.();
@@ -567,7 +583,7 @@ export function createWorldV2(o: WorldV2Options) {
         objectives.setState({ ...s, signalBy: objectives.localPlayer, phase: 'signalSent', helicopter: { status: 'inbound', arrives: s.clock + .05, until: null, calls: s.helicopter.calls + 1 } });
         helicopter?.force('sea');
       },
-      helicopter, landingPad, containers, boardPanel, runAudio: audio, stations,
+      helicopter, landingPad, containers, boardPanel, runAudio: audio, stations, jobs: jobs.debug,
       /** Teleport spots for the run's places: the pad, the board, the chest, the crates. */
       sites: () => ({ pad: padSeat ? { x: padSeat.placement.x, z: padSeat.placement.z } : undefined, board: boardAt, chest, relayCrate: sites.relay?.lid, padCrate: sites.pad?.lid }),
       pois, objectives, interaction, ambient, hook: pois.hook, climber, ladders: pois.ladders, doors, streetLights,
@@ -576,9 +592,11 @@ export function createWorldV2(o: WorldV2Options) {
     },
     dispose() {
       stations.dispose(); o.collisions.replace('stations', []);
+      jobs.dispose(); o.collisions.replace('jobs', []);
       disposedWorld = true; unregisterBoard?.(); boardPanel.dispose(); boardMaps.dispose(); containers.dispose(); landingPad?.dispose(); helicopter?.dispose(); ending.dispose(); audio.dispose(); if (chestObject) o.scene.remove(chestObject); o.collisions.replace('run-props', []);
       cabinDetails.dispose();
       touchAction.remove(); spray.dispose(); powerLines.dispose(); streetLights.dispose(); partGlint.dispose(); unregisterTorch(); unregisterBed?.(); unregisterLadders.forEach(u => u()); doors.dispose(); objectives.dispose(); ambient.dispose(); interaction.dispose(); o.farShadow?.removeCasterRoot(pois.root); pois.dispose(); o.collisions.replace('pois', []);
+      signposts.dispose(); o.collisions.replace('signposts', []);
     },
   };
 }

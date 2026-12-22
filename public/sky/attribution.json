@@ -43,5 +43,14 @@
   "procedural-clouds": {
     "method": "Original deterministic tiled multi-scale noise, advected in world space at 900 m. Shared cloud optical density occludes sun, moon, galactic haze and stellar points. No photographic clouds or AI sky variants are loaded.",
     "source": "game/render/world/sky.ts"
+  },
+  "moon.webp": {
+    "title": "The Moon, near side, as the night sky draws it",
+    "source": "NASA CGI Moon Kit, lroc_color_poles_1k.jpg, https://svs.gsfc.nasa.gov/4720",
+    "credit": "NASA's Scientific Visualization Studio; Lunar Reconnaissance Orbiter camera data",
+    "file": "assets/sky/moon/lroc_color_poles_1k.jpg (1024 x 512 equirectangular, sha256 31bb931ea6e304a9b49cce579f173f78f949a16e4692d567b2c2fa0b1928a9b1)",
+    "type": "512 x 512 WebP, grey linear albedo in sRGB coding",
+    "method": "Orthographic projection of the near side, contrast gently raised, limb colour run out past the disc for the mip levels. The disc, its edge and its place in the sky are the shader's (game/render/world/sun-moon.ts).",
+    "generator": "tools/assets/generate-moon.py"
   }
 }

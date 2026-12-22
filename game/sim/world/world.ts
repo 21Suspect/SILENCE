@@ -14,9 +14,10 @@ import { landform } from './world-landform';
 import { lairExclusion, lairGround } from './lair';
 import { mountainCrest } from './mountain-crest';
 import { WORLD_V2 } from './world-flags';
-import { broadWaterLevelAt, mouthRound, coastDistance, coastZ, lakeDistance, lakeOutline, LAKE_CENTER, beachWidth, coastalGLSL } from './coastal-geography';
+import { broadWaterLevelAt, mouthRound, coastDistance, coastZ, lakeDistance, lakeOutline, LAKE_CENTER, beachWidth, coastalGLSL, mountainFoot } from './coastal-geography';
+import { groveHeathAt } from './stands';
 import { ROAD } from './road-profile';
-import { ROAD_CROSSING, BRIDGE_HALF_SPAN, GROUND_PADS, POI_PLACEMENTS, ROAD_ENDS, SCATTER_PLACEMENTS, TRAIL_LINES, MAIN_TRAIL_BOUNDS, FORDS, placeLocal } from './world-layout';
+import { ROAD_CROSSING, BRIDGE_HALF_SPAN, GROUND_PADS, POI_PLACEMENTS, ROAD_ENDS, SCATTER_PLACEMENTS, HIDE_PLACEMENTS, TRAIL_LINES, MAIN_TRAIL_BOUNDS, FORDS, placeLocal } from './world-layout';
 import { caseSite } from '../run/field-cases';
 import { FITTINGS } from './field-sites';
 export { hash, smooth, noise, pathX, riverX, roadZ, channelOffset };
@@ -149,6 +150,8 @@ if(WORLD_V2){
   // The fragments at the foot of the mine use the same models as the large
   // outcrops. Their local clearings leave grass between the smaller stones.
   for(const s of SCATTER_PLACEMENTS)indexObstacle(s,s.clearing??OBSTACLE_RADIUS[s.asset]??1);
+  // A hide without its model yet is not in the scatter, but the woods keep off it all the same.
+  for(const h of HIDE_PLACEMENTS)indexObstacle(h,h.clearing!);
   for(const p of POI_PLACEMENTS){const spot=caseSite(p);if(spot)indexObstacle(spot,.51,true);}
   indexObstacle(FITTINGS.pump,.81,true);
 }
@@ -163,12 +166,16 @@ function exclusionV2(x:number,z:number){
   for(const o of obstacleCells.get(`${Math.floor(x/16)},${Math.floor(z/16)}`)??[]){const d=Math.hypot(x-o.x,z-o.z);if(d<o.r+.5)v=1;}
   return v;
 }
-export function vegetationExclusion(x:number,z:number){
+/** South of the mountains' foot and short of the side ranges the land never reaches 44 m (the forest floor tops out near 21 m,
+ * dunes and the lake's shore lower), so what only matters above that needs no landform(), which costs 4 us a call. */
+const belowMountains=(x:number,z:number)=>WORLD_V2&&z<=mountainFoot(x)-66&&Math.abs(x)<400;
+/** `beach` false leaves the sea's shore out: trees keep 18 m off the sand, but turf and heath grow right up to it (ecology.ts). */
+export function vegetationExclusion(x:number,z:number,beach=true){
   const presence=trailPresence(x,z);
   const base=Math.max((1-smooth(pathDistance(x,z),pathWidth(z)*.6,pathWidth(z)+.7))*presence,
     (1-smooth(WORLD_V2?mouthRound(channelShape(x,z),x,z):Math.abs(x-riverX(z)),4.1,6.8))*riverPresence(z),
     WORLD_V2?(1-smooth(roadDistance(x,z),ROAD.clearFrom,ROAD.clearTo))*smooth(toMouth(x,z)+ROAD.half,-2.5,.5):(1-smooth(Math.abs(z-roadZ(x)),1.25,2.65))*roadPresence(x,z));
-  return WORLD_V2?Math.max(base,lairExclusion(x,z),exclusionV2(x,z),1-smooth(lakeOutline(x,z),3,13),1-smooth(coastDistance(x,z),beachWidth(x,z),beachWidth(x,z)+18),smooth(landform(x,z),90,138)):base;
+  return WORLD_V2?Math.max(base,lairExclusion(x,z),exclusionV2(x,z),1-smooth(lakeOutline(x,z),3,13),beach?1-smooth(coastDistance(x,z),beachWidth(x,z),beachWidth(x,z)+18):0,belowMountains(x,z)?0:smooth(landform(x,z),90,138)):base;
 }
 /** The rendered ground: [worn earth 0..1, exposed rock 0..1]. */
 export function groundMasks(x:number,z:number):[number,number]{
@@ -293,10 +300,13 @@ function shapedGround(x:number,z:number,radius:number,road:number,path:number,de
 }
 
 export interface BiomeWeights {forest:number;grove:number;heath:number;alpine:number;}
+const woodShares:[number,number]=[0,0];
+/** Derived from the stands (stands.ts), so the ground, the plants, the sounds and the map agree with the trees: a grove is
+ * where oak or birch stand, heath where the heath is and, thinly, on the open pine ridges. */
 export function biomeAt(x:number,z:number):BiomeWeights {
-  const alpine=WORLD_V2?smooth(landform(x,z),44,100):smooth(Math.hypot(x,z),430,540);
-  const grove=smooth(noise(x*.005+15,z*.005-8)*.47+Math.exp(-((x+170)**2+(z-165)**2)/42000)*.69,.43,.79)*(1-alpine);
-  const heath=smooth(noise(x*.006-31,z*.006+11)*.25+Math.exp(-((x-265)**2+(z-200)**2)/22000)*.8+Math.exp(-((x+265)**2+(z+255)**2)/17000)*.65,.36,.75)*(1-alpine)*(1-grove);
+  const alpine=WORLD_V2?(belowMountains(x,z)?0:smooth(landform(x,z),44,100)):smooth(Math.hypot(x,z),430,540);
+  const [oaks,open]=groveHeathAt(x,z,woodShares);
+  const grove=oaks*(1-alpine),heath=Math.min(open,1-oaks)*(1-alpine);
   return {forest:Math.max(0,1-grove-heath-alpine),grove,heath,alpine};
 }
 

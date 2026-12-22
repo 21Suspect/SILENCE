@@ -1,4 +1,5 @@
 import * as THREE from 'three';
+import { packedShadow } from '../gpu/shadow-depth';
 
 /** The tallest thing that casts a shadow here, a full-grown tree, in metres. */
 const TALLEST = 33;
@@ -161,8 +162,9 @@ export function createStableSunShadow(sun: THREE.DirectionalLight, maxTextureSiz
   type Slot={direction:THREE.Vector3,anchor:THREE.Vector3,valid:boolean};
   const slots:Slot[]=[0,1].map(()=>({direction:new THREE.Vector3(),anchor:new THREE.Vector3(Infinity,Infinity,Infinity),valid:false}));
   let current=0,blending=false,weight=0,lastDraw=-Infinity,stillFor=0,lastAnimated=-Infinity;
-  /** What the fog and the ambient occlusion read: the texture, the map's own [0,1] matrix and where in the texture it lies. */
-  const info={map:null as THREE.Texture|null,matrix:new THREE.Matrix4(),offset:0};
+  /** What the fog and the shafts read: the texture, the map's own [0,1] matrix and where in the texture it lies. The ambient light divides by
+   *  the sun the ground was lit with, so it also reads the other map, for its share of the blend. */
+  const info={map:null as THREE.Texture|null,matrix:new THREE.Matrix4(),offset:0,otherMatrix:new THREE.Matrix4(),otherOffset:.5,otherShare:0};
   sun.userData.shadowSlot=info;
   const previous=new THREE.Vector3(),step=new THREE.Vector3(),ahead=new THREE.Vector3(),chord=new THREE.Vector3(),along=new THREE.Vector3();
   /** The turn of the sun (radians) between a map and the next one: a shadow's far end, at 12 m from what casts it, moves by one texel. */
@@ -226,7 +228,8 @@ export function createStableSunShadow(sun: THREE.DirectionalLight, maxTextureSiz
     // whichever map counts more.
     write(weight);
     const shown=weight<.5?current:1-current;
-    info.map=sun.shadow.map?.texture??null;info.matrix=slotShadow!.locals[shown];info.offset=shown*.5;
+    info.map=packedShadow(sun.shadow);info.matrix=slotShadow!.locals[shown];info.offset=shown*.5;
+    info.otherMatrix=slotShadow!.locals[1-shown];info.otherOffset=(1-shown)*.5;info.otherShare=weight<.5?weight:1-weight;
   };
   return {
     get size(){return size;},get texel(){return texel;},
@@ -243,7 +246,7 @@ export function createStableSunShadow(sun: THREE.DirectionalLight, maxTextureSiz
       if(slotShadow){
         // Back from the blended path (a dev switch), or the first call: one map, in slot 0, drawn where the light is.
         if(!slotShadow.follow||slots.some(s=>s.valid)){slotShadow.follow=true;slotShadow.slot=0;for(const s of slots)s.valid=false;drawn=false;blending=false;weight=0;current=0;write(0);}
-        info.map=sun.shadow.map?.texture??null;info.matrix=slotShadow.locals[0];info.offset=0;clearSlot=0;
+        info.map=packedShadow(sun.shadow);info.matrix=slotShadow.locals[0];info.offset=0;info.otherShare=0;clearSlot=0;
       }
       if(direction){
         // Follow the continuous solar direction every rendered frame; angular

@@ -217,3 +217,23 @@ test('stalled sends retain accepted events and door changes until delivery', () 
   a.game.tick(400,true);
   assert.equal(b.output.filter(e=>e.type==='picked-up').length,1);
 });
+
+test('a guest works a place job through the host, a late joiner hears of it, and the winding ratchet is bounded', () => {
+  const [a, b] = crew();
+  a.game.tick(0, true); b.game.tick(0, true);
+  a.dispatch({ type: 'time', hours: 21 });
+  b.game.submit({ type: 'ring-bell', from: { x: 0, z: 0 } });
+  assert.equal(a.state.jobs.ringer, guest);
+  a.game.tick(100, true);
+  assert.deepEqual(b.state, a.state);
+  assert.equal(b.output.filter(e => e.type === 'bell-rung').length, 1);
+  b.game.submit({ type: 'ring-bell' });
+  assert.equal(a.state.jobs.ringer, guest);
+  assert.equal(a.output.filter(e => e.type === 'bell-rung').length, 1, 'once a day');
+  b.game.sound({ x: 10, z: 1, source: 'siren-wind', loudness: 5, hiker: guest });
+  assert.equal(a.sounds.find(n => n.source === 'siren-wind').loudness, .45);
+  // A joiner's first snapshot carries the whole of it.
+  const [, late] = crew();
+  late.events.world({ run: { day: 2 }, wake: 1, body: { x: 40 }, hours: 21, paused: false, members: [], doors: [], objectives: JSON.parse(JSON.stringify(a.state)) });
+  assert.deepEqual(late.state.jobs, a.state.jobs);
+});

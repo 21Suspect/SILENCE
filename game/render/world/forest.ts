@@ -5,23 +5,38 @@ import { farShadowGLSL, type FarShadow } from './far-shadow';
 import { lodDitherGLSL } from './lod-dither';
 import { createRockGeometry, createRockMaterial } from './surfaces';
 import { varyDirectionalTexture } from './texture-variation';
+import { varyBark } from './bark-shading';
 import { barkMap } from './bark-maps';
 import { WORLD_RADIUS, biomeAt, groundMasks, riverX, riverPresence, roadZ, structureClearance } from '../../sim/world/world';
-import { naturalLayout, groundedOrigin, type LayoutCell as ForestCell } from '../../sim/world/placement';
+import { naturalLayout, groundedOrigin, type LayoutCell as ForestCell, type LayoutTree } from '../../sim/world/placement';
 import type { SolidCollider } from '../../sim/world/collision';
 import { createMeshSurface } from './surface-support';
 import { stumpGeometry } from './forest-assets';
+import { breakGeometry, paleWoodMaterial, pitGeometry, rootPlateGeometry, soilMaterial, stoneMaterial, stubGeometry, taperedTrunk, tornStumpGeometry, windfallOf } from './windfall';
+import { ROOT_PLATE } from '../../sim/world/windfall-kind';
 import { createVegetationBatcher, type VegetationBatchDefinition, type VegetationBatchHandle } from './vegetation-batches';
 import { perfOn } from '../../core/perf-flags';
 import { INSTANCE_CULL_HEADER, instanceCullGLSL, instanceCullSwitch } from './instance-cull';
-import { foliageLite } from './foliage-shading';
-import { TRUNK_RINGS, TRUNK_SEGMENTS, buildConiferVariants } from './conifer';
-import { buildBroadleafVariants } from './broadleaf';
+import { foliageLite, leafCoverTest, leafLight, skyOcclusion } from './foliage-shading';
+import { TRUNK_RINGS, TRUNK_SEGMENTS, buildConifer, buildConiferVariants } from './conifer';
+import { buildBroadleaf, buildBroadleafVariants } from './broadleaf';
+import { ROOT_OUTER } from './tree-parts';
+import { treeYaw } from './tree-pose';
+import { buildYoungTrees, youngModelOf, youngScale, youngMaterial, youngDepthMaterial, YOUNG_FADE, YOUNG_RANGE, YOUNG_SHADOW } from './young-trees';
+import { buildSnags, snagModelOf } from './snags';
+import { createWalkBend } from './walk-bend';
+import { YIELD_RADIUS, type Stem } from '../../sim/world/stem-sway';
+import { DEBRIS_RANGE, DEBRIS_FADE, DEBRIS_KINDS, coneGeometry, twigGeometry, sprigGeometry, cushionGeometry, cushionMaterial, sprigMaterial, layDebris, type Debris, type DebrisKind } from './floor-debris';
+import { CONIFER_SPRAYS } from './conifer';
 import { loadNature, type NatureVariant } from './nature-assets';
+import { blendIntoGround, type GroundMap } from './ground-blend';
+import { createSeatSource } from './ground-seat';
+import { rootMaterial } from './root-mesh';
+import { IMPOSTORS_STAND, TREE_HAND_NEAR, forestScale, wantedReach } from './tree-range';
 import { createSlice, runSlice, runToEnd } from '../../core/time-slice';
 
 type Collider = { x: number; z: number; radius: number };
-type Tree = { x: number; z: number; y: number; height: number; width: number; yaw: number; kind: number; seed: number };
+type Tree = LayoutTree;
 type Scatter = { x: number; z: number; y: number; size: number; yaw: number; variant: number };
 // Every tree is grown from a seed, several per species (pines and spruces by conifer.ts, birches and oaks by broadleaf.ts); a
 // tree takes one by its own seed.
@@ -29,6 +44,8 @@ const VARIANTS = 4;
 // Trees are placed out to TREE_RANGE+FOREST_BUFFER round the point the forest was last rebuilt at and faded by distance from the eye in
 // the shader, so the placement stays valid until the player is FOREST_BUFFER from that point. A rebuild starts every FOREST_STEP and
 // is spread over a few frames; the 1.5 m between the two is the room it has to finish in.
+// TREE_FADE to TREE_RANGE is the hand-over until the far forest's impostors stand; from then on it is TREE_HAND_NEAR (tree-range.ts),
+// and past it only a trunk's shadow is still placed, out to TREE_RANGE, so the sun's map keeps what it had.
 // Dev: ?tree-range=N draws the streamed trees out to N m, so they can be set beside their impostors (?impostor-ab) at the distances
 // where the impostors really stand in for them.
 const DEV_TREE_RANGE=(import.meta as {env?:{DEV?:boolean}}).env?.DEV&&typeof location!=='undefined'?Number(new URLSearchParams(location.search).get('tree-range'))||0:0;
@@ -43,7 +60,8 @@ const CROWN_PLACE_START=CROWN_DETAIL_START, CROWN_PLACE_END=CROWN_DETAIL_END;
 // How far the scanned ground pieces are drawn. Each dissolves out over the last 8 m, so a rebuild never pops one in or out.
 const ROCK_RANGE=58, BRANCH_RANGE=42, STUMP_RANGE=65, TRUNK_RANGE=77, PEBBLE_RANGE=24;
 // Trees within this distance cast crown shadows (the sun's shadow map spans 72 m round the player, shadows.ts).
-const SHADOW_RANGE=60;
+// Never nearer than SHADOW_LEAST, where the island-wide shadow map has taken over from it (terrain.ts, 26 to 34 m).
+const SHADOW_RANGE=60, SHADOW_LEAST=40;
 
 // All vegetation is deterministic; only objects concealed by the fog are recycled.
 function random(seed: number) {
@@ -159,22 +177,29 @@ const ROOT_SHADER_HEADER = `
   attribute vec4 rootHeightsC;
   attribute vec4 rootHeightsD;
 `;
+// rootIndex is a direction of sixteen plus half how far out the vertex is (tree-parts.ts rootReach); each direction carries the
+// ground's height at the foot's ring and out at ROOT_OUTER, the two packed into one float (12 bits each, +-4 model units).
 const ROOT_SHADER_DEFORM = `
   #include <begin_vertex>
-  float rootShift = 0.0;
-  if (rootIndex < 3.5) rootShift = rootHeightsA[int(rootIndex + .5)];
-  else if (rootIndex < 7.5) rootShift = rootHeightsB[int(rootIndex - 4.0 + .5)];
-  else if (rootIndex < 11.5) rootShift = rootHeightsC[int(rootIndex - 8.0 + .5)];
-  else rootShift = rootHeightsD[int(rootIndex - 12.0 + .5)];
+  float rootK = floor(rootIndex + .25), rootOut = (rootIndex - rootK) * 2.0, rootPacked = 0.0;
+  if (rootK < 3.5) rootPacked = rootHeightsA[int(rootK + .5)];
+  else if (rootK < 7.5) rootPacked = rootHeightsB[int(rootK - 4.0 + .5)];
+  else if (rootK < 11.5) rootPacked = rootHeightsC[int(rootK - 8.0 + .5)];
+  else rootPacked = rootHeightsD[int(rootK - 12.0 + .5)];
+  float rootInner = floor(rootPacked / 4096.0);
+  float rootShift = mix(rootInner, rootPacked - rootInner * 4096.0, rootOut) / 512.0 - 4.0;
   transformed.y += rootShift * (1.0 - smoothstep(0.0, 2.0, max(position.y, 0.0)));
 `;
+const packedHeight=(v:number)=>Math.round((Math.min(3.99,Math.max(-3.99,v))+4)*512);
 
-export function createForest(scene: THREE.Scene, heightAt: (x: number, z: number) => number, exclusion: (x: number, z: number) => number, spawn: THREE.Vector3, farShadow?: FarShadow,
+export function createForest(scene: THREE.Scene, heightAt: (x: number, z: number) => number, exclusion: (x: number, z: number, beach?: boolean) => number, spawn: THREE.Vector3, farShadow?: FarShadow,
     terrain?: () => {pendingNear:number;detailRadius:number}) {
   const group = new THREE.Group(); group.name = 'Forest — grounded trunks, pine crowns, deadfall and litter'; scene.add(group);
   const layout=naturalLayout({heightAt,exclusion,biomeAt,riverX,riverPresence,roadZ,radius:WORLD_RADIUS});
   const staged=!!terrain&&perfOn('stagedForest');
-  const undergrowth = createUndergrowth(scene, heightAt, exclusion, (cx, cz) => layout.cell(cx, cz), rootEdge, staged);
+  // Young growth and the thinnest trunks bend out of a hiker's way, and the plants underfoot stay trodden a moment (walk-bend.ts).
+  const walkBend = createWalkBend(stemsNear);
+  const undergrowth = createUndergrowth(scene, heightAt, exclusion, (cx, cz) => layout.cell(cx, cz), rootEdge, staged, walkBend.treadUniforms);
   const loader = new THREE.TextureLoader(); const textures: THREE.Texture[] = [];
   const texture = (url: string, srgb = false, repeat = true) => {
     const t = loader.load(url); if (repeat) t.wrapS = t.wrapT = THREE.RepeatWrapping;
@@ -187,32 +212,35 @@ export function createForest(scene: THREE.Scene, heightAt: (x: number, z: number
   // public/world/trees): the bark's own occlusion baked into its colour, its normals and roughness, the twig atlases at 2K.
   const coniferBark=(folder:string,name:string)=>{
     const m=new THREE.MeshStandardMaterial({map:texture(`/world/trees/${folder}/bark-color.jpg`,true),normalMap:texture(`/world/trees/${folder}/bark-normal.jpg`),roughnessMap:texture(`/world/trees/${folder}/bark-roughness.jpg`),
-      roughness:1,normalScale:new THREE.Vector2(1.28,1.28),vertexColors:true});
-    // The scans' bark averages 0.035 to 0.045 linear albedo with their occlusion baked in (texture audit), half of real dry bark
-    // and of the forest floor, and with the relief's own cavity occlusion on top every trunk read as a blue-black silhouette.
-    m.color.setScalar(2.24);
+      roughness:1,normalScale:new THREE.Vector2(1.15,1.15),vertexColors:true});
+    // The maps carry physical albedos themselves (tools/assets/trees/bark.py): .09 linear for dry bark, against the .035
+    // to .045 of the scans they replaced, which needed the colour at 2.24 to read at all.
     m.name=name;return m;
   };
   const coniferNeedles=(folder:string,name:string)=>{
     const m=new THREE.MeshStandardMaterial({map:texture(`/world/trees/${folder}/twig-color.jpg`,true,false),alphaMap:texture(`/world/trees/${folder}/twig-alpha.png`,false,false),
       normalMap:texture(`/world/trees/${folder}/twig-normal.jpg`,false,false),roughnessMap:texture(`/world/trees/${folder}/twig-roughness.jpg`,false,false),
       normalScale:new THREE.Vector2(.5,.5),alphaTest:.3,alphaToCoverage:true,side:THREE.DoubleSide,roughness:1,vertexColors:true});
-    m.name=name;return m;
+    // Its mips keep the share of needles that passes the test (render/gpu/alpha-coverage.ts), so far crowns do not thin out.
+    m.alphaMap!.userData.cutout=m.alphaTest;m.name=name;return m;
   };
   const pineBark=coniferBark('pine','Scanned Scots pine bark'),spruceBark=coniferBark('spruce','Scanned fir bark');
   const pineNeedles=coniferNeedles('pine','Scanned pine sprays'),spruceNeedles=coniferNeedles('spruce','Scanned fir sprays');
-  const birchBark=new THREE.MeshStandardMaterial({map:texture('/plantassets/forest-variety/birch-diff.jpg',true),normalMap:texture('/plantassets/forest-variety/birch-normal.jpg'),roughnessMap:texture('/plantassets/forest-variety/birch-rough.jpg'),roughness:.96,normalScale:new THREE.Vector2(.85,-.85),vertexColors:true,color:0xe5e4d8});
+  const birchBark=new THREE.MeshStandardMaterial({map:texture('/plantassets/forest-variety/birch-diff.jpg',true),normalMap:texture('/plantassets/forest-variety/birch-normal.jpg'),roughnessMap:texture('/plantassets/forest-variety/birch-rough.jpg'),roughness:.96,normalScale:new THREE.Vector2(.85,-.85),vertexColors:true});
   birchBark.name='Scanned silver birch — peeling bark and fissures';
-  const oakBark=new THREE.MeshStandardMaterial({map:texture('/plantassets/forest-variety/oak-diff.jpg',true),normalMap:texture('/plantassets/forest-variety/oak-normal.jpg'),roughnessMap:texture('/plantassets/forest-variety/oak-rough.jpg'),roughness:1,normalScale:new THREE.Vector2(.9,.9),vertexColors:true,color:0xdbd6bd});
+  const oakBark=new THREE.MeshStandardMaterial({map:texture('/plantassets/forest-variety/oak-diff.jpg',true),normalMap:texture('/plantassets/forest-variety/oak-normal.jpg'),roughnessMap:texture('/plantassets/forest-variety/oak-rough.jpg'),roughness:1,normalScale:new THREE.Vector2(1,1),vertexColors:true});
   oakBark.name='Scanned oak bark';
   const windTime = { value: 0 };
+  const UNSCALED={value:1};
   const crownBand={value:new THREE.Vector2(CROWN_DETAIL_START,CROWN_DETAIL_END)};
   const forestEye={value:spawn.clone()};
   const sharePrograms=perfOn('forestPrograms');
   /** `cull`: the instance's bounds for per-instance frustum culling (instance-cull.ts), [bottom, top, radius] in model units. */
-  function fadeInstances(material:THREE.Material,from:number,to:number,kind?:'trunk'|'branch'|'crown',cull?:readonly [number,number,number]){
+  /** `band`: a fade shared by several materials, which can move later (the trees' hand-over); by default `from` to `to`.
+   *  `reach`: the scale of all its distances (tree-range.ts forestScale); 1 for what has no picture to hand over to. */
+  function fadeInstances(material:THREE.Material,from:number,to:number,kind?:'trunk'|'branch'|'crown',cull?:readonly [number,number,number],band?:THREE.Vector2,reach:{value:number}=UNSCALED){
     const compile=material.onBeforeCompile,cacheKey=material.customProgramCacheKey();
-    const fade=new THREE.Vector2(from**2,to**2);
+    const fade=band??new THREE.Vector2(from**2,to**2);
     const bounds=cull?new THREE.Vector3(...cull):undefined;
     const reject=cull?(sharePrograms?instanceCullGLSL('uForestBounds.x','uForestBounds.y','uForestBounds.z'):instanceCullGLSL(...cull)):'';
     const variant=sharePrograms?`shared-${!!cull}`:`${from}-${to}-${cull?.join(',')??''}`;
@@ -221,19 +249,19 @@ export function createForest(scene: THREE.Scene, heightAt: (x: number, z: number
     material.customProgramCacheKey=()=>`${cacheKey}-stream-${variant}-${kind??''}${farShadow?'-far':''}`;
     material.onBeforeCompile=(shader,renderer)=>{
       compile.call(material,shader,renderer);
-      shader.uniforms.uForestEye=forestEye;shader.uniforms.uInstanceCull=instanceCullSwitch;shader.uniforms.uCrownBand=crownBand;
+      shader.uniforms.uForestEye=forestEye;shader.uniforms.uForestReach=reach;shader.uniforms.uInstanceCull=instanceCullSwitch;shader.uniforms.uCrownBand=crownBand;
       if(sharePrograms){
         shader.uniforms.uForestFade={value:fade};
         if(bounds)shader.uniforms.uForestBounds={value:bounds};
         shader.vertexShader=`uniform vec2 uForestFade;${bounds?'uniform vec3 uForestBounds;':''}\n${shader.vertexShader}`;
       }
       if(farShadow)Object.assign(shader.uniforms,farShadow.uniforms);
-      shader.vertexShader=`${INSTANCE_CULL_HEADER}uniform vec3 uForestEye;uniform vec2 uCrownBand;varying float vForestCoverage,vForestIn;varying vec3 vForestFarWorld;${kind==='trunk'?'attribute float streamDetail;':kind==='crown'?'attribute float crownLod;':''}\n${shader.vertexShader}`.replace(/void main\s*\(\s*\)\s*\{/,`void main(){
+      shader.vertexShader=`${INSTANCE_CULL_HEADER}uniform vec3 uForestEye;uniform float uForestReach;uniform vec2 uCrownBand;varying float vForestCoverage,vForestIn;varying vec3 vForestFarWorld;${kind==='trunk'?'attribute float streamDetail;':kind==='crown'?'attribute float crownLod;':''}\n${shader.vertexShader}`.replace(/void main\s*\(\s*\)\s*\{/,`void main(){
         vForestCoverage=1.;vForestIn=1.;
         #ifdef USE_INSTANCING
           vec2 eyeOffset=instanceMatrix[3].xz-uForestEye.xz;
           ${kind==='branch'?'eyeOffset-=instanceMatrix[1].xz*.52;':''}
-          float distanceSquared=dot(eyeOffset,eyeOffset);
+          float distanceSquared=dot(eyeOffset,eyeOffset)*uForestReach;
           vForestCoverage=1.-smoothstep(${sharePrograms?'uForestFade.x,uForestFade.y':`${from**2}.,${to**2}.`},distanceSquared);
           ${kind==='trunk'?`vForestCoverage*=1.-streamDetail*smoothstep(1225.,${TRUNK_DETAIL_END**2}.,distanceSquared);`:''}
           ${kind==='crown'?`
@@ -264,7 +292,8 @@ export function createForest(scene: THREE.Scene, heightAt: (x: number, z: number
         {float w=smoothstep(26.,34.,distance(vForestFarWorld.xz,cameraPosition.xz));if(w>0.){float far=mix(1.,farShadow(vForestFarWorld,2.5),w);reflectedLight.directDiffuse*=far;reflectedLight.directSpecular*=far;}}`);
     };
   }
-  const foliageWind=(shader:THREE.WebGLProgramParametersWithUniforms) => {
+  // `share`: how much of the light through a leaf this foliage passes (needles less than a broad leaf).
+  const foliageWind=(share:number)=>(shader:THREE.WebGLProgramParametersWithUniforms) => {
     shader.uniforms.uForestTime = windTime;
     shader.vertexShader = 'uniform float uForestTime;\n' + shader.vertexShader;
     shader.vertexShader = shader.vertexShader.replace('#include <begin_vertex>', `
@@ -277,15 +306,13 @@ export function createForest(scene: THREE.Scene, heightAt: (x: number, z: number
         transformed.z += cos(wind*.83) * tip * tip * .018;
       #endif
     `);
-    // Leaves and needles let light through. A sprig lit from behind (light on the far side of the face turned to the eye)
-    // glows a yellower green instead of going black: a thin leaf passes on roughly as much light as it reflects, shifted to
-    // the yellow. The light's colour already carries its shadow, so only leaves the sun reaches through the crown glow.
-    shader.fragmentShader = shader.fragmentShader.replace('#include <lights_physical_pars_fragment>', THREE.ShaderChunk.lights_physical_pars_fragment.replace(
-      'reflectedLight.directDiffuse += irradiance * BRDF_Lambert( material.diffuseColor );',
-      '$&\n\treflectedLight.directDiffuse += saturate( - dot( geometryNormal, directLight.direction ) ) * directLight.color * BRDF_Lambert( material.diffuseColor ) * vec3( .6, .68, .3 );'));
+    // Leaves and needles let light through, and the crown's inner sprays see less sky (foliage-shading.ts).
+    leafLight(shader, share);
+    skyOcclusion(shader);
     foliageLite(shader);
+    leafCoverTest(shader);
   };
-  pineNeedles.onBeforeCompile=foliageWind;spruceNeedles.onBeforeCompile=foliageWind;
+  const NEEDLE_SHARE=.8;pineNeedles.onBeforeCompile=foliageWind(NEEDLE_SHARE);spruceNeedles.onBeforeCompile=foliageWind(NEEDLE_SHARE);
   const rootDepth = new THREE.MeshDepthMaterial({ depthPacking: THREE.RGBADepthPacking });
   const rootDistance = new THREE.MeshDistanceMaterial();
   for (const material of [birchBark, oakBark, pineBark, spruceBark, rootDepth, rootDistance]) {
@@ -294,16 +321,37 @@ export function createForest(scene: THREE.Scene, heightAt: (x: number, z: number
       shader.vertexShader = shader.vertexShader.replace('#include <begin_vertex>', ROOT_SHADER_DEFORM);
     };
   }
-  // Bark relief (bark-relief.ts): each scan's height map and how deep it stands in metres, between its black and white.
-  varyDirectionalTexture(birchBark,{height:texture('/plantassets/forest-variety/birch-height.jpg'),depth:.012});
-  varyDirectionalTexture(oakBark,{height:texture('/plantassets/forest-variety/oak-height.jpg'),depth:.03});
-  varyDirectionalTexture(pineBark,{height:texture('/world/trees/pine/bark-height.jpg'),depth:.02});varyDirectionalTexture(spruceBark,{height:texture('/world/trees/spruce/bark-height.jpg'),depth:.02});
+  // Each species' bark (bark-shading.ts): its scan's height map and how deep it stands in metres between black and white
+  // (bark-relief.ts), and what grows on it.
+  // The trunks' moss is the floor's own (ground-layers.ts, already on the card).
+  const mossGround=scene.userData.groundLayers as {color:THREE.Texture;surface:THREE.Texture}|undefined;
+  const birchWear=[{height:texture('/plantassets/forest-variety/birch-height.jpg'),depth:.012},{moss:.4,foot:1,ground:mossGround}] as const;
+  const oakWear=[{height:texture('/plantassets/forest-variety/oak-height.jpg'),depth:.046},{moss:.8,ground:mossGround}] as const;
+  const pineWear=[{height:texture('/world/trees/pine/bark-height.jpg'),depth:.03},{moss:.4,ground:mossGround}] as const;
+  varyBark(birchBark,...birchWear);varyBark(oakBark,...oakWear);varyBark(pineBark,...pineWear);
+  const spruceHeight=texture('/world/trees/spruce/bark-height.jpg');
+  const spruceWear=[{height:spruceHeight,depth:.016},{moss:.5,scales:1,ground:mossGround}] as const;
+  varyBark(spruceBark,...spruceWear);
+  // Snags: the spruce's bark where it still hangs, bare weathered wood elsewhere (snags.ts flatWood).
+  // The same scans as the living spruce: a second load of them cost 12 MB on the card.
+  const snagBark=new THREE.MeshStandardMaterial({map:spruceBark.map,normalMap:spruceBark.normalMap,roughnessMap:spruceBark.roughnessMap,roughness:1,normalScale:spruceBark.normalScale.clone(),vertexColors:true});
+  snagBark.name='Snag wood';
+  snagBark.onBeforeCompile=shader=>{shader.vertexShader=ROOT_SHADER_HEADER+shader.vertexShader.replace('#include <begin_vertex>',ROOT_SHADER_DEFORM);};
+  varyBark(snagBark,{height:spruceHeight,depth:.014},{moss:.7,scales:.7,bare:true,ground:mossGround});
   varyDirectionalTexture(logBark);
   // The storm bends put pine tips up to 9.2 m from the base. These last shader
   // rejects must surround every variant, including hanging leaves and wind.
-  for(const m of [pineBark,spruceBark,birchBark])fadeInstances(m,TREE_FADE,TREE_RANGE,'trunk',[-2,35,10]);
-  for(const m of [oakBark,rootDepth,rootDistance])fadeInstances(m,TREE_FADE,TREE_RANGE,'trunk',[-3,36,19]);
-  for(const m of [pineNeedles,spruceNeedles])fadeInstances(m,TREE_FADE,TREE_RANGE,'crown',[0,35,10]);
+  // The trees' own materials share one hand-over band, moved nearer once the impostors stand (update). The depth materials of
+  // their shadows and the snags, which have no impostor, keep the far one.
+  const treeBand=new THREE.Vector2(TREE_FADE**2,TREE_RANGE**2);
+  let handOver=TREE_RANGE;
+  // The scale the next rebuild places at, and the one the rebuild under way does (forestScale is what the shaders fade at).
+  let placedReach=1,jobReach=1;
+  for(const m of [pineBark,spruceBark,birchBark])fadeInstances(m,TREE_FADE,TREE_RANGE,'trunk',[-2,35,10],treeBand,forestScale.trees);
+  fadeInstances(oakBark,TREE_FADE,TREE_RANGE,'trunk',[-3,36,19],treeBand,forestScale.trees);
+  for(const m of [rootDepth,rootDistance])fadeInstances(m,TREE_FADE,TREE_RANGE,'trunk',[-3,36,19]);
+  fadeInstances(snagBark,TREE_FADE,TREE_RANGE,'trunk',[-2,35,10]);
+  for(const m of [pineNeedles,spruceNeedles])fadeInstances(m,TREE_FADE,TREE_RANGE,'crown',[0,35,10],treeBand,forestScale.trees);
   const stoneMaterials=[createRockMaterial(false),createRockMaterial(false),createRockMaterial(false)];
   // Granite only appears if the photographic boulders fail. On a normal load
   // the terrain already uses the colour, but the other two maps (1.47 MB)
@@ -327,10 +375,13 @@ export function createForest(scene: THREE.Scene, heightAt: (x: number, z: number
     const m=new THREE.MeshStandardMaterial({map:texture(`/world/trees/${folder}/spray-color.jpg`,true,false),alphaMap:texture(`/world/trees/${folder}/spray-alpha.png`,false,false),
       normalMap:texture(`/world/trees/${folder}/spray-normal.jpg`,false,false),normalScale:new THREE.Vector2(.7,.7),alphaTest:.3,alphaToCoverage:true,side:THREE.DoubleSide,
       roughness:.74,vertexColors:true,color});
-    m.name=name;m.onBeforeCompile=foliageWind;fadeInstances(m,TREE_FADE,TREE_RANGE,'crown',cull);
+    m.alphaMap!.userData.cutout=m.alphaTest;m.name=name;m.onBeforeCompile=foliageWind(1);fadeInstances(m,TREE_FADE,TREE_RANGE,'crown',cull,treeBand,forestScale.trees);
     return m;
   };
-  const oakLeaves=broadleafLeaves('oak','Composed oak sprays',0x829370,[0,36,19]),birchLeaves=broadleafLeaves('birch','Composed birch sprays',0xaab698,[0,35,10]);
+  const oakLeaves=broadleafLeaves('oak','Composed oak sprays',0xffffff,[0,36,19]),birchLeaves=broadleafLeaves('birch','Composed birch sprays',0xffffff,[0,35,10]);
+  // A dull olive green: a quarter less saturated than the scans and turned toward yellow (the maps average oak .20 .34 .04,
+  // birch .05 .11 .005 linear: the oak comes to .074 .095 .017, the birch to .042 .055 .009).
+  oakLeaves.color.setRGB(.37,.28,.47);birchLeaves.color.setRGB(.88,.51,1.8);
   const grain = endgrainTextures(); textures.push(grain.map, grain.normalMap, grain.roughnessMap);
   const woodMaterial = new THREE.MeshStandardMaterial({ ...grain, color: 0xd9d3bf, normalScale: new THREE.Vector2(.6, .6), roughness: .94, side: THREE.DoubleSide });
   const geometries: THREE.BufferGeometry[] = [];
@@ -353,30 +404,57 @@ export function createForest(scene: THREE.Scene, heightAt: (x: number, z: number
     geometries.push(geometry);
     return {id: `forest-${definitionSerial++}`,geometry,material,capacity,castShadow:cast,name,layer,radius,spatial};
   }
+  // What lies on the floor was drawn whole, whatever the camera saw: by the start over 100 thousand triangles of scanned branches,
+  // stumps and windfall lay outside the view, and 40 thousand outside the sun's box in its map. The heavy pieces are now listed
+  // only when something can see them, the lights' list apart (vegetation-batches.ts cullMembers). A box test a render per piece is
+  // CPU spent, so only pieces of 300 triangles and more: cones, moss and litter (14 to 130 each, 1,500 pieces) stay whole.
+  const cullGround=perfOn('groundCull');
+  const ground=(definition:VegetationBatchDefinition)=>{
+    const g=definition.geometry;
+    definition.cullMembers=cullGround&&(g.index?.count??g.attributes.position.count)>=900;
+    return definition;
+  };
   const rootAttributeNames = ['rootHeightsA', 'rootHeightsB', 'rootHeightsC', 'rootHeightsD'];
   const trunkCapacity=320;
-  // Models: VARIANTS of each species in kind order (pine, spruce, birch, oak); a tree's species is its kind/2.
-  const models=[...buildConiferVariants('pine',VARIANTS),...buildConiferVariants('spruce',VARIANTS),...buildBroadleafVariants('birch',VARIANTS),...buildBroadleafVariants('oak',VARIANTS)];
-  const MODELS=models.length,SPECIES=['Scots pine','Norway spruce','Silver birch','English oak'];
-  const modelOf=(tree:Tree)=>Math.floor(tree.kind/2)*VARIANTS+tree.seed%VARIANTS;
-  const kindOfModel=(m:number)=>Math.floor(m/VARIANTS)*2;
+  // Models: VARIANTS of each species in kind order (pine, spruce, birch, oak), then the giants (`old`; the layout makes no
+  // giant birch); a tree's species is its kind/2. The distant forest passes a giant as kind + 8 (far-forest-bake.ts).
+  const models=[...buildConiferVariants('pine',VARIANTS),...buildConiferVariants('spruce',VARIANTS),...buildBroadleafVariants('birch',VARIANTS),...buildBroadleafVariants('oak',VARIANTS),
+    buildConifer('pine',9,true),buildConifer('spruce',9,true),buildBroadleaf('oak',9,true)];
+  const MODELS=models.length,SPECIES=['Scots pine','Norway spruce','Silver birch','English oak'],GIANTS=4*VARIANTS;
+  const GIANT_KINDS=[0,1,3],giantOf=[0,1,-1,2];
+  const speciesOf=(tree:{kind:number})=>(tree.kind&7)>>1;
+  const modelOf=(tree:Tree)=>{const s=speciesOf(tree),giant=(tree.old||tree.kind>=8)?giantOf[s]:-1;return giant>=0?GIANTS+giant:s*VARIANTS+tree.seed%VARIANTS;};
+  const kindOfModel=(m:number)=>(m<GIANTS?Math.floor(m/VARIANTS):GIANT_KINDS[m-GIANTS])*2;
   // A grown tree's crown scales with its trunk, so its sprays would stretch on a squat, wide tree: a conifer's width is held
   // within a quarter of its height, a broadleaf's (its model is already broad) within .9 to 1.2 of it, wider trees wider.
   // Every use of a tree's width below (collider, bark contact, ground under the roots) takes this.
-  const girth=(tree:Tree)=>tree.kind<4?Math.min(1.25*tree.height,Math.max(.75*tree.height,tree.width))
-    :tree.height*(.9+.3*Math.min(1,Math.max(0,tree.kind<6?(tree.width-.42)/.38:(tree.width-1.12)/.75)));
+  const girth=(tree:Tree)=>speciesOf(tree)<2?Math.min(1.25*tree.height,Math.max(.75*tree.height,tree.width))
+    :tree.height*(.9+.3*Math.min(1,Math.max(0,speciesOf(tree)===2?(tree.width-.42)/.38:(tree.width-1.12)/.75)));
   const collisionRadius=(tree:Tree)=>models[modelOf(tree)].boleRadius*girth(tree)+.08;
+  // The ground work's two hooks (ground-seat.ts, ground-blend.ts): what stands where, for the soil that swells round it, and the
+  // ground's cover over the foot of bark, stone and dead wood.
+  const groundMap=scene.userData.groundBlend as GroundMap|undefined;
+  // The roots' wood: each species' own bark, worn as its stem wears it (a birch's is as black as its foot).
+  const rootWood=([['pine',pineBark,pineWear],['spruce',spruceBark,spruceWear],['birch',birchBark,birchWear],['oak',oakBark,oakWear]] as const).map(([name,bark,[relief,look]])=>{const m=rootMaterial(bark,name);varyBark(m,relief,{...look,root:true});blendIntoGround(m,groundMap,{roots:6,spread:.42});return m;});
+  const rootLooks=([[.84,.8,.74],[.84,.8,.74],[.8,.77,.72],[.86,.82,.76]] as const).map((tint,species)=>({species,material:rootWood[species],tint}));
+  const seatSource=createSeatSource(models,modelOf,girth,tree=>rootLooks[speciesOf(tree)]);scene.userData.seatSource=seatSource;
+  // The barks' radius at the foot of their models (model units), for the seat each stem stands in.
+  for(const [m,bole] of [[pineBark,.65],[spruceBark,.62],[birchBark,.41],[oakBark,1.19]] as const)blendIntoGround(m,groundMap,{bole});
+  for(const m of [logBark,woodMaterial,...stoneMaterials])blendIntoGround(m,groundMap);
+  // Every level and pass of a standing tree that can give way bends alike (after all else is laid on them, so each shader is
+  // whole). Every species takes the code though no oak is thin enough: one program stays one program.
+  for(const m of [pineBark,spruceBark,birchBark,oakBark,pineNeedles,spruceNeedles,birchLeaves,oakLeaves,rootDepth,rootDistance])walkBend.bend(m);
   // The second ring is 8 cm above the soil. Its irregular outline is where the
   // low plants that cling to the sheltered side of each tree can take root.
   function rootEdge(tree:Tree, angle:number) {
     const ring=TRUNK_SEGMENTS+1, p=models[modelOf(tree)].trunk.getAttribute('position');
-    const i=ring+(Math.round((angle+tree.yaw)*TRUNK_SEGMENTS/(2*Math.PI))%TRUNK_SEGMENTS+TRUNK_SEGMENTS)%TRUNK_SEGMENTS;
+    const i=ring+(Math.round((angle+treeYaw(tree))*TRUNK_SEGMENTS/(2*Math.PI))%TRUNK_SEGMENTS+TRUNK_SEGMENTS)%TRUNK_SEGMENTS;
     return Math.hypot(p.getX(i),p.getZ(i))*girth(tree);
   }
   const trunkBatches=(lowDetail:boolean)=>Array.from({length:MODELS},(_,m)=>{
     const model=models[m],kind=kindOfModel(m),geometry=lowDetail?model.farTrunk:model.trunk;
     for(const name of rootAttributeNames)geometry.setAttribute(name,new THREE.InstancedBufferAttribute(new Float32Array(trunkCapacity*4),4).setUsage(THREE.DynamicDrawUsage));
-    const definition=instances(geometry,kind<2?pineBark:kind<4?spruceBark:kind<6?birchBark:oakBark,trunkCapacity,true,`${SPECIES[kind/2]} ${m%VARIANTS+1}${lowDetail?' distant':''}`);
+    const definition=instances(geometry,kind<2?pineBark:kind<4?spruceBark:kind<6?birchBark:oakBark,trunkCapacity,true,`${SPECIES[kind/2]} ${m<GIANTS?m%VARIANTS+1:'giant'}${lowDetail?' distant':''}`);
     definition.customDepthMaterial=rootDepth; definition.customDistanceMaterial=rootDistance; definition.sectorSize=192;
     definition.cullMembers=perfOn('trunkCull');
     return definition;
@@ -397,6 +475,23 @@ export function createForest(scene: THREE.Scene, heightAt: (x: number, z: number
       return {x:x/TRUNK_SEGMENTS,z:z/TRUNK_SEGMENTS};
     });
   });
+  // Bark radius .9 m above each standing tree's foot, from its model's rings (which start .08 below it): the thinnest give way
+  // to a hiker (stem-sway.ts YIELD_RADIUS). Their colliders stay for everything else.
+  const ringRadius=models.map(({trunk},m)=>{const p=trunk.getAttribute('position');return TRUNK_RINGS.map((_,r)=>{
+    let sum=0;for(let i=0;i<TRUNK_SEGMENTS;i++){const k=r*(TRUNK_SEGMENTS+1)+i;sum+=Math.hypot(p.getX(k)-axes[m][r].x,p.getZ(k)-axes[m][r].z);}
+    return sum/TRUNK_SEGMENTS;
+  });});
+  const hips=new WeakMap<Tree,number>();
+  function hipRadius(tree:Tree){
+    let hip=hips.get(tree);
+    if(hip===undefined){
+      const radius=ringRadius[modelOf(tree)],at=.9/tree.height+.08;
+      let r=0;while(r<TRUNK_RINGS.length-2&&TRUNK_RINGS[r+1]<at)r++;
+      const t=Math.min(1,Math.max(0,(at-TRUNK_RINGS[r])/(TRUNK_RINGS[r+1]-TRUNK_RINGS[r])));
+      hips.set(tree,hip=(radius[r]+(radius[r+1]-radius[r])*t)*girth(tree));
+    }
+    return hip;
+  }
   const barkRay = new THREE.Ray();
   const barkA = new THREE.Vector3(), barkB = new THREE.Vector3(), barkC = new THREE.Vector3(), barkHit = new THREE.Vector3();
   function barkContactFor(tree: Tree) {
@@ -404,12 +499,12 @@ export function createForest(scene: THREE.Scene, heightAt: (x: number, z: number
     if (cached) return cached;
     const m=modelOf(tree),geometry = trunks[m].geometry,axis=axes[m];
     const position = geometry.getAttribute('position'), index = geometry.index!;
-    const cos = Math.cos(tree.yaw), sin = Math.sin(tree.yaw);
+    const turn = treeYaw(tree), cos = Math.cos(turn), sin = Math.sin(turn);
     const contact = (angle: number, y: number) => {
       const localY = (y - tree.y) / tree.height;
       const ring = TRUNK_RINGS.findIndex(height => height - .08 > localY) - 1;
       if (ring < 0) return;
-      const dx = Math.cos(angle + tree.yaw), dz = Math.sin(angle + tree.yaw);
+      const dx = Math.cos(angle + turn), dz = Math.sin(angle + turn);
       const t=(localY+.08-TRUNK_RINGS[ring])/(TRUNK_RINGS[ring+1]-TRUNK_RINGS[ring]), a=axis[ring], b=axis[ring+1];
       barkRay.origin.set(dx * 4 + a.x + (b.x-a.x)*t, localY, dz * 4 + a.z + (b.z-a.z)*t);
       barkRay.direction.set(-dx, 0, -dz);
@@ -479,7 +574,8 @@ export function createForest(scene: THREE.Scene, heightAt: (x: number, z: number
   type ShadowMapRender=(lights:THREE.Light[],scene:THREE.Scene,camera:THREE.Camera)=>void;
   let shadowMap:(THREE.WebGLShadowMap&{render:ShadowMapRender})|undefined,shadowRender:ShadowMapRender|undefined,watching:ShadowMapRender|undefined;
   function watchShadows(renderer:THREE.WebGLRenderer){
-    if(shadowMap)return;
+    // three.js makes a new shadow map renderer after a lost context: watching only the first, no tree cast a shadow from then on.
+    if(shadowMap===renderer.shadowMap)return;
     const map=shadowMap=renderer.shadowMap as THREE.WebGLShadowMap&{render:ShadowMapRender},render=shadowRender=map.render;
     map.render=watching=function(lights,s,camera){
       if(s===scene&&map.enabled&&(map.autoUpdate||map.needsUpdate)&&lights.length){
@@ -488,8 +584,7 @@ export function createForest(scene: THREE.Scene, heightAt: (x: number, z: number
       render.call(map,lights,s,camera);
     };
   }
-  const crownShadows=farCrowns.map((far,m)=>{
-    const visible=crownMaterial(kindOfModel(m)) as THREE.MeshStandardMaterial;
+  function standIn(source:THREE.BufferGeometry,visible:THREE.MeshStandardMaterial,name:string,capacity=512,depth?:THREE.Material){
     let caster=crownCasters.get(visible);
     if(!caster){
       caster=new THREE.MeshBasicMaterial({alphaMap:visible.alphaMap,alphaTest:.3,side:THREE.DoubleSide});caster.shadowSide=THREE.DoubleSide;caster.name=`${visible.name} (shadow only)`;
@@ -498,22 +593,84 @@ export function createForest(scene: THREE.Scene, heightAt: (x: number, z: number
       caster.onBeforeRender=castNothing;
       crownCasters.set(visible,caster);
     }
-    const source=far.definition.geometry,only=new THREE.BufferGeometry();
-    for(const [name,attribute] of Object.entries(source.attributes))only.setAttribute(name,attribute);
+    const only=new THREE.BufferGeometry();
+    for(const [n,attribute] of Object.entries(source.attributes))only.setAttribute(n,attribute);
     only.setIndex(source.index);only.boundingBox=source.boundingBox;only.boundingSphere=source.boundingSphere;casterGeometries.push(only);
-    const definition=instances(only,caster,512,true,`${far.definition.name} shadow`);
-    definition.sectorSize=56;definition.shadowOnly=true;definition.cullMembers=cullCrowns;
+    const definition=instances(only,caster,capacity,true,name);
+    definition.sectorSize=56;definition.shadowOnly=true;definition.cullMembers=cullCrowns;definition.customDepthMaterial=depth;
     return definition;
+  }
+  // The crowns' shadows go with the bend too, through a depth material of their own (three.js hands it the alpha map).
+  const crownDepths=new Map<THREE.Material,THREE.MeshDepthMaterial>();
+  function crownDepth(visible:THREE.MeshStandardMaterial){
+    let depth=crownDepths.get(visible);
+    if(!depth){
+      depth=new THREE.MeshDepthMaterial({depthPacking:THREE.RGBADepthPacking,alphaMap:visible.alphaMap,alphaTest:.3,side:THREE.DoubleSide});
+      walkBend.bend(depth);crownDepths.set(visible,depth);
+    }
+    return depth;
+  }
+  const crownShadows=farCrowns.map((far,m)=>{const leaves=crownMaterial(kindOfModel(m)) as THREE.MeshStandardMaterial;return standIn(far.definition.geometry,leaves,`${far.definition.name} shadow`,512,crownDepth(leaves));});
+  // Past the hand-over a tree is its impostor, which casts nothing into the near sun map; its trunk still does, from here
+  // (merged batching only: copied into one draw a model, and only the members the sun's box holds).
+  const trunkShadows=farTrunks.map(far=>{
+    const only=standIn(far.geometry,far.material as THREE.MeshStandardMaterial,`${far.name} far shadow`,trunkCapacity,rootDepth);
+    const caster=only.material as THREE.MeshBasicMaterial;caster.side=THREE.FrontSide;caster.shadowSide=null;
+    only.sectorSize=192;only.cullMembers=perfOn('trunkCull');return only;
   });
+
+  // ---- Young growth (young-trees.ts), snags (snags.ts) and the floor round the trunks (floor-debris.ts).
+  const youngModels=buildYoungTrees(),youngTime=windTime;
+  const youngSources=[pineNeedles,spruceNeedles,birchLeaves,oakLeaves] as const;
+  const youngLooks=youngSources.map((source,i)=>{
+    const material=youngMaterial(source,youngTime,`Young ${SPECIES[i]}`,i<2?.3:1);
+    fadeInstances(material,YOUNG_FADE,YOUNG_RANGE,'crown',[-1,9,4],undefined,forestScale.trees);
+    const depth=youngDepthMaterial(source);walkBend.bend(material);walkBend.bend(depth);
+    return {material,depth};
+  });
+  const young=youngModels.map(model=>{
+    const look=youngLooks[model.species],name=`Young ${model.form} ${model.height.toFixed(1)} m`;
+    const near=instances(model.near,look.material,420,false,name);near.sectorSize=56;near.cullMembers=cullCrowns;
+    const far=instances(model.far,look.material,1400,false,`${name} distant`,undefined,1,false);
+    return {model,near,far,shadow:standIn(model.far,look.material,`${name} shadow`,420,look.depth)};
+  });
+  const snagModels=buildSnags();
+  const snags=snagModels.map((model,v)=>[model.geometry,model.far].map((geometry,low)=>{
+    for(const name of rootAttributeNames)geometry.setAttribute(name,new THREE.InstancedBufferAttribute(new Float32Array(96*4),4).setUsage(THREE.DynamicDrawUsage));
+    const definition=instances(geometry,snagBark,96,true,`Snag ${v+1}${low?' distant':''}`);
+    definition.customDepthMaterial=rootDepth;definition.customDistanceMaterial=rootDistance;definition.sectorSize=192;definition.cullMembers=perfOn('trunkCull');
+    return definition;
+  }));
+  const groundLayers=scene.userData.groundLayers as {color:THREE.Texture;surface:THREE.Texture}|undefined;
+  const coneMaterial=new THREE.MeshStandardMaterial({map:spruceBark.map,vertexColors:true,roughness:.85});coneMaterial.name='Fallen cones';
+  const twigMaterial=new THREE.MeshStandardMaterial({map:logBark.map,color:0xa4aa9c,vertexColors:true,roughness:.95});twigMaterial.name='Fallen twigs';
+  const debrisLeaf=new THREE.MeshStandardMaterial({map:leafMaterial.map,normalMap:leafMaterial.normalMap,normalScale:leafMaterial.normalScale.clone(),vertexColors:true,side:THREE.DoubleSide,roughness:.88});
+  debrisLeaf.color.copy(leafMaterial.color);
+  const debrisLooks:Record<DebrisKind,[THREE.BufferGeometry,THREE.MeshStandardMaterial,number]>={
+    moss:[cushionGeometry(41),cushionMaterial(groundLayers),1200],
+    pineCone:[coneGeometry(.3),coneMaterial,600],spruceCone:[coneGeometry(.17),coneMaterial,900],
+    pineSprig:[sprigGeometry(CONIFER_SPRAYS.pine[0].slice(0,4) as [number,number,number,number]),sprigMaterial(pineNeedles),1200],
+    spruceSprig:[sprigGeometry(CONIFER_SPRAYS.spruce[4].slice(0,4) as [number,number,number,number]),sprigMaterial(spruceNeedles),1800],
+    twig:[twigGeometry(),twigMaterial,700],leaf:[leafGeometry(),debrisLeaf,3000],
+  };
+  // Once per material: the two cones share one.
+  for(const material of new Set(Object.values(debrisLooks).map(look=>look[1])))fadeInstances(material,DEBRIS_FADE,DEBRIS_RANGE);
+  const debris=DEBRIS_KINDS.map(kind=>{
+    const [geometry,material,capacity]=debrisLooks[kind];
+    return instances(geometry,material,capacity,false,`Floor ${kind}`,2,.6,false);
+  });
+  const debrisOf=new WeakMap<Tree,Debris>();
   const stones = Array.from({length:9},(_,i)=>{
     const g=createRockGeometry(182+i*83),type=Math.floor(i/3);
     if(type===1)g.scale(1.18,.82,.96);if(type===2)g.scale(1.35,.56,.88);
-    return instances(g,stoneMaterials[type],180,true,['Mossy boulder','Weathered granite','Layered slate'][type],undefined,2.5,false);
+    return ground(instances(g,stoneMaterials[type],180,true,['Mossy boulder','Weathered granite','Layered slate'][type],undefined,2.5,false));
   });
   const litter = instances(leafGeometry(), leafMaterial, 6500, false, 'Forest litter', 2, .8, false);
-  const logs = instances(logGeometry(), [logBark, woodMaterial], 200, true, 'Fallen logs', undefined, 5, false);
-  const sticks = instances(new THREE.CylinderGeometry(.013, .026, 1, 7, 2, false), logBark, 800, true, 'Forest sticks', undefined, 1, false);
-  const stumps=[0,1,2].map(i=>instances(stumpGeometry(i),[logBark,woodMaterial],140,true,['Cut stump','Splintered snag','Hollow decayed stump'][i],undefined,2, false));
+  const logs = ground(instances(logGeometry(), [logBark, woodMaterial], 200, true, 'Fallen logs', undefined, 5, false));
+  const sticks = ground(instances(new THREE.CylinderGeometry(.013, .026, 1, 7, 2, false), logBark, 800, true, 'Forest sticks', undefined, 1, false));
+  // The splintered one is torn wood (windfall.ts): points, not planks.
+  const paleWood=paleWoodMaterial(logBark.normalMap);
+  const stumps=[0,1,2].map(i=>ground(instances(i===1?tornStumpGeometry():stumpGeometry(i),[logBark,i===1?paleWood:woodMaterial],140,true,['Cut stump','Splintered snag','Hollow decayed stump'][i],undefined,2, false)));
   // The scanned pieces (nature-assets.ts) replace the procedural rocks, sticks, cut stumps and fallen logs once they have
   // loaded (behind the loading veil: the GLBs count as pending assets); the forest then rebuilds once. Until then, or if
   // they fail to load, the procedural pieces stand in. The tall splintered snag and the layered slate have no scan and stay.
@@ -567,10 +724,21 @@ export function createForest(scene: THREE.Scene, heightAt: (x: number, z: number
   type Scanned={definition:VegetationBatchDefinition;variant:NatureVariant;foot:number};
   let scanned:{rocks:Scanned[][];pebbles:Scanned[];branches:Scanned[];stumps:Scanned[];trunk:Scanned}|undefined;
   let rescan=false,scansPending=true;
+  // Windfall's own pieces (windfall.ts), round the scanned trunk: dissolving out with it.
+  const windBark=new THREE.MeshStandardMaterial({color:0xa4aa9c,map:logBark.map,normalMap:logBark.normalMap,roughnessMap:logBark.roughnessMap,roughness:.98,vertexColors:true});
+  windBark.name='Windfall bark';windBark.color.multiplyScalar(2);
+  const torn=soilMaterial(),pebbled=stoneMaterial();
+  for(const m of [windBark,torn,pebbled])fadeInstances(m,TRUNK_RANGE-8,TRUNK_RANGE,undefined,undefined,undefined,forestScale.trees);
+  const [stubs,breaks,plates,pits]=[stubGeometry(),breakGeometry(),rootPlateGeometry(),pitGeometry()];
+  const stubPieces=ground(instances(stubs,windBark,600,true,'Windfall stubs',undefined,1.5,false));
+  const breakPieces=ground(instances(breaks,windBark,120,true,'Windfall breaks',undefined,2,false));
+  const platePieces=ground(instances(plates,[torn,pebbled,windBark],100,true,'Windfall root plates',undefined,2.5,false));
+  const pitPieces=ground(instances(pits,[torn,pebbled],100,false,'Windfall pits',undefined,2.5,false));
+  let fallen:VegetationBatchDefinition|undefined;
   loadNature().then(n=>{
     if(disposed)return;
     const fade=(material:THREE.MeshStandardMaterial,range:number,detail=false)=>{
-      const m=material.clone();if(detail)rockDetail(m);fadeInstances(m,range-8,range);natureMaterials.push(m);
+      const m=material.clone();if(detail)rockDetail(m);fadeInstances(m,range-8,range,undefined,undefined,undefined,range===PEBBLE_RANGE?UNSCALED:forestScale.trees);natureMaterials.push(m);
       if(leanPayload&&m.metalness===0&&m.metalnessMap===m.roughnessMap)m.metalnessMap=null;
       for(const map of [m.map,m.normalMap,m.roughnessMap,m.metalnessMap])if(map&&!textures.includes(map))textures.push(map);
       return m;
@@ -580,7 +748,7 @@ export function createForest(scene: THREE.Scene, heightAt: (x: number, z: number
       // Where a rock is seated from: the bottom tenth of its height. A scan was lifted off real ground, so it already has a
       // flat underside, and seating it on anything higher buries the uphill side.
       const box=variant.geometry.boundingBox!,foot=box.min.y+(box.max.y-box.min.y)*.1;
-      return {definition:instances(variant.geometry,material,capacity,cast,`${name} ${i+1}`,layer,radius,false),variant,foot};
+      return {definition:ground(instances(variant.geometry,material,capacity,cast,`${name} ${i+1}`,layer,radius,false)),variant,foot};
     });
     const rocks=set(n.rocks.variants,fade(n.rocks.material,ROCK_RANGE,true),80,true,'Scanned boulder',2.5);
     scanned={
@@ -590,9 +758,15 @@ export function createForest(scene: THREE.Scene, heightAt: (x: number, z: number
       stumps:n.stumps.map(s=>set(s.variants,fade(s.material,STUMP_RANGE),140,true,'Scanned stump',2)[0]),
       trunk:set(n.trunk.variants,fade(n.trunk.material,TRUNK_RANGE),200,true,'Scanned fallen trunk',5)[0],
     };
+    // Low things keep their foot's cover to an eighth of their height (ground-blend.ts); the boulders share one material.
+    const boulder=rocks.reduce((t,s)=>t+s.variant.size.y,0)/rocks.length;
+    for(const s of [...rocks,...scanned.stumps,scanned.trunk])blendIntoGround(s.definition.material as THREE.Material,groundMap,{rise:.07,spread:.7,tall:rocks.includes(s)?boulder:s.variant.size.y});
     // The trunk was photographed wet: its colour map averages 0.035 (linear), half the other scans and the forest floor
     // (0.07 to 0.10), and it read as charcoal. Brought to the level of dry dead bark.
     (scanned.trunk.definition.material as THREE.MeshStandardMaterial).color.setScalar(2);
+    const tapered=taperedTrunk(scanned.trunk.variant.geometry);
+    geometries.push(tapered);
+    fallen=ground(instances(tapered,scanned.trunk.definition.material,200,true,'Scanned fallen tree',undefined,5,false));
     for(const s of [n.rocks,n.branches,...n.stumps,n.trunk])s.material.dispose();
     rescan=true;
   }).catch(error=>{
@@ -630,6 +804,32 @@ export function createForest(scene: THREE.Scene, heightAt: (x: number, z: number
   }
 
   const CELL=32,cells=new Map<string,ForestCell>();
+  // What of a cell can give way: its young growth, and its trunks no thicker than YIELD_RADIUS.
+  const cellStems=new WeakMap<ForestCell,Stem[]>();
+  function stemsOf(cell:ForestCell){
+    let list=cellStems.get(cell);
+    if(!list){
+      list=[];
+      for(const item of cell.young){
+        const {model}=young[youngModelOf(item.kind,item.tall,item.seed)],size=youngScale(model,item.tall,item.dense),reach=model.reach*size.width;
+        // A bush has no one stem (model.stem 0): its many fan out, and are met a hand or so from the middle.
+        list.push({x:item.x,y:item.y-.04,z:item.z,height:item.tall,radius:model.stem?model.stem*size.width:Math.min(.1,reach*.1),reach,...(model.stem?{}:{bush:true})});
+      }
+      for(const tree of cell.trees){
+        const radius=hipRadius(tree);
+        if(radius<=YIELD_RADIUS)list.push({x:tree.x,y:tree.y,z:tree.z,height:31*tree.height,radius,reach:radius,standing:true});
+      }
+      cellStems.set(cell,list);
+    }
+    return list;
+  }
+  /** The stems within `radius` of a walker, from the cells already here (none is built for this). */
+  function stemsNear(x:number,z:number,radius:number,into:Stem[]){
+    for(let cx=Math.floor((x-radius)/CELL);cx<=Math.floor((x+radius)/CELL);cx++)for(let cz=Math.floor((z-radius)/CELL);cz<=Math.floor((z+radius)/CELL);cz++){
+      const cell=cells.get(`${cx},${cz}`);
+      if(cell)for(const stem of stemsOf(cell))if((stem.x-x)**2+(stem.z-z)**2<radius*radius)into.push(stem);
+    }
+  }
   const colliders:Collider[]=[],solidColliders:SolidCollider[]=[];let collisionVersion=0;
   function buildCell(cx:number,cz:number):ForestCell{const cell=layout.cell(cx,cz);cells.set(`${cx},${cz}`,cell);return cell;}
   const propSurfaces=new WeakMap<Scatter,{geometry:THREE.BufferGeometry;surface:ReturnType<typeof createMeshSurface>}>();
@@ -639,9 +839,44 @@ export function createForest(scene: THREE.Scene, heightAt: (x: number, z: number
     if(!cached||cached.geometry!==geometry){
       dummy.updateMatrix();
       cached={geometry,surface:createMeshSurface(geometry,dummy.matrix)};
+      seatSource.note(item,geometry,dummy.matrix);
       propSurfaces.set(item,cached);
     }
     return cached.surface;
+  }
+  /** A windfall's branch stumps, and its root plate or splintered end, along the log from butt `a` to top `b`. */
+  const along=new THREE.Vector3(),across=new THREE.Vector3(),over=new THREE.Vector3(),out=new THREE.Vector3();
+  function dressWindfall(fall:'broken'|'uprooted',a:THREE.Vector3,b:THREE.Vector3,radius:number,x:number,z:number):number{
+    along.subVectors(b,a).normalize();across.crossVectors(along,up).normalize();over.crossVectors(across,along);
+    const roll=(k:number)=>{const s=Math.sin(x*12.9898+z*78.233+k*37.719)*43758.5453;return s-Math.floor(s);};
+    // taperedTrunk: 1.18 of the radius at the butt, .66 at the top.
+    for(let k=0;k<4;k++){
+      const t=.24+.18*k+.12*roll(k),turn=(roll(k+9)-.5)*4;
+      out.copy(over).multiplyScalar(Math.cos(turn)).addScaledVector(across,Math.sin(turn));
+      dummy.position.lerpVectors(a,b,t);dummy.quaternion.setFromUnitVectors(up,out);dummy.scale.setScalar(radius*(1.18-.52*t)*(.7+.7*roll(k+17)));
+      place(stubPieces,1.5);
+    }
+    alignAxis(along,'x');
+    if(fall==='broken'){dummy.position.copy(b);dummy.scale.setScalar(radius*.68);place(breakPieces,2);return 0;}
+    // A spruce's plate stands two or three metres tall: the butt sits a third of the way up it.
+    const size=radius*(ROOT_PLATE[0]+ROOT_PLATE[1]*roll(31));
+    dummy.position.copy(a).addScaledVector(along,-radius*.2);dummy.scale.setScalar(size);place(platePieces,2.5);
+    // The pit it tore out of, on the ground in front of the plate, tipped with the slope.
+    const px=a.x-along.x*size*.75,pz=a.z-along.z*size*.75,e=size*.6;
+    out.set(heightAt(px-e,pz)-heightAt(px+e,pz),2*e,heightAt(px,pz-e)-heightAt(px,pz+e)).normalize();
+    dummy.position.set(px,heightAt(px,pz),pz);dummy.quaternion.setFromUnitVectors(up,out);dummy.scale.setScalar(size*.8);place(pitPieces,2.5);
+    return size;
+  }
+  /** The lowest point of a piece lying along x (length 1, centred) in each fifth of its length. */
+  const undersides=new WeakMap<THREE.BufferGeometry,number[]>();
+  function undersideOf(geometry:THREE.BufferGeometry){
+    let low=undersides.get(geometry);
+    if(low)return low;
+    low=[0,0,0,0,0];
+    const p=geometry.getAttribute('position');
+    for(let i=0;i<p.count;i++){const k=Math.min(4,Math.max(0,Math.floor((p.getX(i)+.5)*5)));low[k]=Math.min(low[k],p.getY(i));}
+    undersides.set(geometry,low);
+    return low;
   }
   const basisX=new THREE.Vector3(),basisY=new THREE.Vector3(),basisZ=new THREE.Vector3(),basis=new THREE.Matrix4();
   /** Turns `dummy` so the piece's long axis (x or z) runs along `along`, keeping its own up as close to world up as it can. */
@@ -672,29 +907,44 @@ export function createForest(scene: THREE.Scene, heightAt: (x: number, z: number
   const lastPosition = new THREE.Vector3(9999, 0, 9999);
   const lastRenderPosition = new THREE.Vector3(Infinity, 0, Infinity);
   let rendering = true;
+  const reach = new THREE.Sphere();
+  /** A kind culled piece by piece (`ground` above) is listed by where its mesh really reaches, not by its batch's radius. */
+  function listed(definition: VegetationBatchDefinition, value: THREE.Matrix4, radius: number): VegetationBatchHandle | undefined {
+    if (!definition.cullMembers) return vegetation.place(definition, value, radius);
+    const geometry = definition.geometry;
+    if (!geometry.boundingSphere) geometry.computeBoundingSphere();
+    reach.copy(geometry.boundingSphere!).applyMatrix4(value);
+    const handle = vegetation.allocate(definition, reach.center.x, reach.center.z, reach.radius, reach.center.y, reach.radius);
+    if (handle) handle.mesh.setMatrixAt(handle.index, value);
+    return handle;
+  }
   function place(definition: VegetationBatchDefinition, radius = definition.radius ?? 1): VegetationBatchHandle | undefined {
     if (!rendering) return undefined;
     dummy.updateMatrix();
-    return vegetation.place(definition, dummy.matrix, radius);
+    return listed(definition, dummy.matrix, radius);
   }
   function placeMatrix(definition: VegetationBatchDefinition, value: THREE.Matrix4, radius = definition.radius ?? 1): VegetationBatchHandle | undefined {
     if (!rendering) return undefined;
-    return vegetation.place(definition, value, radius);
+    return listed(definition, value, radius);
   }
   const rootSample = new THREE.Vector3();
-  const rootOffsets = new WeakMap<Tree, Float32Array>();
-  function groundRoots(tree: Tree, instance: number, mesh:THREE.InstancedMesh) {
-    let offsets = rootOffsets.get(tree);
+  const rootOffsets = new WeakMap<object, Float32Array>();
+  /** The ground under a standing piece of wood at `key` (its foot at x, y, z, turned `turn`, scaled `wide` by `tall`). */
+  function groundRoots(key: object, x0: number, y0: number, z0: number, turn: number, wide: number, tall: number, instance: number, mesh:THREE.InstancedMesh) {
+    let offsets = rootOffsets.get(key);
     if (!offsets) {
       offsets = new Float32Array(16);
       const position = mesh.geometry.getAttribute('position');
-      const c = Math.cos(tree.yaw), s = Math.sin(tree.yaw);
+      const c = Math.cos(turn), s = Math.sin(turn);
+      const under = (x: number, z: number) => {
+        rootSample.set(x0 + c * x + s * z, 0, z0 - s * x + c * z);
+        return packedHeight((heightAt(rootSample.x, rootSample.z) - y0) / tall);
+      };
       for (let i = 0; i < offsets.length; i++) {
-        const x = position.getX(i) * girth(tree), z = position.getZ(i) * girth(tree);
-        rootSample.set(tree.x + c * x + s * z, 0, tree.z - s * x + c * z);
-        offsets[i] = (heightAt(rootSample.x, rootSample.z) - tree.y) / tree.height;
+        const a = i / offsets.length * Math.PI * 2;
+        offsets[i] = under(position.getX(i) * wide, position.getZ(i) * wide) * 4096 + under(Math.cos(a) * ROOT_OUTER * wide, Math.sin(a) * ROOT_OUTER * wide);
       }
-      rootOffsets.set(tree, offsets);
+      rootOffsets.set(key, offsets);
     }
     for (let i = 0; i < rootAttributeNames.length; i++) {
       const attribute = mesh.geometry.getAttribute(rootAttributeNames[i]);
@@ -712,10 +962,12 @@ export function createForest(scene: THREE.Scene, heightAt: (x: number, z: number
     const nextColliders:Collider[]=[],nextSolid:SolidCollider[]=[];
     let work=0;
     const pause=()=>sliced&&(++work&15)===0&&slice.over();
+    // A band's outer or inner edge squared, at the forest's present scale (tree-range.ts forestScale), with room for the walk to the next rebuild.
+    const scale=placedReach,within=(metres:number)=>(metres*scale+FOREST_BUFFER)**2,beyond=(metres:number)=>Math.max(0,metres*scale-FOREST_BUFFER)**2;
     const nearby:ForestCell[]=[],nearbyAt:[number,number][]=[],cx0=Math.floor(player.x/CELL),cz0=Math.floor(player.z/CELL);
     // Measure to the nearest point of a tile. A centre-only test also fetched empty outer cells beyond the terrain worker's
     // 112 m ring. One such cache miss builds nine cells of placements and their height maps on the page's thread.
-    const range=rendering?Math.max(TREE_RANGE,TRUNK_RANGE)+FOREST_BUFFER:TREE_COLLISION_RANGE;
+    const range=rendering?Math.max(TREE_RANGE,TRUNK_RANGE*scale)+FOREST_BUFFER:TREE_COLLISION_RANGE;
     for(let dx=-4;dx<=4;dx++)for(let dz=-4;dz<=4;dz++){
       const cx=cx0+dx,cz=cz0+dz;
       const gapX=Math.max(0,Math.abs((cx+.5)*CELL-player.x)-CELL*.5),gapZ=Math.max(0,Math.abs((cz+.5)*CELL-player.z)-CELL*.5);
@@ -734,30 +986,69 @@ export function createForest(scene: THREE.Scene, heightAt: (x: number, z: number
       if(pause())yield;
       if(updateColliders&&pass!=='trees'&&distance2<=TREE_COLLISION_RANGE**2){
         const radius=collisionRadius(tree);nextColliders.push({x:tree.x,z:tree.z,radius});
-        nextSolid.push({kind:'capsule',ax:tree.x,az:tree.z,bx:tree.x,bz:tree.z,radius,minY:tree.y-.15,maxY:tree.y+31*tree.height,tag:'tree',barkContact:barkContactFor(tree),crownBase:tree.y+models[modelOf(tree)].crownBase*tree.height});
+        nextSolid.push({kind:'capsule',ax:tree.x,az:tree.z,bx:tree.x,bz:tree.z,radius,minY:tree.y-.15,maxY:tree.y+31*tree.height,tag:'tree',barkContact:barkContactFor(tree),crownBase:tree.y+models[modelOf(tree)].crownBase*tree.height,
+          ...(hipRadius(tree)<=YIELD_RADIUS?{yields:true}:{})});
       }
       if (pass==='colliders'||!rendering||distance2>(TREE_RANGE+FOREST_BUFFER)**2) continue;
-      dummy.position.set(tree.x, tree.y, tree.z); dummy.rotation.set(0, tree.yaw, 0); dummy.scale.set(girth(tree), tree.height, girth(tree));
+      dummy.position.set(tree.x, tree.y, tree.z); dummy.rotation.set(0, treeYaw(tree), 0); dummy.scale.set(girth(tree), tree.height, girth(tree));
       dummy.updateMatrix();
       const model=modelOf(tree);
-      const trunkDefinition=distance2<(TRUNK_DETAIL_END+FOREST_BUFFER)**2?trunks[model]:farTrunks[model];
+      const shadowOnly=distance2>within(handOver)&&perfOn('vegetationMerge');
+      const trunkDefinition=shadowOnly?trunkShadows[model]:distance2<within(TRUNK_DETAIL_END)?trunks[model]:farTrunks[model];
       const treeInstance=vegetation.allocate(trunkDefinition,tree.x,tree.z,trunkReach[model]*girth(tree)+.5,tree.y+15.5*tree.height,16.5*tree.height+2.5);
       if(treeInstance){
         treeInstance.mesh.setMatrixAt(treeInstance.index,dummy.matrix);
-        groundRoots(tree,treeInstance.index,treeInstance.mesh);
+        groundRoots(tree,tree.x,tree.y,tree.z,treeYaw(tree),girth(tree),tree.height,treeInstance.index,treeInstance.mesh);
       }
+      if(shadowOnly)continue;
       // Inside the band both crowns are placed and the shader dissolves one into the other.
       const lod=true;
-      for(const crown of [!lod||distance2<(CROWN_PLACE_END+FOREST_BUFFER)**2?crowns[model]:undefined,lod&&distance2>(CROWN_PLACE_START-FOREST_BUFFER)**2?farCrowns[model]:undefined]){
+      for(const crown of [!lod||distance2<within(CROWN_PLACE_END)?crowns[model]:undefined,lod&&distance2>beyond(CROWN_PLACE_START)?farCrowns[model]:undefined]){
         if(!crown)continue;
         const crownInstance=vegetation.allocate(crown.definition,tree.x,tree.z,crown.horizontalRadius*girth(tree)+.5,
           tree.y+crown.centerY*tree.height,crown.verticalRadius*tree.height+.5);
         if(crownInstance)crownInstance.mesh.setMatrixAt(crownInstance.index,dummy.matrix);
       }
-      if(distance2<SHADOW_RANGE**2){
+      if(distance2<Math.max(SHADOW_LEAST,SHADOW_RANGE*scale)**2){
         const shadow=farCrowns[model],caster=vegetation.allocate(crownShadows[model],tree.x,tree.z,shadow.horizontalRadius*girth(tree)+.5,tree.y+shadow.centerY*tree.height,shadow.verticalRadius*tree.height+.5);
         if(caster)caster.mesh.setMatrixAt(caster.index,dummy.matrix);
       }
+    }
+    // Young growth, snags (which collide as trunks do) and, close round the trunks, what lies on the floor.
+    if (rendering) for (const cell of nearby) for (const item of cell.young) {
+      if(pause())yield;
+      const distance2 = (item.x - player.x) ** 2 + (item.z - player.z) ** 2;
+      if (distance2 > within(YOUNG_RANGE)) continue;
+      const {model,near,far,shadow}=young[youngModelOf(item.kind,item.tall,item.seed)],size=youngScale(model,item.tall,item.dense);
+      dummy.position.set(item.x,item.y-.04,item.z);dummy.rotation.set(0,item.yaw,0);dummy.scale.set(size.width,size.height,size.width);dummy.updateMatrix();
+      // (.8 past the crown: a bent one leans out that far.)
+      const reach=model.reach*size.width+.8,middle=item.y+item.tall*.5,half=item.tall*.55+.3;
+      for(const [definition,use] of [[near,distance2<within(CROWN_PLACE_END)],[far,distance2>beyond(CROWN_PLACE_START)],[shadow,distance2<(YOUNG_SHADOW*Math.min(1,scale))**2]] as const){
+        if(!use)continue;
+        const at=vegetation.allocate(definition,item.x,item.z,reach,middle,half);
+        if(at)at.mesh.setMatrixAt(at.index,dummy.matrix);
+      }
+    }
+    for (const cell of nearby) for (const item of cell.snags) {
+      if(pause())yield;
+      const distance2 = (item.x - player.x) ** 2 + (item.z - player.z) ** 2;
+      if(updateColliders&&distance2<=TREE_COLLISION_RANGE**2){
+        const radius=item.variant*1.1+.05;nextColliders.push({x:item.x,z:item.z,radius});
+        nextSolid.push({kind:'capsule',ax:item.x,az:item.z,bx:item.x,bz:item.z,radius,minY:item.y-.15,maxY:item.y+item.size,tag:'tree'});
+      }
+      if(!rendering||distance2>(TREE_RANGE+FOREST_BUFFER)**2)continue;
+      const v=snagModelOf(item.size),model=snagModels[v],wide=item.variant/model.radius,tall=item.size/model.height;
+      const definition=snags[v][distance2<(TRUNK_DETAIL_END+FOREST_BUFFER)**2?0:1];
+      dummy.position.set(item.x,item.y,item.z);dummy.rotation.set(0,item.yaw,0);dummy.scale.set(wide,tall,wide);dummy.updateMatrix();
+      const at=vegetation.allocate(definition,item.x,item.z,model.reach*wide+.3,item.y+item.size*.5,item.size*.55+.5);
+      if(at){at.mesh.setMatrixAt(at.index,dummy.matrix);groundRoots(item,item.x,item.y,item.z,item.yaw,wide,tall,at.index,at.mesh);}
+    }
+    if (rendering) for (const cell of nearby) for (const tree of cell.trees) {
+      if(pause())yield;
+      if((tree.x-player.x)**2+(tree.z-player.z)**2>(DEBRIS_RANGE+FOREST_BUFFER)**2)continue;
+      let pieces=debrisOf.get(tree);
+      if(!pieces)debrisOf.set(tree,pieces=layDebris({...tree,kind:tree.kind&7},angle=>rootEdge(tree,angle),heightAt,(x,z)=>exclusion(x,z)>.985));
+      DEBRIS_KINDS.forEach((kind,k)=>{const list=pieces![kind];if(list)for(let i=0;i<list.length;i+=16)placeMatrix(debris[k],matrix.fromArray(list,i));});
     }
     if (rendering) for(const cell of nearby)for (const item of cell.scatter) {
       if(pause())yield;
@@ -767,7 +1058,7 @@ export function createForest(scene: THREE.Scene, heightAt: (x: number, z: number
     }
     for(const cell of nearby)for (const item of cell.rubble) {
       if(pause())yield;
-      if ((item.x - player.x) ** 2 + (item.z - player.z) ** 2 > (ROCK_RANGE+FOREST_BUFFER) ** 2) continue;
+      if ((item.x - player.x) ** 2 + (item.z - player.z) ** 2 > within(ROCK_RANGE)) continue;
       const type=Math.min(2,Math.floor(item.variant)),form=Math.floor(item.yaw*2)%3,scan=scanned&&type<2?pick(scanned.rocks[type],item):undefined;
       const definition=scan?.definition??stones[type*3+form],foot=scan?.foot??-.30;
       // A scan already rests the way it lay: only a slight lean, so its flat underside stays against the slope. Scanned
@@ -800,7 +1091,7 @@ export function createForest(scene: THREE.Scene, heightAt: (x: number, z: number
     }
     for(const cell of nearby)for (const item of cell.sticks) {
       if(pause())yield;
-      if ((item.x - player.x) ** 2 + (item.z - player.z) ** 2 > (scanned?BRANCH_RANGE+FOREST_BUFFER:44) ** 2) continue;
+      if ((item.x - player.x) ** 2 + (item.z - player.z) ** 2 > (scanned?within(BRANCH_RANGE):44**2)) continue;
       const dx = Math.sin(item.yaw) * item.size * .5, dz = Math.cos(item.yaw) * item.size * .5;
       if(scanned){
         const scan=pick(scanned.branches,item);
@@ -819,18 +1110,29 @@ export function createForest(scene: THREE.Scene, heightAt: (x: number, z: number
     }
     for(const cell of nearby)for (const item of cell.deadfall) {
       if(pause())yield;
-      if ((item.x - player.x) ** 2 + (item.z - player.z) ** 2 > (scanned?TRUNK_RANGE+FOREST_BUFFER:77) ** 2) continue;
+      if ((item.x - player.x) ** 2 + (item.z - player.z) ** 2 > (scanned?within(TRUNK_RANGE):77**2)) continue;
       const dx = Math.sin(item.yaw) * item.size * .5, dz = Math.cos(item.yaw) * item.size * .5;
       if(scanned){
         // The scan is one 3 m trunk: stretched to the log's length, with its girth kept within a third of in proportion so
         // the bark is never visibly smeared round or along it.
         const t=scanned.trunk,half=Math.max(t.variant.size.y,t.variant.size.z)*.5;
         const girth=THREE.MathUtils.clamp(item.variant/half,item.size*.75,item.size*1.35),radius=half*girth;
-        const a = new THREE.Vector3(item.x - dx, heightAt(item.x - dx, item.z - dz) + radius * .72, item.z - dz);
-        const b = new THREE.Vector3(item.x + dx, heightAt(item.x + dx, item.z + dz) + radius * .62, item.z + dz);
+        // Most have fallen whole or snapped, thinning to the top, with the stumps of their branches; a few were sawn.
+        const fall=windfallOf(item.x,item.z),definition=fall==='cut'||!fallen?t.definition:fallen;
+        // Each end rests on its own underside (the scan tapers: set by the butt's radius, the thin end hung in the air), and
+        // where the ground sags or swells between them the whole log settles.
+        const under=undersideOf(definition.geometry);
+        const a = new THREE.Vector3(item.x - dx, heightAt(item.x - dx, item.z - dz) - under[0] * girth - .05, item.z - dz);
+        const b = new THREE.Vector3(item.x + dx, heightAt(item.x + dx, item.z + dz) - under[4] * girth - .05, item.z + dz);
+        let hangs=0;
+        for(let k=1;k<4;k++)hangs=Math.max(hangs,a.y+(b.y-a.y)*k/4+under[k]*girth-heightAt(a.x+(b.x-a.x)*k/4,a.z+(b.z-a.z)*k/4));
+        a.y-=Math.min(hangs,radius*.7);b.y-=Math.min(hangs,radius*.7);
         direction.subVectors(b, a); const length = direction.length(); direction.normalize();
-        dummy.position.copy(a).add(b).multiplyScalar(.5); alignAxis(direction,'x'); dummy.scale.set(length, girth, girth); place(t.definition,5);
-        if(updateColliders)nextSolid.push({kind:'capsule',ax:a.x,az:a.z,bx:b.x,bz:b.z,radius,minY:Math.min(a.y,b.y)-radius,maxY:Math.max(a.y,b.y)+radius,tag:'fallen log',surfaceHeight:surfaceFor(item,t.definition.geometry)});
+        dummy.position.copy(a).add(b).multiplyScalar(.5); alignAxis(direction,'x'); dummy.scale.set(length, girth, girth); place(definition,5);
+        const plate=fall==='cut'?0:dressWindfall(fall,a,b,radius,item.x,item.z);
+        // The upturned plate is a wall of earth, not something to walk through.
+        if(updateColliders&&plate){const rx=(b.z-a.z),rz=-(b.x-a.x),k=plate*.6/Math.hypot(rx,rz);nextSolid.push({kind:'capsule',ax:a.x-rx*k,az:a.z-rz*k,bx:a.x+rx*k,bz:a.z+rz*k,radius:.28,minY:a.y-plate,maxY:a.y+plate*.9,tag:'root plate'});}
+        if(updateColliders)nextSolid.push({kind:'capsule',ax:a.x,az:a.z,bx:b.x,bz:b.z,radius,minY:Math.min(a.y,b.y)-radius,maxY:Math.max(a.y,b.y)+radius,tag:'fallen log',surfaceHeight:surfaceFor(item,definition.geometry)});
         continue;
       }
       const a = new THREE.Vector3(item.x - dx, heightAt(item.x - dx, item.z - dz) + item.variant * .66, item.z - dz);
@@ -870,7 +1172,7 @@ export function createForest(scene: THREE.Scene, heightAt: (x: number, z: number
       vegetation.end();
       buffers[1-shown].visible=true;buffers[shown].visible=false;shown=1-shown;
       lastRenderPosition.copy(player);
-      group.userData.species=trunks.map((definition,i)=>({name:definition.name,count:vegetation.count(definition)+vegetation.count(farTrunks[i])}));
+      group.userData.species=trunks.map((definition,i)=>({name:definition.name,count:vegetation.count(definition)+vegetation.count(farTrunks[i])+vegetation.count(trunkShadows[i])}));
     }
     group.userData.cells=cells.size;
   }
@@ -882,10 +1184,14 @@ export function createForest(scene: THREE.Scene, heightAt: (x: number, z: number
   return {
     colliders,solidColliders,get collisionVersion(){return collisionVersion;},
     get ready(){return !starting;},
+    /** Once a frame: growth gives way to the hikers (sim/world/stem-sway.ts hikersAbout). Returns the stems newly met. */
+    walk:walkBend.update,
+    /** Whether something bent moved this frame: the torch's shadow is drawn again. */
+    get bending(){return walkBend.moving;},
     /** What the distant forest (far-forest.ts) draws its trees from: every model's trunk and full crown with their materials
      *  (the light crown's sprays left a third of an impostor's crown open and its limbs showing), and a tree's width. */
     impostorSource:{
-      models:models.map((model,m)=>{const kind=kindOfModel(m);return {trunk:model.farTrunk,crown:model.farCrown,bark:kind<2?pineBark:kind<4?spruceBark:kind<6?birchBark:oakBark,leaves:crownMaterial(kind)};}),
+      models:models.map((model,m)=>{const kind=kindOfModel(m);return {trunk:model.farTrunk,crown:model.farCrown,bark:kind<2?pineBark:kind<4?spruceBark:kind<6?birchBark:oakBark,leaves:crownMaterial(kind),share:kind<4?NEEDLE_SHARE:1};}),
       modelOf:(kind:number,seed:number)=>modelOf({kind,seed} as Tree),
       girth:(kind:number,height:number,width:number)=>girth({kind,height,width} as Tree),
       /** The host's distant Listener uses the same trunk radius as a player in that stand. */
@@ -921,6 +1227,14 @@ export function createForest(scene: THREE.Scene, heightAt: (x: number, z: number
       if(disposed)return false;
       windTime.value = time;
       forestEye.value.copy(player);
+      // The impostors stand (far-forest.ts): the streamed trees hand over to them nearer, and the next rebuild places accordingly.
+      // (With ?perf-off=forestPrograms the band is written into each shader and stays.)
+      if(handOver===TREE_RANGE&&sharePrograms&&!DEV_TREE_RANGE&&!DEV_TREE_HAND&&scene.userData[IMPOSTORS_STAND]){
+        handOver=TREE_HAND_NEAR[1];treeBand.set(TREE_HAND_NEAR[0]**2,TREE_HAND_NEAR[1]**2);rescan=true;
+      }
+      // The settings moved the hand-overs: nearer takes effect at once, farther once the forest is placed that far.
+      const wanted=handOver===TREE_RANGE?1:wantedReach(scene);
+      if(wanted!==placedReach){placedReach=wanted;rescan=true;forestScale.trees.value=Math.max(forestScale.trees.value,1/wanted**2);}
       if(starting){
         const coverage=terrain!();
         if(coverage.pendingNear>0){
@@ -933,7 +1247,7 @@ export function createForest(scene: THREE.Scene, heightAt: (x: number, z: number
       if(!job){
         const changed=rescan||player.distanceToSquared(lastPosition)>20;
         const rebuilt=rescan||player.distanceToSquared(lastRenderPosition)>FOREST_STEP**2;rescan=false;
-        if(changed||rebuilt){job=build(player.clone(),changed,rebuilt,perfOn('slicedForest'),slice);jobVisuals=rebuilt;}
+        if(changed||rebuilt){job=build(player.clone(),changed,rebuilt,perfOn('slicedForest'),slice);jobVisuals=rebuilt;jobReach=placedReach;}
       }
       let swapped=false;
       const worked=!!job;
@@ -942,7 +1256,7 @@ export function createForest(scene: THREE.Scene, heightAt: (x: number, z: number
         // Past that (a jump, flying, or a very low frame rate) the rest of the rebuild is done now rather than show the gap.
         const late=!starting&&player.distanceToSquared(lastRenderPosition)>(FOREST_BUFFER-.25)**2;
         if(late)runToEnd(job);
-        if(late||runSlice(job,slice)){swapped=jobVisuals;job=undefined;}
+        if(late||runSlice(job,slice)){swapped=jobVisuals;job=undefined;if(swapped)forestScale.trees.value=1/Math.min(jobReach,placedReach)**2;}
       }
       undergrowth.update(time, player, worked);
       if(starting&&!job&&!rescan&&!scansPending&&undergrowth.planted&&player.distanceToSquared(lastRenderPosition)<=FOREST_STEP**2)starting=false;
@@ -952,7 +1266,8 @@ export function createForest(scene: THREE.Scene, heightAt: (x: number, z: number
       if (disposed) return; disposed = true; job = undefined; undergrowth.dispose(); scene.remove(group);
       scene.onBeforeRender=renderStart;scene.onAfterRender=renderEnd;if(shadowMap&&shadowMap.render===watching)shadowMap.render=shadowRender!; for (const b of batchers) b.dispose(); geometries.forEach(g => g.dispose()); textures.forEach(t => t.dispose());
       for (const map of [stonesMaterial.map, stonesMaterial.normalMap, stonesMaterial.roughnessMap]) map?.dispose();
-      [birchBark, oakBark, logBark, pineBark, spruceBark, pineNeedles, spruceNeedles, oakLeaves, birchLeaves, ...crownCasters.values(), ...stoneMaterials, leafMaterial, woodMaterial, rootDepth, rootDistance, ...natureMaterials].forEach(m => m.dispose());cells.clear();
+      [birchBark, oakBark, logBark, pineBark, spruceBark, ...rootWood, pineNeedles, spruceNeedles, oakLeaves, birchLeaves, ...crownCasters.values(), ...crownDepths.values(), ...stoneMaterials, leafMaterial, woodMaterial, rootDepth, rootDistance, ...natureMaterials,
+        snagBark, windBark, torn, pebbled, paleWood, ...youngLooks.flatMap(l => [l.material, l.depth]), ...Object.values(debrisLooks).map(l => l[1])].forEach(m => m.dispose());cells.clear();
     },
   };
 }

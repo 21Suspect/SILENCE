@@ -11,30 +11,50 @@ index.html            page shell; loads game/main.ts
 game/                 all game code
   main.ts             entry point: starts the game in <main id="game">
   core/               engine.ts (main loop, input, camera, frame order, dev hooks), settings, resolution (quality.ts),
+                      quality levels (quality-levels.ts) and the automatic choice among them (auto-quality.ts),
                       perf switches (perf-flags.ts), time slicing (time-slice.ts), tap detection, the device and its
                       per-device policies (device.ts), launch and frame pacing (frame-limit.ts), co-op transport (coop.ts)
                       and the bridges from messages to game state (party-game.ts and field-rescue.ts)
   sim/                rules and simulation in plain TypeScript: no three.js, no DOM
     creature/         the Listener's mind: brain (behaviours, CREATURE_TUNING), navigation, sighting, the den descent, first crossing,
                       visibility, surface climbing, articulation and developer encounter scripts
-    player/           stamina, ladders, bicycle, breathing, pebbles, capture timing
-    run/              day and dawn rules, noise history, seeded gear and salvage, party validation, first aid and rescue
+    player/           locomotion (how the player moves on foot, shared with the playtest bots), stamina, ladders, bicycle, breathing, pebbles, flares, hides (hide.ts), capture timing
+    run/              day and dawn rules, noise history, seeded gear and salvage, places with a job (place-jobs.ts: bell, siren,
+                      fire finder), party validation, first aid and rescue
     world/            heights and geography (world.ts), noise, landform, coast, seeded layout of POIs (world-layout.ts),
-                      natural placement, roads, water depth, the collision world (collision.ts)
+                      wayside sites and hides beside the trails (wayside-sites.ts, hide-sites.ts), finger posts (signposts.ts), the
+                      forest from the ground up (site.ts -> stands.ts -> placement.ts: docs/forest.md), roads, water depth, the
+                      collision world (collision.ts), thin growth giving way to hikers (stem-sway.ts) and the trodden trail (tread.ts)
     objectives/       shared gear, repair and rescue reducer, station actions, board text and per-player route guidance
   render/             everything drawn with three.js
     world/            terrain (+ terrain-worker), forest, undergrowth, vegetation batches, river, sky, atmosphere (fog and
                       post chain), sun shadows, street lights, power lines, materials (texture-variation.ts patches;
                       bark-relief.ts gives trunks parallax, sun self-shadow and cavity; relief-math.ts mirrors the ground's
-                      relief march and patch height blend), ambient life; the far levels of detail: impostors.ts (the
-                      world's own models photographed into atlases), far-forest / far-scatter / far-plants (the same
+                      relief march and patch height blend), walk-bend.ts (young and thin trees and plants give way to hikers),
+                      windfall.ts (how fallen trunks end: sawn, snapped or tipped over with their roots; which is which is
+                      sim/world/windfall-kind.ts), ambient life; the far levels of detail: impostors.ts (the world's own models
+                      photographed into atlases), far-forest / far-scatter / far-plants (the same
                       layout and ecology over the whole island, far-forest-bake and far-plants-worker off the main
-                      thread), far-shadow.ts (the island-wide sun shadow), lod-dither.ts (the shared hand-over dither)
-    props/            POIs (streamed GLB props, mesh levels of detail from tools/assets/prop-lod.mjs), doors, the rebuilt world's assembly (world-v2.ts), story props,
-                      interaction prompts and work, escape stations, crew, body camera, first aid, hiker physics and flashlight
+                      thread), far-shadow.ts (the island-wide sun shadow), lod-dither.ts (the shared hand-over dither);
+                      sky-field.ts (how much sky each spot sees through the trees); the near forest: tree-range.ts (where a tree
+                      hands over to its photograph), tree-roots.ts with root-system.ts (how roots grow) and root-mesh.ts (their
+                      skin), stem-skin.ts (bark on trunks and boughs without a seam); the floor: ground-floor.ts (which scan lies
+                      where), floor-cards.ts and floor-textures.ts (the low plants), noise-lattice.ts (the shaders' noise from one
+                      texture); the sky: cloud-map.ts / cloud-noise.ts / cloud-map-math.ts (volumetric clouds and their shadows),
+                      sun-moon.ts and sun-moon-math.ts (the discs, the moon's phase and map)
+    post/             the light that is not the sun (ambient-light.ts) and the creases it does not reach (ambient-occlusion.ts),
+                      sun-flare.ts (what sunglasses make of the sun and moon), the grade by hour and the final image: how it all
+                      adds up is docs/lighting.md
+    props/            POIs (streamed GLB props, mesh levels of detail from tools/assets/prop-lod.mjs; merge-parts.ts joins a
+                      prop's parts into fewer draws, scatter-batches.ts culls the scattered ones in groups), doors, the rebuilt world's assembly (world-v2.ts), story props,
+                      interaction prompts and work, escape stations, crew, body camera, first aid, hiker physics and flashlight;
+                      the hikers' joints (hiker-model.ts) and the clothed body worn over them (hiker-skin.ts, built by
+                      tools/assets/hiker, with its own levels of detail), hides, flares, finger posts and the places' jobs
     creature/         encounters.ts (hosts the brain in the scene), the Listener's model, rig and gait, tree crawl, its
                       layered skin (creature-skin.ts), jaw, attack pose, contact effects and the dislodged camera
-    gpu/              warm-up queue, tiled texture uploads, shadow programs, unlit-light guards
+    gpu/              warm-up queue, tiled texture uploads, BC7 compression of image textures on the GPU (texture-compressor.ts),
+                      texture filtering by use (filter-policy.ts), context-loss hooks, shadow programs and reads of their depths
+                      (shadow-depth.ts), unlit-light guards, sky light at one read (even-sky.ts), the GPU timer (gpu-timer.ts)
   audio/              Web Audio for ambience, creature sounds, hearing cues, movement, machines and contact effects
   ui/                 arrival, pause menu (admin.ts), paper map and route tabs, field, objective and stamina HUD, performance overlay and its statistics, the loading
                       corner on the black veil (loading-hud.ts; loading-progress.ts works out its words and bar)
@@ -52,7 +72,7 @@ tools/
   world-map.mjs       top-down maps of generated worlds
 public/               served as is: GLB models, textures, audio, sky
 assets/               editable sources: .blend files, art, review captures (not served)
-docs/                 design notes (creature-ai-plan.md)
+docs/                 design notes (new-direction.md leads)
 ```
 
 ## Rules
@@ -75,6 +95,12 @@ slices → world props, doors, objectives → the creature (encounters.ts runs t
 cadence → audio → draw (atmosphere.ts: shadows, scene, water, fog, resolve, anti-aliasing) → one GPU warm-up step →
 performance overlay. The render size is the player's resolution choice (core/quality.ts); nothing scales it on its own. Its
 default, Auto, is the one per-device choice: 1080 rows on a high-density screen, native on an ordinary one (core/device.ts).
+
+What is drawn at that size is a quality level (core/quality-levels.ts). The engine computes it from the settings and hands it to
+the renderers through `scene.userData.graphics*` in resize(). On Automatic, core/auto-quality.ts picks Low, Medium or High: by
+the GPU's name or what it ran last, settled from frames timed behind the loading veil (drawn from outside the cabin door), then
+one level down if the GPU keeps falling behind in play, a costly thing at a time. `__SILENCE__.perf.quality()` shows what runs
+and why, `quality('low')` holds a level, `quality({ gpuLoad: 20, live: true })` makes up GPU cost to watch it react.
 
 ## Preparing the island
 

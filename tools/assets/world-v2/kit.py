@@ -265,11 +265,12 @@ class Model:
         e = min(r * 0.12, 0.012)
         self.lathe([(0, 0), (r - e, 0), (r, 0.0 + e / max(math.dist(a, b), 1e-3)), (r2, 1 - e / max(math.dist(a, b), 1e-3)), (r2 - e, 1), (0, 1)], a, b, mat, sides)
 
-    def tube(self, points, r, mat, sides=8, wear=0.0):
-        """Round pipe through points. Its frame is carried along the path, so bends cannot twist."""
+    def tube(self, points, r, mat, sides=8, wear=0.0, soft=True):
+        """Round pipe through points. Its frame is carried along the path, so bends cannot twist. `soft` off leaves the corners as
+        given, for a path that is already a sampled curve."""
         points = [np.asarray(p, float) for p in points]
         # Round off corners, so a bent pipe bends instead of kinking.
-        if len(points) > 2:
+        if soft and len(points) > 2:
             soft = [points[0]]
             for k in range(1, len(points) - 1):
                 p, a, b = points[k], points[k - 1], points[k + 1]
@@ -303,13 +304,15 @@ class Model:
                 faces.append((k * s + j, k * s + j + 1, (k + 1) * s + j + 1, (k + 1) * s + j))
         self.add(mat, verts, normals, uvs, faces, wear=wear)
 
-    def wire(self, a, b, sag, r, mat="steel", segs=10):
+    def wire(self, a, b, sag, r, mat="steel", segs=10, soft=True):
         a, b = np.asarray(a, float), np.asarray(b, float)
         pts = []
         for i in range(segs + 1):
             t = i / segs
             pts.append(a + (b - a) * t - np.array((0, sag * 4 * t * (1 - t), 0)))
-        self.tube(pts, r, mat, 4)
+        # A sag sampled this finely turns by a degree or three at each point: rounding those off moves the line .3 mm at most and
+        # costs five rings a point, so a line near enough to count can go without (graves and shrine: 4,000 to 800 triangles).
+        self.tube(pts, r, mat, 4, soft=soft)
 
     def surface(self, mat, fn, nu, nv, uv_scale=(1, 1), flip=False, wear=None, metres_per_uv=.5, density=1.0):
         """Parametric sheet: fn(u, v) -> position, for canvas, tin and the like."""

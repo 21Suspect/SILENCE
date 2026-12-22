@@ -1,5 +1,6 @@
 import * as THREE from 'three';
 import { LIGHT_TUNING } from '../../core/light-tuning';
+import { litInEveryPass } from '../world/pass-lights';
 import { carries, padReady, PAD_RESERVE, watchUntil, type ObjectiveAction, type ObjectiveState } from '../../sim/objectives/objectives';
 import { placeLocal } from '../../sim/world/world-layout';
 import type { RunAudio } from '../../audio/helicopter-audio';
@@ -154,7 +155,7 @@ export function createLandingPad(o: LandingPadOptions) {
 
   // --- the lamps' light: two point lights that always exist ----------------------------------------
   const lights = [0, 1].map(k => {
-    const l = new THREE.PointLight(0xffa850, 0, PAD_LIGHT.reach, 2); l.name = `Pad light ${k}`; l.castShadow = false; l.layers.enable(3); root.add(l);
+    const l = new THREE.PointLight(0xffa850, 0, PAD_LIGHT.reach, 2); l.name = `Pad light ${k}`; l.castShadow = false; litInEveryPass(l); root.add(l);
     if (centre) l.position.copy(centre).y += 4.5;
     return l;
   });

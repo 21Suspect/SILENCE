@@ -37,10 +37,22 @@ export function createBoardMaps(o: BoardMapOptions) {
 
   // Without a document (the world built under node for tests and the playtest bot) there is nothing to print on: the boards keep
   // their baked poster, and no slice is left running after a test has ended.
-  if (typeof document !== 'undefined') void loadMapData().then(data => runSliced(g => renderMap(data, { w: 600, h: 600, dpr: SIZE / 600, style: 'board' }, g))).then(made => {
+  const print = () => loadMapData().then(data => runSliced(g => renderMap(data, { w: 600, h: 600, dpr: SIZE / 600, style: 'board' }, g)));
+  // A GPU reset can take a 2D canvas's picture with it (Chrome keeps large canvases on the GPU), which left the boards black:
+  // when a canvas says it is back, print the sheet into it again and redraw the rings.
+  const reprint = () => void print().then(made => {
+    if (disposed || !sheet) return;
+    const g = sheet.canvas.getContext('2d')!;
+    g.setTransform(1, 0, 0, 1, 0, 0); g.clearRect(0, 0, sheet.canvas.width, sheet.canvas.height); g.drawImage(made.canvas, 0, 0);
+    ringKey = '#'; lastCheck = -1;
+    for (const t of textures.values()) t.needsUpdate = true;
+  });
+  if (typeof document !== 'undefined') void print().then(made => {
     if (disposed) return;
     sheet = made;
+    made.canvas.addEventListener?.('contextrestored', reprint);
     ringCanvas = document.createElement('canvas'); ringCanvas.width = made.canvas.width; ringCanvas.height = made.canvas.height;
+    ringCanvas.addEventListener?.('contextrestored', reprint);
     for (const id of o.boards) textures.set(id, texture(id === o.ringBoard ? ringCanvas : made.canvas));
     ringKey = '#'; lastCheck = -1;
   });

@@ -3,9 +3,11 @@ import type { RunState } from '../sim/run/run';
 import type { RescueState } from '../sim/run/rescue';
 import type { CaptureStamp } from '../sim/player/capture';
 import type { PebbleRequest, PebbleState } from '../sim/player/pebble-pocket';
+import type { FlareRequest, FlareState } from '../sim/player/flare-pocket';
+import type { HideRequest, HideRoomsState } from '../sim/player/hide';
 import type { DoorUpdate, Input as HikerInput, Mark, Pose, Sound } from '../sim/run/party';
 
-export type Input = HikerInput & { pebble?: PebbleRequest };
+export type Input = HikerInput & { pebble?: PebbleRequest; flare?: FlareRequest; hide?: HideRequest };
 
 export type Cue = { id: number; kind: string; at: number; x: number; y: number; z: number };
 export type Body = {
@@ -17,7 +19,7 @@ export type Snapshot = {
   run: RunState; hours: number; elapsed: number; paused: boolean; wake: number; taken?: string;
   members: [string, Pose][]; body: Body; doors: DoorUpdate[]; mark?: Mark; capture?: CaptureStamp;
   objectives?: ObjectiveState; events?: ObjectiveEvent[]; sounds?: Sound[];
-  rescue?: RescueState; pebbles?: PebbleState;
+  rescue?: RescueState; pebbles?: PebbleState; flares?: FlareState; hides?: HideRoomsState;
 };
 export type PartyEvents = {
   roster(ids: string[]): void; input(id: string, data: Input): void; world(data: Snapshot): void; closed(reason: string): void;
@@ -61,7 +63,7 @@ export function createCoop(seed: number) {
     },
     listen(callbacks: PartyEvents) { events = callbacks; },
     input(data: Input) {
-      return !!(guest && code) && send({ type: 'input', data }, !!(data.action || data.door || data.ping || data.rescue || data.pebble || data.attending===0));
+      return !!(guest && code) && send({ type: 'input', data }, !!(data.action || data.door || data.ping || data.rescue || data.pebble || data.flare || data.hide || data.attending===0));
     },
     world(data: Snapshot) {
       return !!(!guest && code && ids.length > 1) && send({ type: 'world', data }, !!data.events?.length || !!data.sounds?.some(n => n.source === 'stone'));

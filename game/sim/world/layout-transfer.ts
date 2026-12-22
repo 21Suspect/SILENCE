@@ -11,6 +11,7 @@ export type LayoutPacket = {
   hole: { before: number; at: [number, number] };
   failed: string[];
   scatter: PoiPlacement[];
+  hides: PoiPlacement[];
 };
 
 // Only a worker calls installLayout, before importing any module that can reach world-layout.

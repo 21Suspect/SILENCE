@@ -2,7 +2,10 @@ import * as THREE from 'three';
 import { horizonGLSL } from './terrain-horizon';
 import { farShadowGLSL, type FarShadow } from './far-shadow';
 import { lodDitherGLSL } from './lod-dither';
+import { leafColour, leafCover, leafSurface, leafThrough } from './foliage-shading';
 import { perfOn } from '../../core/perf-flags';
+import { freeze } from './static';
+import { onContextLoss } from '../gpu/context-loss';
 
 /**
  * Impostors: the far levels of detail of the world's own models (trees, plants, rocks, logs). Each model is photographed at load
@@ -29,19 +32,24 @@ import { perfOn } from '../../core/perf-flags';
 export const IMPOSTOR_VIEWS = 8;
 const UP = new THREE.Vector3(0, 1, 0);
 
-/** A model: its parts with their materials (`foliage` is kept for the callers; every part is baked by the same rules). */
-export type ImpostorModel = { parts: { geometry: THREE.BufferGeometry; material: THREE.Material | THREE.Material[]; foliage?: boolean }[] };
+/** A model: its parts with their materials. `leafShare`: a tree whose `foliage` parts wear the crowns' material (foliage-shading.ts), and the
+ *  share of the light through a leaf they pass (forest.ts foliageWind). */
+export type ImpostorModel = { leafShare?: number; parts: { geometry: THREE.BufferGeometry; material: THREE.Material | THREE.Material[]; foliage?: boolean }[] };
 export type ImpostorAtlas = ReturnType<typeof createImpostorAtlas>;
 
 /** One part's look for the bake: its colour (map x colour x vertex colour), or its normal in the model's frame, where it is solid. */
-function bakeMaterial(source: THREE.Material, foliage: boolean, centreY: { value: number }) {
+function bakeMaterial(source: THREE.Material, leaf: boolean, centreY: { value: number }) {
   const m = source as THREE.MeshStandardMaterial;
   return new THREE.ShaderMaterial({
     vertexColors: !!m.vertexColors, side: THREE.DoubleSide,
     uniforms: {
       uMap: { value: m.map ?? null }, uHasMap: { value: m.map ? 1 : 0 }, uAlpha: { value: m.alphaMap ?? null }, uHasAlpha: { value: m.alphaMap ? 1 : 0 },
-      uColor: { value: m.color?.clone() ?? new THREE.Color(1, 1, 1) }, uMode: { value: 0 }, uCentreY: centreY, uFoliage: { value: foliage ? 1 : 0 },
+      uColor: { value: m.color?.clone() ?? new THREE.Color(1, 1, 1) }, uMode: { value: 0 }, uCentreY: centreY,
+      // A crown's vertex colour is toned down before its scan is multiplied in (leafSurface).
+      uTintKept: { value: leaf ? leafColour.value : 1 },
       uCut: { value: Math.max(.3, m.alphaTest || 0) },
+      // Grass whose normals are bent to the sky lights the same from both faces (undergrowth.ts).
+      uOneNormal: { value: m.userData?.oneNormal ? 1 : 0 },
     },
     vertexShader: `varying vec2 vUv;varying vec3 vObjNormal,vObjPos,vTint;
       void main(){vUv=uv;vObjNormal=normal;vObjPos=position;
@@ -51,13 +59,13 @@ function bakeMaterial(source: THREE.Material, foliage: boolean, centreY: { value
           vTint=vec3(1.);
         #endif
         gl_Position=projectionMatrix*modelViewMatrix*vec4(position,1.);}`,
-    fragmentShader: `uniform sampler2D uMap,uAlpha;uniform vec3 uColor;uniform float uHasMap,uHasAlpha,uMode,uCentreY,uFoliage,uCut;varying vec2 vUv;varying vec3 vObjNormal,vObjPos,vTint;
+    fragmentShader: `uniform sampler2D uMap,uAlpha;uniform vec3 uColor;uniform float uHasMap,uHasAlpha,uMode,uCentreY,uTintKept,uCut,uOneNormal;varying vec2 vUv;varying vec3 vObjNormal,vObjPos,vTint;
       void main(){
         if(uHasAlpha>.5&&texture2D(uAlpha,vUv).g<uCut)discard;
-        if(uMode<.5){gl_FragColor=vec4((uHasMap>.5?texture2D(uMap,vUv).rgb:vec3(1.))*uColor*vTint,1.);return;}
+        if(uMode<.5){vec3 tint=uColor*vTint;tint=mix(vec3(dot(tint,vec3(.2126,.7152,.0722))),tint,uTintKept);gl_FragColor=vec4((uHasMap>.5?texture2D(uMap,vUv).rgb:vec3(1.))*tint,1.);return;}
         // Exactly the normal the streamed model shades with: its own (a crown's cards carry the crown's outward volume normal,
         // conifer.ts), turned to the eye on a card's back face as three does for double-sided materials.
-        vec3 n=normalize(vObjNormal);if(!gl_FrontFacing)n=-n;
+        vec3 n=normalize(vObjNormal);if(!gl_FrontFacing&&uOneNormal<.5)n=-n;
         gl_FragColor=vec4(n*.5+.5,1.);
       }`,
   });
@@ -78,9 +86,11 @@ export function mapsLoaded(textures: Iterable<THREE.Texture | null | undefined>,
   return true;
 }
 
-/** `frame` is the texels a view gets; `clear` the colour the edges' mip levels fade to (the models' own dark tone). */
-export function createImpostorAtlas(renderer: THREE.WebGLRenderer, models: ImpostorModel[], { frame = 256, clear = [.035, .05, .03] as readonly [number, number, number], selfShade = false } = {}) {
-  const count = models.length, width = frame * IMPOSTOR_VIEWS, height = frame * count;
+/** `frame` is the texels a view gets (one number, or [across, up]: a tree is taller than it is wide, and up is where its texels
+ *  run short first); `clear` the colour the edges' mip levels fade to (the models' own dark tone). */
+export function createImpostorAtlas(renderer: THREE.WebGLRenderer, models: ImpostorModel[], { frame = 256 as number | readonly [number, number], clear = [.035, .05, .03] as readonly [number, number, number], selfShade = false } = {}) {
+  const [across, up] = typeof frame === 'number' ? [frame, frame] : frame;
+  const count = models.length, width = across * IMPOSTOR_VIEWS, height = up * count;
   const target = (srgb: boolean, scale: number) => {
     const t = new THREE.WebGLRenderTarget(width * scale, height * scale, { depthBuffer: false, generateMipmaps: true, minFilter: THREE.LinearMipmapLinearFilter, magFilter: THREE.LinearFilter });
     if (srgb) t.texture.colorSpace = THREE.SRGBColorSpace;
@@ -92,6 +102,23 @@ export function createImpostorAtlas(renderer: THREE.WebGLRenderer, models: Impos
   const albedo = target(true, 1), normals = target(false, .5);
   /** Per model, in model units: the frame's width and height, its centre's height and the model's reach from its axis. */
   const frames = Array.from({ length: count }, () => new THREE.Vector4());
+  // Each model's share of open sky, area-weighted over its `skyHidden` (tree-parts.ts; 1 for models without): a far one's sky
+  // light is dimmed by it as the near one's is vertex by vertex, and no occlusion is painted into the photographed colour.
+  const openSky = Float32Array.from(models, model => {
+    let area = 0, hidden = 0;
+    const a = new THREE.Vector3(), b = new THREE.Vector3(), c = new THREE.Vector3();
+    for (const { geometry } of model.parts) {
+      const position = geometry.getAttribute('position'), occlusion = geometry.getAttribute('skyHidden'), index = geometry.index;
+      const corner = (i: number) => index ? index.getX(i) : i;
+      for (let i = 0, n = index ? index.count : position.count; i + 2 < n; i += 3) {
+        const p = corner(i), q = corner(i + 1), r = corner(i + 2);
+        const size = b.fromBufferAttribute(position, q).sub(a.fromBufferAttribute(position, p)).cross(c.fromBufferAttribute(position, r).sub(a)).length();
+        area += size; if (occlusion) hidden += size * (occlusion.getX(p) + occlusion.getX(q) + occlusion.getX(r)) / 3;
+      }
+    }
+    return area ? 1 - hidden / area : 1;
+  });
+  const leafShare = Float32Array.from(models, model => model.leafShare ?? 0);
   const textures = new Set<THREE.Texture>();
   for (const model of models) for (const part of model.parts) for (const material of Array.isArray(part.material) ? part.material : [part.material]) {
     const m = material as THREE.MeshStandardMaterial;
@@ -99,6 +126,8 @@ export function createImpostorAtlas(renderer: THREE.WebGLRenderer, models: Impos
   }
   let baked = false;
   const created = performance.now();
+  // A lost context empties the two targets; photograph the models again once their maps are back (engine.ts rebuildBaked).
+  const unhook = onContextLoss(renderer, { rebuild: () => { if (baked) bake(); } });
   function bake() {
     const scene = new THREE.Scene(), centreY = { value: 0 };
     const meshes: THREE.Mesh[] = [];
@@ -108,8 +137,8 @@ export function createImpostorAtlas(renderer: THREE.WebGLRenderer, models: Impos
     for (const t of [albedo, normals]) { t.texture.generateMipmaps = true; renderer.initRenderTarget(t); t.texture.generateMipmaps = false; }
     renderer.setRenderTarget(albedo); renderer.setClearColor(new THREE.Color(...clear), 0); renderer.clear();
     renderer.setRenderTarget(normals); renderer.setClearColor(new THREE.Color(.5, 1, .5), 0); renderer.clear();
-    const fine = new THREE.WebGLRenderTarget(frame * 4, frame * 4, { type: THREE.HalfFloatType, depthBuffer: true });
-    fine.depthTexture = new THREE.DepthTexture(frame * 4, frame * 4, THREE.UnsignedIntType);
+    const fine = new THREE.WebGLRenderTarget(across * 4, up * 4, { type: THREE.HalfFloatType, depthBuffer: true });
+    fine.depthTexture = new THREE.DepthTexture(across * 4, up * 4, THREE.UnsignedIntType);
     const shrink = new THREE.ShaderMaterial({
       uniforms: { uSource: { value: fine.texture }, uDepth: { value: fine.depthTexture }, uRange: { value: 1 }, uMode: { value: 0 }, uOrigin: { value: new THREE.Vector2() }, uFactor: { value: 4 }, uClear: { value: new THREE.Vector3(...clear) },
         uAspect: { value: 1 }, uNear: { value: 0 }, uAxis: { value: 1 }, uReach: { value: 1 }, uSelfShade: { value: selfShade ? 1 : 0 } },
@@ -156,23 +185,23 @@ export function createImpostorAtlas(renderer: THREE.WebGLRenderer, models: Impos
         part.geometry.computeBoundingBox(); box.union(part.geometry.boundingBox!);
         const position = part.geometry.getAttribute('position');
         for (let i = 0; i < position.count; i++) reach = Math.max(reach, Math.hypot(position.getX(i), position.getZ(i)));
-        const mesh = new THREE.Mesh(part.geometry, Array.isArray(part.material) ? part.material.map(x => bakeOf(x, !!part.foliage)) : bakeOf(part.material, !!part.foliage)); scene.add(mesh); meshes.push(mesh);
+        const mesh = new THREE.Mesh(part.geometry, Array.isArray(part.material) ? part.material.map(x => bakeOf(x, !!part.foliage && !!model.leafShare)) : bakeOf(part.material, !!part.foliage && !!model.leafShare)); scene.add(mesh); meshes.push(mesh);
       }
       // The axis is the model's own (x, z) origin, about which its instances turn: a frame round it as wide as the model's reach
       // holds every view without clipping a corner.
       const wide = reach * 2 * 1.04, tall = (box.max.y - box.min.y) * 1.04, cy = (box.min.y + box.max.y) / 2, back = Math.max(wide, tall) * 2;
       frames[m].set(wide, tall, cy, reach); centreY.value = cy;
       camera.left = -wide / 2; camera.right = wide / 2; camera.top = tall / 2; camera.bottom = -tall / 2; camera.near = .01; camera.far = back * 2; camera.updateProjectionMatrix();
-      const u = shrink.uniforms; u.uAspect.value = tall / wide; u.uNear.value = camera.near; u.uAxis.value = back; u.uReach.value = Math.max(reach, 1e-3);
+      const u = shrink.uniforms; u.uAspect.value = tall / wide * across / up; u.uNear.value = camera.near; u.uAxis.value = back; u.uReach.value = Math.max(reach, 1e-3);
       for (let k = 0; k < IMPOSTOR_VIEWS; k++) {
         const a = k / IMPOSTOR_VIEWS * Math.PI * 2;
         camera.position.set(Math.sin(a) * back, cy, Math.cos(a) * back); camera.lookAt(0, cy, 0); camera.updateMatrixWorld();
         for (const [t, mode] of [[albedo, 0], [normals, 1]] as const) {
           for (const mat of materials.values()) mat.uniforms.uMode.value = mode;
           renderer.setRenderTarget(fine); renderer.setClearColor(new THREE.Color(0, 0, 0), 0); renderer.clear(); renderer.render(scene, camera);
-          const f = mode ? frame / 2 : frame;
-          shrink.uniforms.uMode.value = mode; shrink.uniforms.uOrigin.value.set(k * f, m * f); shrink.uniforms.uFactor.value = mode ? 8 : 4; shrink.uniforms.uRange.value = camera.far - camera.near;
-          t.viewport.set(k * f, m * f, f, f); t.scissor.copy(t.viewport); t.scissorTest = true;
+          const fw = mode ? across / 2 : across, fh = mode ? up / 2 : up;
+          shrink.uniforms.uMode.value = mode; shrink.uniforms.uOrigin.value.set(k * fw, m * fh); shrink.uniforms.uFactor.value = mode ? 8 : 4; shrink.uniforms.uRange.value = camera.far - camera.near;
+          t.viewport.set(k * fw, m * fh, fw, fh); t.scissor.copy(t.viewport); t.scissorTest = true;
           renderer.setRenderTarget(t); renderer.render(quad, quadCamera);
         }
       }
@@ -185,12 +214,12 @@ export function createImpostorAtlas(renderer: THREE.WebGLRenderer, models: Impos
     baked = true;
   }
   return {
-    albedo, normals, frames, count, width, height,
+    albedo, normals, frames, openSky, leafShare, count, width, height,
     get baked() { return baked; },
     /** True once every map the models read has loaded. */
     ready: () => mapsLoaded(textures, created),
     bake,
-    dispose() { albedo.dispose(); normals.dispose(); },
+    dispose() { unhook(); albedo.dispose(); normals.dispose(); },
   };
 }
 
@@ -207,6 +236,8 @@ export type ImpostorLook = {
   cut?: number;
   /** Sky light kept (stands and thickets block much of the sky). */
   sky?: number;
+  /** The hand-over's scale, shared with the streamed models it takes over from (tree-range.ts forestScale). */
+  reach?: { value: number };
   /** Each instance carries its own bands (iFade: in from, in to, out from, out to, metres): plants of several kinds in one draw. */
   instanceFade?: boolean;
 };
@@ -219,10 +250,11 @@ export function impostorMaterial(atlas: ImpostorAtlas, scene: THREE.Scene, eye: 
   const material = new THREE.MeshStandardMaterial({ color: 0xffffff, roughness: .9, metalness: 0, alphaToCoverage: true });
   material.onBeforeCompile = shader => {
     shader.uniforms.uAlbedo = { value: atlas.albedo.texture }; shader.uniforms.uNormals = { value: atlas.normals.texture };
-    shader.uniforms.uFrames = { value: atlas.frames }; shader.uniforms.uEye = eye;
+    shader.uniforms.uFrames = { value: atlas.frames }; shader.uniforms.uEye = eye; shader.uniforms.uReach = look.reach ?? { value: 1 }; shader.uniforms.uLeafCover = leafCover; shader.uniforms.uOpenSky = { value: atlas.openSky };
+    shader.uniforms.uLeafThrough = leafThrough.color; shader.uniforms.uLeafForward = leafThrough.forward; shader.uniforms.uLeafShare = { value: atlas.leafShare };
     if (farShadow) Object.assign(shader.uniforms, farShadow.uniforms);
     shader.uniforms.uSunDirection = { get value() { return (scene.userData.sunDirection as THREE.Vector3 | undefined) ?? UP; } };
-    shader.vertexShader = `attribute vec3 iPos,iTint;attribute vec4 iShape,iFade;attribute vec4 horizonA,horizonB;uniform vec4 uFrames[${count}];uniform vec3 uEye;
+    shader.vertexShader = `attribute vec3 iPos,iTint;attribute vec4 iShape,iFade;attribute vec4 horizonA,horizonB;uniform vec4 uFrames[${count}];uniform vec3 uEye;uniform float uReach;
       varying vec2 vAtlasA,vAtlasB,vFade,vToEye,vCell,vViews;varying float vBlend,vYaw,vUp,vDepthScale,vRow,vReachW;varying vec4 vHorizonA,vHorizonB;varying vec3 vFFWorld,vTintI;\n${shader.vertexShader}`
       .replace('#include <beginnormal_vertex>', `
         // Turned to the eye about its own axis; the view of its model from the eye's side, in its own frame (its yaw undone).
@@ -238,15 +270,15 @@ export function impostorMaterial(atlas: ImpostorAtlas, scene: THREE.Scene, eye: 
         vCell=cell;vViews=vec2(k0,mod(k0+1.,${IMPOSTOR_VIEWS}.));vRow=iShape.w;vReachW=2.*frame.w/frame.x;
         vec2 fromEye=iPos.xz-uEye.xz;float eye2=dot(fromEye,fromEye);
         // In across its band (complementary to the streamed model fading out over it, lod-dither.ts), out where it is a pixel or two.
-        ${look.instanceFade ? 'vFade=vec2(smoothstep(iFade.x*iFade.x,iFade.y*iFade.y,eye2),1.-smoothstep(iFade.z*iFade.z,iFade.w*iFade.w,eye2));' : `vFade=vec2(smoothstep(${(near * near).toFixed(2)},${(far * far).toFixed(2)},eye2),1.-smoothstep(${(out[0] * out[0]).toFixed(1)},${(out[1] * out[1]).toFixed(1)},eye2));`}
+        ${look.instanceFade ? 'vFade=vec2(smoothstep(iFade.x*iFade.x,iFade.y*iFade.y,eye2*uReach),1.-smoothstep(iFade.z*iFade.z,iFade.w*iFade.w,eye2));' : `vFade=vec2(smoothstep(${(near * near).toFixed(2)},${(far * far).toFixed(2)},eye2*uReach),1.-smoothstep(${(out[0] * out[0]).toFixed(1)},${(out[1] * out[1]).toFixed(1)},eye2));`}
         vHorizonA=horizonA;vHorizonB=horizonB;vToEye=toEye;vDepthScale=2.*frame.w*iShape.z;
         vec3 ffWorld=iPos+bbRight*(position.x*frame.x*iShape.z)+vec3(0.,(frame.z+position.y*frame.y)*iShape.y,0.);
         if(vFade.x<=0.||vFade.y<=0.)ffWorld=iPos;
         vFFWorld=ffWorld;
         vec3 objectNormal=vec3(toEye.x,0.,toEye.y);`)
       .replace('#include <begin_vertex>', 'vec3 transformed=ffWorld;');
-    shader.fragmentShader = `uniform sampler2D uAlbedo,uNormals;uniform vec3 uSunDirection;varying vec2 vAtlasA,vAtlasB,vFade,vToEye,vCell,vViews;varying float vBlend,vYaw,vUp,vDepthScale,vRow,vReachW;varying vec3 vFFWorld,vTintI;\n${horizonGLSL}\n${farShadow ? farShadowGLSL : 'float farShadow(vec3 p,float b){return 1.;}'}\n${lodDitherGLSL}
-      vec3 ffNormal,ffPoint;float ffLen=1.;
+    shader.fragmentShader = `uniform sampler2D uAlbedo,uNormals;uniform float uLeafCover,uOpenSky[${count}];uniform vec3 uLeafThrough;uniform float uLeafForward,uLeafShare[${count}];uniform vec3 uSunDirection;varying vec2 vAtlasA,vAtlasB,vFade,vToEye,vCell,vViews;varying float vBlend,vYaw,vUp,vDepthScale,vRow,vReachW;varying vec3 vFFWorld,vTintI;\n${horizonGLSL}\n${farShadow ? farShadowGLSL : 'float farShadow(vec3 p,float b){return 1.;}'}\n${lodDitherGLSL}
+      vec3 ffNormal,ffPoint;float ffLen=1.,ffLeaf=0.;
       // Round partial samples independently through the stand. With the same pattern on every layer a bright sky shows
       // through all the trees at once in diagonal rows. The model and yaw are stable even when the atlas view changes.
       float ffRound(){
@@ -268,12 +300,16 @@ export function impostorMaterial(atlas: ImpostorAtlas, scene: THREE.Scene, eye: 
         return ffAt(k,c);
       }\n${shader.fragmentShader}`
       .replace('#include <map_fragment>', `{
-        // Between two views the two are blended, cover and colour (a per-pixel choice between them read as noise over every model).
+        // Between two views the two are blended, cover and colour (a per-pixel choice between them read as noise over every model),
+        // but only over the middle third: half and half, a pine's tufts were smeared into flat slabs, which showed as soon as the
+        // trees stood in from 53 m, and twice the views (twice the memory) did not mend it. Either side of it the other is not read.
+        float turn=smoothstep(.34,.66,vBlend);
         vec2 gx=dFdx(vAtlasA),gy=dFdy(vAtlasA);
         // Keep the hand-over identical to the near model. After taking derivatives, a rejected pixel needs no atlas reads.
         ${earlyFade ? 'if(lodFadeDiscard(vFade.x,vFade.y))discard;' : ''}
-        vec2 uvA=ffView(vViews.x,-vBlend*${(2 * Math.PI / IMPOSTOR_VIEWS).toFixed(6)},gx,gy),uvB=ffView(vViews.y,(1.-vBlend)*${(2 * Math.PI / IMPOSTOR_VIEWS).toFixed(6)},gx,gy);
-        vec4 a0=textureGrad(uAlbedo,uvA,gx,gy),a1=textureGrad(uAlbedo,uvB,gx,gy);
+        vec2 uvA,uvB;vec4 a0=vec4(0.),a1=vec4(0.),n0=vec4(.5),n1=vec4(.5);
+        if(turn<1.){uvA=ffView(vViews.x,-vBlend*${(2 * Math.PI / IMPOSTOR_VIEWS).toFixed(6)},gx,gy);a0=textureGrad(uAlbedo,uvA,gx,gy);}
+        if(turn>0.){uvB=ffView(vViews.y,(1.-vBlend)*${(2 * Math.PI / IMPOSTOR_VIEWS).toFixed(6)},gx,gy);a1=textureGrad(uAlbedo,uvB,gx,gy);}
         // The cover is the true fraction of each texel the model fills, and a texel is about a pixel where impostors stand in: it
         // goes to the multisampled target as coverage (alpha to coverage), as the streamed crowns' sub-pixel sprays cover part of
         // a pixel's samples. Cut and sharpened instead, every half-filled texel went solid and the far crowns came out a fifth
@@ -283,13 +319,20 @@ export function impostorMaterial(atlas: ImpostorAtlas, scene: THREE.Scene, eye: 
         // rounded up or down by a dither so that on average it is the true cover: rounded to the nearest, a tree under an eighth
         // of a pixel was always rounded away, and far stands seen from above against the ground vanished in whole bands, where
         // the streamed trees' sub-pixel sprays still hit their share of a pixel's samples.
-        float cover=mix(a0.a,a1.a,vBlend),samples=floor(cover*4.+ffRound());
+        float cover=mix(a0.a,a1.a,turn),samples=floor(cover*4.+ffRound());
+        // Without MSAA a pixel is all leaf or none: as many whole pixels as the cover asks for, by the same dither.
+        if(uLeafCover>0.)samples=cover>.12+.76*ffRound()?4.:0.;
         if(samples<=0.${earlyFade ? '' : '||lodFadeDiscard(vFade.x,vFade.y)'})discard;
         diffuseColor.a=min(samples*.25,1.);
-        float w1=a1.a*vBlend,w0=a0.a*(1.-vBlend);
-        diffuseColor.rgb*=(a0.rgb*w0+a1.rgb*w1)/max(w0+w1,1e-3)*vec3(${tint.map(v => v.toFixed(3)).join(',')})*vTintI;
+        float w1=a1.a*turn,w0=a0.a*(1.-turn);
+        vec3 seen=(a0.rgb*w0+a1.rgb*w1)/max(w0+w1,1e-3);
+        // Leaf or wood, told by the hue: blue is .1 to .45 of green in every crown's scans, .6 and up in every bark's. Light shines
+        // through the one; counted for both, the shaded side of a far trunk was more than half as bright as the sunlit one.
+        ${look.translucent ? 'ffLeaf=(1.-smoothstep(.45,.65,seen.b/max(seen.g,1e-4)))*uLeafShare[int(vRow+.5)];' : ''}
+        diffuseColor.rgb*=seen*vec3(${tint.map(v => v.toFixed(3)).join(',')})*vTintI;
         ${stand > 0 ? `diffuseColor.rgb*=mix(${(1 - stand).toFixed(3)},1.,smoothstep(.15,.75,vUp));` : ''}
-        vec4 n0=textureGrad(uNormals,uvA,gx,gy),n1=textureGrad(uNormals,uvB,gx,gy),n=(n0*w0+n1*w1)/max(w0+w1,1e-3);
+        if(w0>0.)n0=textureGrad(uNormals,uvA,gx,gy);if(w1>0.)n1=textureGrad(uNormals,uvB,gx,gy);
+        vec4 n=(n0*w0+n1*w1)/max(w0+w1,1e-3);
         ffNormal=n.xyz*2.-1.;ffLen=clamp(length(ffNormal),0.,1.);
         // The model's real surface under this pixel: in front of or behind the quad by the baked depth, towards or away from the eye.
         ffPoint=vFFWorld-vec3(vToEye.x,0.,vToEye.y)*(n.a-.5)*vDepthScale;
@@ -302,15 +345,21 @@ export function impostorMaterial(atlas: ImpostorAtlas, scene: THREE.Scene, eye: 
         'reflectedLight.directDiffuse += irradiance * BRDF_Lambert( material.diffuseColor );',
         `{float nl=dot( geometryNormal, directLight.direction ),spread=(1.-ffLen)*.25;
         reflectedLight.directDiffuse += ( spread + ffLen * max( nl, 0. ) ) * directLight.color * BRDF_Lambert( material.diffuseColor );
-        ${look.translucent ? `reflectedLight.directDiffuse += ( spread + ffLen * max( - nl, 0. ) ) * directLight.color * BRDF_Lambert( material.diffuseColor ) * vec3( .6, .68, .3 ) * ${look.translucent.toFixed(3)};` : ''}}`))
+        ${look.translucent ? `reflectedLight.directDiffuse += ( spread + ffLen * max( - nl, 0. ) + uLeafForward * pow( saturate( - dot( geometryViewDir, directLight.direction ) ), 3. ) ) * directLight.color * BRDF_Lambert( material.diffuseColor ) * uLeafThrough * ffLeaf * ${look.translucent.toFixed(3)};` : ''}}`))
+      // The sky's light too: it goes from the ground's to the zenith's with the normal's height in a straight line, so its mean over the
+      // normals is its value at the mean one, not at that one drawn out to length 1 (a third too much light from the sky).
+      .replace('#include <lights_pars_begin>', THREE.ShaderChunk.lights_pars_begin.replace('float dotNL = dot( normal, hemiLight.direction );', 'float dotNL = dot( normal, hemiLight.direction ) * ffLen;'))
+      .replace('#include <lights_fragment_maps>', THREE.ShaderChunk.lights_fragment_maps.replace('iblIrradiance += getIBLIrradiance( geometryNormal );', 'iblIrradiance += mix( getIBLIrradiance( - geometryNormal ), getIBLIrradiance( geometryNormal ), .5 + .5 * ffLen );'))
       .replace('#include <normal_fragment_maps>', `{
         float c=cos(vYaw),s=sin(vYaw);
         normal=normalize((viewMatrix*vec4(ffNormal.x*c+ffNormal.z*s,ffNormal.y,-ffNormal.x*s+ffNormal.z*c,0.)).xyz);
       }`)
       .replace('#include <lights_fragment_end>', `#include <lights_fragment_end>
-        {float sh=horizonShadow(normalize(uSunDirection))*farShadow(ffPoint,1.2),sky=horizonSky()*${sky.toFixed(3)};reflectedLight.directDiffuse*=sh;reflectedLight.directSpecular*=sh;reflectedLight.indirectDiffuse*=sky;reflectedLight.indirectSpecular*=sky;}`);
+        {float sh=horizonShadow(normalize(uSunDirection))*farShadow(ffPoint,1.2),sky=horizonSky()*${sky.toFixed(3)}*uOpenSky[int(vRow+.5)];reflectedLight.directDiffuse*=sh;reflectedLight.directSpecular*=sh;reflectedLight.indirectDiffuse*=sky;reflectedLight.indirectSpecular*=sky;}`);
+    // The near crown's needles keep a third of their shine (foliage-shading.ts): so do its far picture's. The bake has their colour.
+    if (look.translucent) leafSurface(shader, '1.', false);
   };
-  material.customProgramCacheKey = () => `silence-impostor-v7-${key}-${treeDither}-${earlyFade}-${near}-${far}-${out[0]}-${tint.join(',')}-${cut}-${stand}-${sky}-${look.translucent ?? 0}-${!!farShadow}-${count}-${!!look.instanceFade}`;
+  material.customProgramCacheKey = () => `silence-impostor-v13-${key}-${treeDither}-${earlyFade}-${near}-${far}-${out[0]}-${tint.join(',')}-${cut}-${stand}-${sky}-${look.translucent ?? 0}-${!!farShadow}-${count}-${!!look.instanceFade}`;
   return material;
 }
 
@@ -420,7 +469,7 @@ function buildMergedImpostors(scene: THREE.Scene, items: ImpostorInstance[], hor
   const drawn = impostorArrays(items.length), geometry = impostorGeometry(drawn, 0, THREE.DynamicDrawUsage);
   geometry.boundingSphere = new THREE.Sphere();
   const mesh = new THREE.Mesh(geometry, material);
-  mesh.name = name; mesh.matrixAutoUpdate = false; mesh.visible = false;
+  mesh.name = name; mesh.matrixAutoUpdate = false; mesh.visible = false; freeze(mesh);
   mesh.layers.set(2); mesh.layers.enable(3); mesh.renderOrder = 1;
   scene.add(mesh);
   const casters: THREE.Mesh[] = [];
@@ -478,7 +527,7 @@ function buildChunkedImpostors(scene: THREE.Scene, items: ImpostorInstance[], ho
     const geometry = impostorGeometry(arrays, list.length);
     geometry.boundingSphere = box.getBoundingSphere(new THREE.Sphere()); geometry.boundingSphere.radius += Math.max(4, tall * .6);
     const mesh = new THREE.Mesh(geometry, material);
-    mesh.name = name; mesh.matrixAutoUpdate = false;
+    mesh.name = name; mesh.matrixAutoUpdate = false; freeze(mesh);
     mesh.layers.set(2); mesh.layers.enable(3); mesh.renderOrder = 1;
     scene.add(mesh); meshes.push(mesh);
     if (caster && farShadow) { const c = new THREE.Mesh(geometry, caster); c.name = `${name} (shadow caster)`; c.matrixAutoUpdate = false; c.frustumCulled = false; farShadow.casters.add(c); casters.push(c); }

@@ -5,10 +5,12 @@ import { SKIFF, MOORINGS } from '../../sim/world/field-sites';
 import { SURF_RATE, CROSS_SWELL } from '../../sim/world/surf';
 import { BRANCHES, BRANCH_NARROW, branchX } from '../../sim/world/world-noise';
 import { SUN_ILLUMINANCE } from './sky-model';
+import { CLOUD_SHADOW_GLSL, cloudShadowUniforms } from './cloud-map';
 import { createSeaStacks } from './sea-stacks';
 import { createStrand } from './strand';
 import { dryWaterCell, seaCoordinate } from './water-cells';
 import { LIGHT_TUNING } from '../../core/light-tuning';
+import { onContextLoss } from '../gpu/context-loss';
 import { devBuild, perfOn } from '../../core/perf-flags';
 import { WORLD_V2 } from '../../sim/world/world-flags';
 import { LAKE_CENTER, LAKE_RADII, LAKE_LEVEL, SEA_LEVEL, lakeDistance, coastDistance, coastalGLSL, lakeOutlineGLSL } from '../../sim/world/coastal-geography';
@@ -316,6 +318,12 @@ const waterV2Main=(branchCount:number)=>`
         vec3 sunAt=uSunLight*(max(uSunDirection.y,0.)/3.14159);
         float absL=dot(absorption,LUM),sunVis=clamp((dot(transmitted,LUM)/max(absL,.05)/.3-dot(uSky,LUM))/max(dot(sunAt,LUM),1e-5),0.,1.);
         sunVis=mix(mix(.4,1.,broad),smoothstep(.2,.8,sunVis),smoothstep(.15,.4,absL));
+        // A cloud over it (cloud-map.ts) takes the sun from the water's colour, its foam and its glitter, and from the ground seen
+        // through it, which the forward pass drew in full sun (the resolve leaves water pixels as they are).
+        float overcast=cloudShadow(vWater);
+        // Written as what is taken away: exactly 1 with no cloud over it, however dark the night.
+        vec3 bedShade=1.-sunAt*(sunVis*(1.-overcast))/max(uSky+sunAt*sunVis,vec3(1e-6));
+        transmitted*=bedShade;sunAt*=overcast;
         vec3 light=uSky+sunAt*sunVis;
         vec3 albedo=mix(RIVER_ALBEDO,mix(LAKE_ALBEDO,SEA_ALBEDO,seaShare),broad);
         vec3 underwater=transmitted*absorption+albedo*light*(1.-absorption);
@@ -340,11 +348,11 @@ const waterV2Main=(branchCount:number)=>`
         float seaScatter=ocean*(1.-smoothstep(110.,480.,vViewDepth));
         vec3 result=mix(underwater,reflection,min(fresnel*mix(.75,1.,broad),.96)*(1.-.22*chop)*mix(1.,.61,seaScatter));
         float glint=pow(max(dot(reflect(-uSunDirection,N),normalize(vEye)),0.),180.);
-        result+=uSunLight*glint*.04*sunVis;
+        result+=uSunLight*glint*.04*sunVis*overcast;
         // Where the water thins to nothing over the ground it fades into the ground itself, over the last few centimetres of
         // depth (on a 1:3 bank about 15 cm, on the beach about a metre), so the shoreline is never the pixel staircase where a
         // flat plane cuts the terrain's triangles.
-        result=mix(texture2D(tOpaque,screen).rgb,result,smoothstep(0.,.045,below));
+        result=mix(texture2D(tOpaque,screen).rgb*bedShade,result,smoothstep(0.,.045,below));
         // Foam gathers where the water is thinnest (banks, stones), in the riffles, and where something has just broken the surface.
         float shore=(1.-smoothstep(.1,.7,shoreDist))*(1.-smoothstep(.01,.06,below));
         // Scum in pockets along the bank, broken by long gaps: never a drawn line.
@@ -486,6 +494,7 @@ export function createRiver(scene:THREE.Scene, riverX:(z:number)=>number, height
       ${lakeOutlineGLSL}
       uniform vec4 uRipple[${RIPPLES}],uSkiff;uniform sampler2D tWaterNormal,tWaterFoam;uniform float uDetail,uFoamGain,uWind;uniform vec3 uSunLight;
       ${WATER_GLSL}`:''}
+      ${CLOUD_SHADOW_GLSL}
       float viewDepth(vec2 uv){float d=texture2D(tOpaqueDepth,uv).x;vec4 p=uInverseProjection*vec4(uv*2.-1.,d*2.-1.,1.);return -p.z/p.w;}
       float fogHash(vec3 p){p=fract(p*.3183099+vec3(.1,.2,.3));p*=17.;return fract(p.x*p.y*p.z*(p.x+p.y+p.z));}
       float fogNoise(vec3 p){vec3 i=floor(p),f=fract(p);f=f*f*(3.-2.*f);return mix(mix(mix(fogHash(i),fogHash(i+vec3(1,0,0)),f.x),mix(fogHash(i+vec3(0,1,0)),fogHash(i+vec3(1,1,0)),f.x),f.y),mix(mix(fogHash(i+vec3(0,0,1)),fogHash(i+vec3(1,0,1)),f.x),mix(fogHash(i+vec3(0,1,1)),fogHash(i+vec3(1,1,1)),f.x),f.y),f.z);}
@@ -539,7 +548,8 @@ export function createRiver(scene:THREE.Scene, riverX:(z:number)=>number, height
         vec2 refractUv=clamp(screen+distortion,vec2(.001),vec2(.999));
         if(viewDepth(refractUv)<vViewDepth)refractUv=screen;
         float depth=min(thickness,4.);
-        vec3 transmitted=texture2D(tOpaque,refractUv).rgb;
+        float overcast=cloudShadow(vWater);
+        vec3 transmitted=texture2D(tOpaque,refractUv).rgb*mix(1.,overcast,.6);
         vec3 absorption=exp(-vec3(.54,.31,.22)*depth);
         vec3 waterTint=vec3(.021,.036,.032)*(1.-uDarkness*.97);
         vec3 underwater=transmitted*absorption+waterTint*(1.-absorption);
@@ -552,7 +562,7 @@ export function createRiver(scene:THREE.Scene, riverX:(z:number)=>number, height
         }
         vec3 result=mix(underwater,reflection,fresnel);
         float glint=pow(max(dot(reflect(-uSunDirection,N),normalize(vEye)),0.),180.);
-        result+=vec3(.55,.64,.60)*glint*.11*(1.-uDarkness);
+        result+=vec3(.55,.64,.60)*glint*.11*(1.-uDarkness)*overcast;
         // Tiny foam pockets occur only in the thin band touching submerged gravel.
         float edge=(1.-smoothstep(.02,.15,thickness))*smoothstep(.0,.02,thickness);
         float foam=step(.72,noise(vWater.xz*17.+vec2(0.,uTime*.4)))*edge*.10;
@@ -562,6 +572,8 @@ export function createRiver(scene:THREE.Scene, riverX:(z:number)=>number, height
     }
   });
   stream.rotation.x=-Math.PI/2;stream.position.y=waterHeightAt(0);stream.layers.set(1);stream.name='River surface';stream.frustumCulled=false;
+  // The clouds' shadows, shared by reference (the Reflector clones the uniforms it is given).
+  Object.assign((stream.material as THREE.ShaderMaterial).uniforms,cloudShadowUniforms);
   // The reflection pass uses the whole forest (layer0), even though the water is
   // isolated on layer1 so that the opaque depth remains available for refraction.
   const reflectionTarget=stream.getRenderTarget();
@@ -602,15 +614,18 @@ export function createRiver(scene:THREE.Scene, riverX:(z:number)=>number, height
   // reflection too and shows as a few pixels between the trunks from 200 m inland, the count is taken on a stand-in drawn with the
   // same shader that keeps one visible pixel in a thousand (WATER_PROBE), so the sea counts from a couple of thousand pixels up
   // (a twentieth of a percent of the picture) and a glimpse of it does not. While no water that matters has been drawn for
-  // REFLECTION_UNSEEN the reflection is left out; standing at the water (`atWater`) it is always drawn, so turning round on a
-  // shore never meets a lake without its reflection.
+  // REFLECTION_UNSEEN the reflection is left out; standing at the water (`atWater`) there always is one, so turning round on a
+  // shore never meets a lake without its reflection. But with none of the water on screen, or a glimpse of the lake between the
+  // trunks (counted as the sea is, by the thousandth pixel: from the clearing 130 m off it was 500 draws and 6 ms of the page's
+  // thread on every fourth frame for a few pixels), it is only kept from going stale: redrawn once the view has turned 6 degrees or
+  // moved 80 cm since, or after half a second. It carries its own projection, so what the first frames of a turn show is in place.
   // Once the bank hides the water the old two-second tail meant dozens of
   // extra full forest draws. Keep a short grace for gaps between trees.
-  const REFLECTION_UNSEEN=perfOn('reflectionTail')?350:2000;
+  const REFLECTION_UNSEEN=perfOn('reflectionTail')?350:2000,REFLECTION_IDLE=.5,idleTurn=Math.cos(6*Math.PI/180*.5),idleMove=.8;
   let atWater=true,seaMatters=true;
   const watch=(()=>{
-    // Bodies: 0 the river, 1 the lake, 2 the sea.
-    const pending:{query:WebGLQuery,body:number}[]=[],spare:WebGLQuery[]=[],seenAt=[-1,-1,-1];let active:{query:WebGLQuery,body:number}|null=null;
+    // Bodies: 0 the river, 1 the lake, 2 the sea, 3 the lake by its thousandth pixel (more than a glimpse of it).
+    const pending:{query:WebGLQuery,body:number}[]=[],spare:WebGLQuery[]=[],seenAt=[-1,-1,-1,-1];let active:{query:WebGLQuery,body:number}|null=null;
     const context=(renderer:THREE.WebGLRenderer)=>renderer.getContext() as WebGL2RenderingContext;
     return {
       /** Reads the answers that have arrived (in order: a later one is never ready before an earlier one). */
@@ -620,6 +635,8 @@ export function createRiver(scene:THREE.Scene, riverX:(z:number)=>number, height
           const {query,body}=pending.shift()!;if(gl.getQueryParameter(query,gl.QUERY_RESULT))seenAt[body]=performance.now();spare.push(query);
         }
       },
+      /** Queries belong to the context they were made in: after a loss they are forgotten, never read or deleted. */
+      forget(){pending.length=spare.length=0;active=null;},
       begin(renderer:THREE.WebGLRenderer,body:number){
         // A stalled driver must not pile queries up: with thirty unanswered (ten frames of all three bodies; in play they are
         // answered within two or three) the water counts as seen and nothing more is asked.
@@ -632,10 +649,14 @@ export function createRiver(scene:THREE.Scene, riverX:(z:number)=>number, height
       ages(){const now=performance.now();return seenAt.map(t=>Math.round(now-t));},
       /** Milliseconds since water that takes the reflection was last known to be on screen (0 before the first answer). */
       unseen(){if(seenAt[0]<0)return 0;return performance.now()-Math.max(seenAt[0],seenAt[1],seaMatters?seenAt[2]:-Infinity);},
+      /** The same for more than a glimpse of it. */
+      glimpsed(){if(seenAt[0]<0)return 0;return performance.now()-Math.max(seenAt[0],seenAt[3],seaMatters?seenAt[2]:-Infinity);},
       dispose(renderer?:THREE.WebGLRenderer){if(!renderer)return;const gl=context(renderer);for(const query of [...pending.map(p=>p.query),...spare])gl.deleteQuery(query);pending.length=spare.length=0;},
     };
   })();
-  let watchRenderer:THREE.WebGLRenderer|undefined;
+  let watchRenderer:THREE.WebGLRenderer|undefined,offContextLoss:(()=>void)|undefined;
+  // The river learns its renderer from its first draw, so it listens from then on.
+  const watching=(renderer:THREE.WebGLRenderer)=>{watchRenderer=renderer;offContextLoss??=onContextLoss(renderer,{lost:()=>watch.forget()});};
   // Dev: __SILENCE__.perf.scene().userData.waterSeen() says why the reflection is or is not being drawn.
   if(devBuild)scene.userData.waterSeen=()=>({atWater,seaMatters,unseenMs:Math.round(watch.unseen()),sinceSeenMs:watch.ages()});
   const reflectWater:typeof stream.onBeforeRender=function(this:THREE.Object3D,renderer,world,camera,geo,mat,group){
@@ -658,6 +679,8 @@ export function createRiver(scene:THREE.Scene, riverX:(z:number)=>number, height
     const lightingChanged=Math.abs(darkness-reflectionDarkness)>.002||flashlight!==reflectedFlashlight||colorChanged(uniforms.uSky.value,reflectionSky)||colorChanged(uniforms.uSunScatterColor.value,reflectionScatter)||reflectionSun.distanceToSquared(uniforms.uSunDirection.value)>1e-6;
     if(reflectionReady&&time>=reflectionTime&&time-reflectionTime<reflectionInterval&&!cameraChanged&&!lightingChanged&&!(devBuild&&world.userData.profileForceReflection))return;
     if(perfOn('reflectionWalk')&&reflectionReady&&time>=reflectionTime&&time-reflectionTime<REFLECTION_WALK&&!turnedNow&&!lightingChanged&&!(devBuild&&world.userData.profileForceReflection))return;
+    if(perfOn('reflectionIdle')&&reflectionReady&&time>=reflectionTime&&time-reflectionTime<REFLECTION_IDLE&&watch.glimpsed()>REFLECTION_UNSEEN&&turnDot>idleTurn
+      &&cameraWorldPosition.distanceToSquared(reflectionPosition)<idleMove**2&&flashlight===reflectedFlashlight&&!(devBuild&&world.userData.profileForceReflection))return;
     const background=world.background;world.background=world.userData.skyColor ?? background;
     const sourceCamera=camera as THREE.PerspectiveCamera;
     const sourceFar=sourceCamera.far,virtual=stream.camera,clearColour=renderer.autoClearColor,autoClear=renderer.autoClear;
@@ -694,7 +717,7 @@ export function createRiver(scene:THREE.Scene, riverX:(z:number)=>number, height
   };
   // Every water body: the reflection first (it draws the world, and must not be counted), then the count of its own pixels.
   /** A water body's hook: the reflection, then the count of its pixels as `body` (-1: not counted here). */
-  const watched=(body:number):typeof stream.onBeforeRender=>(renderer,world,camera,_geo,_mat,group)=>{watchRenderer=renderer;watch.poll(renderer);reflectWater.call(stream,renderer,world,camera,geometry,material,group);watch.begin(renderer,body);};
+  const watched=(body:number):typeof stream.onBeforeRender=>(renderer,world,camera,_geo,_mat,group)=>{watching(renderer);watch.poll(renderer);reflectWater.call(stream,renderer,world,camera,geometry,material,group);watch.begin(renderer,body);};
   stream.onBeforeRender=watched(0);stream.onAfterRender=renderer=>watch.end(renderer);
   scene.add(stream);
   // Broad bodies reuse this material and its one reflection target. Their actual
@@ -732,9 +755,18 @@ export function createRiver(scene:THREE.Scene, riverX:(z:number)=>number, height
   let lastSeaCheck=-Infinity;
   if(seaProbe){
     seaProbe.rotation.x=-Math.PI/2;seaProbe.layers.set(1);seaProbe.frustumCulled=false;seaProbe.name='Sea pixel count';
-    seaProbe.onBeforeRender=renderer=>{watchRenderer=renderer;watch.poll(renderer);watch.begin(renderer,2);};
+    seaProbe.onBeforeRender=renderer=>{watching(renderer);watch.poll(renderer);watch.begin(renderer,2);};
     seaProbe.onAfterRender=renderer=>{watch.end(renderer);lastSeaCheck=performance.now();};
     scene.add(seaProbe);
+  }
+  // The lake's own count, with the same material.
+  const lakeProbe=lake&&seaProbe&&perfOn('reflectionIdle')?new THREE.Mesh(lake.geometry,seaProbe.material):null;
+  let lastLakeCheck=-Infinity;
+  if(lakeProbe){
+    lakeProbe.rotation.copy(lake!.rotation);lakeProbe.position.copy(lake!.position);lakeProbe.layers.set(1);lakeProbe.frustumCulled=false;lakeProbe.name='Lake pixel count';
+    lakeProbe.onBeforeRender=renderer=>{watching(renderer);watch.poll(renderer);watch.begin(renderer,3);};
+    lakeProbe.onAfterRender=renderer=>{watch.end(renderer);lastLakeCheck=performance.now();};
+    scene.add(lakeProbe);
   }
   const lakeBounds=new THREE.Box3(new THREE.Vector3(LAKE_CENTER.x-LAKE_RADII.x*1.4,LAKE_LEVEL-.2,LAKE_CENTER.z-LAKE_RADII.z*1.4),new THREE.Vector3(LAKE_CENTER.x+LAKE_RADII.x*1.4,LAKE_LEVEL+.2,LAKE_CENTER.z+LAKE_RADII.z*1.4));
   const seaBounds=new THREE.Box3(new THREE.Vector3(-16000,SEA_LEVEL-.3,-16000),new THREE.Vector3(16000,SEA_LEVEL+.3,16000));
@@ -766,7 +798,9 @@ export function createRiver(scene:THREE.Scene, riverX:(z:number)=>number, height
   return {
     /** Rings spread from where the water was broken. */
     splash(x:number,z:number,strength:number){ring(x,z,strength);},
-    setQuality(requested=768,detail=2){const size=Math.min(requested,768);const target=stream.getRenderTarget();if(target.width!==size){target.setSize(size,size);reflectionReady=false;}material.uniforms.uReflectionSteps.value=6;if(WORLD_V2){material.uniforms.uDetail.value=Math.min(detail,2);const af=Math.min(16,scene.userData.maxAnisotropy??16,scene.userData.graphicsAnisotropy??16);for(const key of ['tWaterNormal','tWaterFoam']){const texture=material.uniforms[key].value as THREE.Texture;if(texture.anisotropy!==af){texture.anisotropy=af;texture.needsUpdate=true;}}}},
+    /** `renderer`: allocates a resized reflection now. The water's shader reads its depth before the next reflection is drawn, and three.js
+     *  would then give that depth its lasting storage at the old size: every draw into the reflection failed from there on. */
+    setQuality(requested=768,detail=2,renderer?:THREE.WebGLRenderer){const size=Math.min(requested,1024);const target=stream.getRenderTarget();if(target.width!==size){target.setSize(size,size);renderer?.initRenderTarget(target);reflectionReady=false;}material.uniforms.uReflectionSteps.value=6;if(WORLD_V2){material.uniforms.uDetail.value=Math.min(detail,2);const af=Math.min(16,scene.userData.maxAnisotropy??16,scene.userData.graphicsAnisotropy??16);for(const key of ['tWaterNormal','tWaterFoam']){const texture=material.uniforms[key].value as THREE.Texture;if(texture.anisotropy!==af){texture.anisotropy=af;texture.needsUpdate=true;}}}},
     bind(color:THREE.Texture,depth:THREE.DepthTexture,resolution:THREE.Vector2,projection:THREE.Matrix4){
       material.uniforms.tOpaque.value=color;material.uniforms.tOpaqueDepth.value=depth;
       material.uniforms.uResolution.value=resolution;material.uniforms.uInverseProjection.value=projection;
@@ -831,6 +865,7 @@ export function createRiver(scene:THREE.Scene, riverX:(z:number)=>number, height
       stream.visible=nearby&&bounds.some(box=>frustum.intersectsBox(box)&&Math.abs((box.min.z+box.max.z)*.5-camera.position.z)<115);
       if(lake)lake.visible=lakeNearby&&frustum.intersectsBox(lakeBounds);
       if(sea)sea.visible=seaNearby&&frustum.intersectsBox(seaBounds);
+      if(lakeProbe)lakeProbe.visible=!!lake?.visible&&performance.now()-lastLakeCheck>=120;
       if(seaProbe){
         // Beside the shore the reflection is mandatory. Inland it often belongs to
         // a lake or stream. Keep a recent answer for crossing those boundaries
@@ -839,12 +874,21 @@ export function createRiver(scene:THREE.Scene, riverX:(z:number)=>number, height
       }
     },
     get visible(){return stream.visible||!!lake?.visible||!!sea?.visible;},
+    /** Draws the reflection before the water pass does, with the renderer set as that pass will draw. Drawn from inside the pass (a
+     * water body's onBeforeRender, which still finds it fresh) it was a render inside a render, and three.js keeps a separate light
+     * state per nesting depth: each material both pictures share was looked up again on every switch between them (312 materials
+     * on each of the reflection's frames, 22 lookups a frame at the cabin, seed 7741). */
+    reflect(renderer:THREE.WebGLRenderer,camera:THREE.Camera){
+      if(!perfOn('flatReflection')||!this.visible)return;
+      watchRenderer=renderer;watch.poll(renderer);reflectWater.call(stream,renderer,scene,camera,geometry,material,undefined as unknown as THREE.Group);
+    },
     get reflectionPlane(){return reflectionPlane;},
     dispose(){
-      disposed=true;watch.dispose(watchRenderer);scene.remove(stream);stream.dispose();geometry.dispose();
+      disposed=true;offContextLoss?.();watch.dispose(watchRenderer);scene.remove(stream);stream.dispose();geometry.dispose();
       stacks?.dispose();
       strand?.dispose();
       for(const body of [lake,sea])if(body){scene.remove(body);body.geometry.dispose();}
+      if(lakeProbe)scene.remove(lakeProbe);
       if(seaProbe){scene.remove(seaProbe);(seaProbe.material as THREE.Material).dispose();}
       if(WORLD_V2){waterNormal?.dispose();waterFoam?.dispose();for(const t of loadedTextures)t.dispose();if(scene.userData.waterRing===ring)delete scene.userData.waterRing;}
     }

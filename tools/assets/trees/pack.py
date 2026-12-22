@@ -34,7 +34,7 @@ FOREST_VARIETY = os.path.join(ROOT, 'public/plantassets/forest-variety')
 # Height maps: high-passed over a wrap-around blur of `sigma` pixels (at the size they are packed), then the tails clipped, so the
 # relief depth in forest.ts means the same thing for every species.
 def height(sigma): return ['-colorspace', 'Gray', '-virtual-pixel', 'tile', '(', '+clone', '-blur', f'0x{sigma}', ')',
-                           '-compose', 'Mathematics', '-define', 'compose:args=0,1,-1,0.5', '-composite', '-compose', 'over', '-contrast-stretch', '0.5%x0.5%']
+                           '-compose', 'Mathematics', '-define', 'compose:args=0,-1,1,0.5', '-composite', '-compose', 'over', '-contrast-stretch', '0.5%x0.5%']
 
 def fetch():
     agent = {'User-Agent': 'silence-game-asset-download'}

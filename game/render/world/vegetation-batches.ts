@@ -1,4 +1,5 @@
 import * as THREE from 'three';
+import { freeze } from './static';
 
 export type VegetationBatchDefinition = {
   id: string;
@@ -150,6 +151,8 @@ export function createVegetationBatcher(group: THREE.Group, sectorSize = 192, op
     mesh.instanceMatrix.setUsage(THREE.DynamicDrawUsage);
     mesh.boundingSphere = new THREE.Sphere();
     if (layer !== undefined) mesh.layers.set(layer);
+    // Every instance carries its own place: the mesh stays at the origin of a group that stays there too.
+    freeze(mesh);
     return mesh;
   }
 

@@ -20,6 +20,8 @@ export const NOISE = {
   walkStep: .22, door: .22, loadedBicyclePath: .25,
   // 40 to 50 m: talking, sprinting, a bicycle on rough ground.
   talk: .45, sprintStep: .45, bicycleRough: .45,
+  // A road flare struck: the scrape and the head catching.
+  flare: .25,
   // 60 to 80 m: the bicycle bell, an alarm clock, breaking a crate.
   bell: .7, alarm: .7, crateBreak: .7,
   // 150 m: a generator, a pump, hammering (kept up: the generator's hum repeats while it runs).
@@ -27,10 +29,14 @@ export const NOISE = {
   // The whole island: an engine, a siren, the chapel bell, dynamite, the helicopter.
   island: 20,
   // The rest of what the game already makes, placed on the same scale.
+  // A hide (game/sim/player/hide.ts): getting in or out standing or crouched, and a creak from a head turned fast inside.
+  hide: .18, hideQuiet: .05, creak: .06,
   torchClick: .05, ladderRung: .12, pickupSmall: .06, pickupHeavy: .15, dropSmall: .2, dropHeavy: .45,
   refuel: .3, fuseInsert: .22, radio: .45, rattle: .25,
   // A pull of the generator's cord: the rope zipping, the pawl and the cold engine turning over. Loud (75 m), even when it fails to start. It can draw a warning from the den.
   pullCord: .75,
+  // Winding the water tower's hand siren: a loud ratchet (45 m) while the crank turns, before the siren itself sounds.
+  sirenWind: .45,
 } as const;
 export type NoiseName = keyof typeof NOISE;
 

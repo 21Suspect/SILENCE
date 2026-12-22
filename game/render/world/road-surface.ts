@@ -144,8 +144,6 @@ export function roadSurface(geography = '', maxUniforms = 0) {
   // band where the verge takes over) and is what the forest-floor layers step back from.
   const mask = `
       vec2 pdx=dFdx(p),pdy=dFdy(p);float fp=max(length(pdx),length(pdy));
-      // Road gravel is crushed stone: the stream's pebbles, at a little under half their size.
-      TexturePatch roadGravelPatch=groundTexturePatch(groundUv/.9+vec2(5.,3.));
       float roadA,roadS;vec2 roadT;
       bool roadHere=roadFrame(p,roadA,roadS,roadT);
       float roadAbs=abs(roadA),roadSide=roadA<0.?13.:41.,roadEdge=ROAD_HALF,roadOuter=ROAD_HALF+.9,roadAsphalt=0.,road=0.,onDeck=0.;
@@ -161,7 +159,9 @@ export function roadSurface(geography = '', maxUniforms = 0) {
         onDeck=(1.-smoothstep(BRIDGE_HALF-.4,BRIDGE_HALF+.6,abs(p.x-BRIDGE_X)))*smoothstep(BRIDGE_LEVEL-.4,BRIDGE_LEVEL-.1,vGroundPosition.y);
         road=max(road,onDeck);
       }
-      float bank=bedWeight(vGroundPosition);`;
+      float bank=bedWeight(vGroundPosition);
+      // Road gravel is crushed stone: the stream's pebbles, at a little under half their size.
+      TexturePatch roadGravelPatch=patchWhere(road>.001,groundUv/.9+vec2(5.,3.),uvDx/.9,uvDy/.9);`;
 
   // Everything the road adds to the colour; `groundColor`, `leafColor`, `dirt` and `trod` are the forest floor beside it.
   const colour = `
@@ -197,7 +197,9 @@ export function roadSurface(geography = '', maxUniforms = 0) {
           float crack=roadCracks(p,q,roadAbs,wheel,fade)*(1.-tar*.9)*(1.-smoothstep(.1,.6,hole));
           asphalt*=1.+wheel*(1.-tar)*.7;
           asphalt=mix(asphalt,asphalt*vec3(.4,.4,.43),oil*(1.-tar));
-          asphalt*=1.-wetP*.4;
+          // Damp, not wet: at half the roughness these patches mirrored the noon sky as pools of saturated blue on a dry road. Water stands
+          // only in the potholes.
+          asphalt*=1.-wetP*.28;
           asphalt=mix(asphalt,vec3(.045,.046,.05)*(.75+grain*1.5)*(.85+.3*tone),tar*.85);
           asphalt*=1.-crack*.7;
           asphalt*=1.-bead*.4*fade;
@@ -233,7 +235,7 @@ export function roadSurface(geography = '', maxUniforms = 0) {
           float edgeLine=roadBox(abs(roadAbs-2.8),wA,-.05,.05)*edgeFragments*.6*fineChip;
           float paint=max(centreLine,edgeLine)*(1.-tar*.9)*(1.-smoothstep(.05,.3,hole))*(1.-wheel*.35)*(1.-scatter)*smoothstep(.5,.95,roadAsphalt);
           asphalt=mix(asphalt,vec3(.46,.45,.39)*(.8+.35*grain),paint);
-          roadRoughAdd=-wheel*.12*(1.-tar)-tar*.3-oil*.3*(1.-tar)-wetP*.5-wetHole*.6+crack*.1-paint*.05+smoothstep(.1,.5,hole)*.2;
+          roadRoughAdd=-wheel*.12*(1.-tar)-tar*.2-oil*.22*(1.-tar)-wetP*.2-wetHole*.6+crack*.1-paint*.05+smoothstep(.1,.5,hole)*.2;
           // The bowl of a pothole leans the light.
           roadSlope=(holeSlope.x*roadT+holeSlope.y*roadN)*step(.01,hole);
           roadSurface=mix(roadSurface,asphalt,roadAsphalt);

@@ -32,7 +32,7 @@ export function nearSamples(debug: boolean) {
       ${debug?'taps[layer]=tapWeights;':''}
     }
     vec4 cFloor=crops[0],cLitter=crops[1],cRoots=crops[2],cMoss=crops[3],cPath=crops[4],cRocky=crops[5],cRock=cFloor;
-    cRoots.rgb*=vec3(.74,.72,.68);cRocky.rgb*=vec3(.66,.66,.64);`;
+    cRocky.rgb*=vec3(.66,.66,.64);`;
 }
 
 export const farSamples = `
@@ -46,7 +46,8 @@ export const farSamples = `
     float need=wantedFar[layer];
     if(need>.02){
       TexturePatch t=groundTexturePatch(uv);t.dx=dx;t.dy=dy;
-      vec3 tint=layer==2?vec3(.74,.72,.68):layer==5?vec3(.66,.66,.64):vec3(1.);
-      c+=distantPatch(uGroundColor,t,float(layer)).rgb*tint*need;w+=need;
+      vec3 s=distantPatch(uGroundColor,t,float(layer)).rgb;
+      if(layer==0)s=floorTint(s,shade,heath);else if(layer==3)s=mossTint(s,lichenShare);else if(layer==4)s=pathEarth(s,.35);else if(layer==5)s*=vec3(.66,.66,.64);
+      c+=s*need;w+=need;
     }
   }`;

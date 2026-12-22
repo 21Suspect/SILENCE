@@ -1,6 +1,6 @@
 /**
  * A headless player that plays a whole night against the real creature (tools/playtest/world.mjs), the way
- * game/core/engine.ts drives a player: the same walking, sprinting and crouching speeds and easing, moveCharacter against
+ * game/core/engine.ts drives a player: the player's own legs (game/sim/player/locomotion.ts), moveCharacter against
  * the real colliders, footsteps into the real noise stream by surface, the torch switch, the senses the creature is
  * given, the grab, the run (dusk sends the Listener out; being taken ends the night, you wake at dawn with everything). Each play style is a small controller that decides, every
  * frame, where to go, where to look, and what to do with the torch. Everything is seeded: one style, one seed, one
@@ -11,11 +11,13 @@
  */
 import * as THREE from 'three';
 import { game, heightAt, darknessAt, createHeadlessWorld } from './world.mjs';
-// The player's real stamina: the bot gets out of breath exactly as a player does (9 s of sprint, then a walk).
-const { createStamina, gaitSpeed } = await import('../../game/sim/player/stamina.ts');
+// The player's real stamina and legs: the bot gets out of breath (9 s of sprint, then a walk), speeds up, slows on a hill
+// and runs only forwards exactly as a player does.
+const { createStamina } = await import('../../game/sim/player/stamina.ts');
+const { createLocomotion, slopeAlong, sprintsToward, targetSpeed, LOCOMOTION } = await import('../../game/sim/player/locomotion.ts');
+const { waterDepthAt, wadeSpeedFactor, limitWading } = await import('../../game/sim/world/water-depth.ts');
 
 const W = game.world, L = game.layout, V = game.v2, B = game.brain, LV = game.lives, VIS = game.visibility, N = game.noiseScale, S = game.surface, R = game.run;
-const ENGINE = { walk: 1.8, hurry: 3.35, crouch: .95, wading: .55, offTrail: .88, stand: 1.69, low: 1.05 };
 export const FRAME = 1 / 30;
 export const STYLES = ['trail', 'wander', 'still', 'sprint', 'indoors', 'smart', 'careless'];
 
@@ -197,13 +199,16 @@ export function createBot(style, seed) {
       // Where to look: up or down toward what it is looking at, level otherwise.
       const pitchToward = q => q.y === undefined ? 0 : Math.atan2(q.y - (p.y + 1.69), Math.max(1, flat(p, q)));
       let look = out.look, pitch = out.pitch || undefined;
-      if (look === undefined && t < lookUntil && lookAtSound) { look = yawToward(p, lookAtSound); pitch = pitchToward(lookAtSound); }
-      if (look === undefined && style !== 'careless' && seenPos && t < stareUntil) { look = yawToward(p, seenPos); pitch = pitchToward({ ...seenPos, y: seenPos.y + 2 }); }
-      if (look === undefined && style === 'careless' && seenPos && t - seenAt < 6) look = yawToward(p, seenPos);
+      // A sprint only carries forwards, so a bot on the run looks where it runs; what it heard or saw can wait.
+      const running = out.sprint && out.move !== undefined;
+      if (look === undefined && !running && t < lookUntil && lookAtSound) { look = yawToward(p, lookAtSound); pitch = pitchToward(lookAtSound); }
+      if (look === undefined && !running && style !== 'careless' && seenPos && t < stareUntil) { look = yawToward(p, seenPos); pitch = pitchToward({ ...seenPos, y: seenPos.y + 2 }); }
+      if (look === undefined && !running && style === 'careless' && seenPos && t - seenAt < 6) look = yawToward(p, seenPos);
       if (look === undefined) {
         if (t > glanceAt) { glanceYaw = (random() < .5 ? -1 : 1) * between(.7, 1.9); glancePitch = between(-.15, .35); glanceUntil = t + between(.6, 1.6); glanceAt = glanceUntil + between(...temper.glance); }
         const base = out.move ?? s.yaw;
-        look = t < glanceUntil ? base + glanceYaw : base;
+        // On the run a glance stays within the angle that is still a sprint.
+        look = t < glanceUntil ? base + (running ? Math.max(-.9, Math.min(.9, glanceYaw)) : glanceYaw) : base;
         if (t < glanceUntil) pitch = glancePitch;
       }
       // A head turns at a human pace.
@@ -243,7 +248,8 @@ export async function playNight({ style, seed, minutes = 15, untilDawn = true, o
   gameRun.restore({ day: 1, elapsed: startAt, duskSeen: false, status: 'running' });
   const bot = createBot(style, seed);
   const velocity = new THREE.Vector3(), lastFoot = player.clone(), forward = new THREE.Vector3(), temp = new THREE.Vector3();
-  let yaw = Math.atan2(player.x - W.pathX(player.z - 8), 8), pitch = -.045, elapsed = 0, hours = startHour, cameraHeight = ENGINE.stand;
+  let yaw = Math.atan2(player.x - W.pathX(player.z - 8), 8), pitch = -.045, elapsed = 0, hours = startHour, cameraHeight = LOCOMOTION.standHeight;
+  const legs = createLocomotion();
   const steps = N.createFootfalls();
   let torch = false, grab, ended, heardIndex = 0, wantedSpeed = 0, moved = 0;
   const unsubscribe = world2.noise.subscribe(e => { if (e.x !== undefined && e.z !== undefined) { encounters.hear({ loudness: e.loudness, source: e.source, x: e.x, z: e.z, sustained: e.sustained }); dayNoise.record({ x: e.x, z: e.z, loudness: e.loudness, sustained: e.sustained, hours: elapsed / 60 }); } });
@@ -273,18 +279,24 @@ export async function playNight({ style, seed, minutes = 15, untilDawn = true, o
     // --- The engine's frame (game/core/engine.ts animate), for one player.
     yaw = intent.yaw ?? yaw; pitch = THREE.MathUtils.clamp(intent.pitch ?? 0, -1.28, 1.32);
     if (!grab && intent.torch !== undefined && intent.torch !== torch) { torch = intent.torch; world2.noise.emit({ type: 'noise', loudness: N.NOISE.torchClick, source: 'flashlight', x: player.x, z: player.z }); }
-    const crouch = !grab && !!intent.crouch, run = stamina.update(dt, !grab && !!intent.sprint && !crouch, lastGroundSpeed), hurry = run.sprinting;
+    // The wanted direction in the world as keys pressed relative to where the camera faces: forwards and to the right.
+    const moving = !grab && intent.move !== undefined;
+    const inputX = moving ? -Math.sin(intent.move - yaw) : 0, inputZ = moving ? Math.cos(intent.move - yaw) : 0;
+    const crouch = legs.stance(collisions, player, !grab && !!intent.crouch, !grab);
+    const run = stamina.update(dt, !grab && !!intent.sprint && sprintsToward(inputX, inputZ) && !crouch, lastGroundSpeed), hurry = run.sprinting;
     const waterY = W.riverSurfaceAt(player.x, player.z), inWater = waterY !== undefined && player.y < waterY + .10;
-    let moveSpeed = crouch ? ENGINE.crouch : gaitSpeed(run.blend);
-    if (inWater) moveSpeed *= ENGINE.wading;
-    const offTrail = W.vegetationExclusion(player.x, player.z);
-    if (offTrail < .25) moveSpeed *= ENGINE.offTrail;
-    // The wanted direction in the world, as keys pressed relative to where the camera faces.
-    if (!grab && intent.move !== undefined) temp.set(-Math.sin(intent.move), 0, -Math.cos(intent.move)).multiplyScalar(moveSpeed); else temp.set(0, 0, 0);
+    const offTrail = W.vegetationExclusion(player.x, player.z), recovery = legs.recovery(dt);
+    if (moving) {
+      temp.set(-Math.sin(intent.move), 0, -Math.cos(intent.move));
+      const slope = inWater ? 1 : slopeAlong(collisions, player, temp.x, temp.z, heightAt);
+      const wade = inWater ? wadeSpeedFactor(waterDepthAt(player.x, player.z)) : 1;
+      temp.multiplyScalar(targetSpeed({ blend: run.blend, inputX, inputZ, cover: offTrail, crouching: crouch, wade, slope, recovery }));
+    } else temp.set(0, 0, 0);
     wantedSpeed = temp.length();
-    const ease = 1 - Math.exp(-dt * (temp.lengthSq() > 0 ? 6 : 10)); velocity.lerp(temp, ease);
+    const stride = legs.steer(velocity, temp.x, temp.z, dt);
     const oldX = player.x, oldZ = player.z;
-    const next = game.collision.moveCharacter(player, velocity.x * dt, velocity.z * dt, crouch ? 1.05 : 1.69, heightAt, collisions);
+    const next = game.collision.moveCharacter(player, stride.x, stride.z, crouch ? LOCOMOTION.crouchHeight : LOCOMOTION.standHeight, heightAt, collisions);
+    if (waterY !== undefined) Object.assign(next, limitWading(oldX, oldZ, next.x, next.z));
     player.x = next.x; player.z = next.z; player.y = THREE.MathUtils.damp(player.y, next.y, 18, dt);
     const speed = Math.hypot(player.x - oldX, player.z - oldZ) / dt; moved = speed;
     if (!grab) {
@@ -295,7 +307,7 @@ export async function playNight({ style, seed, minutes = 15, untilDawn = true, o
         if (loudness > 0) world2.noise.emit({ type: 'noise', loudness, source: 'footstep', x: player.x, z: player.z });
       }
     }
-    cameraHeight = THREE.MathUtils.damp(cameraHeight, crouch ? ENGINE.low : ENGINE.stand, 7, dt);
+    cameraHeight = THREE.MathUtils.damp(cameraHeight, crouch ? LOCOMOTION.crouchHeight : LOCOMOTION.standHeight, 7, dt);
     forward.set(-Math.sin(yaw) * Math.cos(pitch), Math.sin(pitch), -Math.cos(yaw) * Math.cos(pitch));
     view.position.set(player.x, player.y + cameraHeight, player.z); view.forward.copy(forward);
     view.right.set(Math.cos(yaw), 0, -Math.sin(yaw)); view.up.crossVectors(view.right, view.forward).normalize();
@@ -314,7 +326,7 @@ export async function playNight({ style, seed, minutes = 15, untilDawn = true, o
       const after = encounters.probe();
       log.grabs.push({ t: elapsed, phase: after.phase, hours, distance: flat(player, after), outcome: 'caught', behaviour: after.behaviour });
       if (stun) stun.interrupted = 'grab';
-      velocity.set(0, 0, 0);
+      velocity.set(0, 0, 0); legs.reset();
     }
     const now = encounters.probe();
     if (wasVisible || now.visible) collisions.replace('creature', encounters.solidColliders());

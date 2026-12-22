@@ -1,7 +1,9 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
+import '../../helpers/register-ts-hooks.mjs';
 import { createWarmQueue, createGpuWarmup } from '../../../game/render/gpu/gpu-warmup.ts';
-import { planTiles } from '../../../game/render/gpu/texture-slicer.ts';
+// The slicer imports its neighbours without extensions, which the hooks above resolve.
+const { planTiles } = await import('../../../game/render/gpu/texture-slicer.ts');
 
 const tex = name => ({ name });
 const run = (queue, now, cost, status) => { const item = queue.next(now); if (item) item.finished(cost, now + cost, status); return item; };

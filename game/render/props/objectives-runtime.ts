@@ -41,6 +41,8 @@ export type ObjectivesRuntimeOptions = {
   crouch?: { held(): boolean; label(): string };
   /** A guest submits actions to the host. The next accepted snapshot updates the pickups. */
   submit?: (action: ObjectiveAction) => boolean;
+  /** The host fills in facts from the world before the reducer decides (where the Listener is, what the finder sees). */
+  complete?: (action: ObjectiveAction) => ObjectiveAction;
 };
 
 const MODEL_URL: Partial<Record<ItemKind, string>> = { fuse: '/world/fuse.glb', jerry: '/world/jerrycan.glb', backpack: '/world/backpack.glb', bulbs: '/world/bulbs.glb', cable: '/world/cable_coil.glb' };
@@ -357,7 +359,7 @@ export function createObjectivesRuntime(o: ObjectivesRuntimeOptions) {
   }
   function dispatch(action: ObjectiveAction): ObjectiveEvent[] {
     if (o.submit?.(action)) return [];
-    const r = applyAction(state, action), changed = r.state.items !== state.items || r.state.generator.running !== state.generator.running || r.state.searched !== state.searched;
+    const r = applyAction(state, o.complete?.(action) ?? action), changed = r.state.items !== state.items || r.state.generator.running !== state.generator.running || r.state.searched !== state.searched;
     state = r.state;
     const events = r.events.map(e => enrich(e.type === 'noise' && 'player' in action ? { ...e, hiker: action.player } : e));
     if (changed) sync();

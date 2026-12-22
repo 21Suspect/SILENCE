@@ -18,40 +18,49 @@ PRIVY_DW = 2 * .62 - .12
 
 
 def door_privy():
-    """The privy door: seven boards on three ledges and two braces, a crescent sawn through the top. Hinge edge on the origin."""
-    m = Model("door_privy", tex=1024, seed=202)
+    """The privy door: seven boards on three ledges and two braces, a crescent sawn through the top. Hinge edge on the origin.
+    Built tiled: every board its own cut of weathered wood, every nail where a board crosses a ledge."""
+    import parts_small as ps
+    m = Model("door_privy", tex=256, seed=202, tiled=True)
+    rng = m.rng
     DW, DB, DT = PRIVY_DW, .16, 1.93
     n = 7
     for i in range(n):
         x = (i + .5) * DW / n
-        m.plank((x, DB, 0), (x, DT - m.rng.uniform(0, .012), 0), DW / n - .004, .022, up=(0, 0, 1), warp=.002, segs=1)
+        ps.timber(m, (x, DB + rng.uniform(0, .014), 0), (x, DT - rng.uniform(0, .014), 0), DW / n - rng.uniform(.003, .007), .022, "wood",
+                  up=(0, 0, 1), chamfer=.004, segs=4, warp=.003)
+    nails, normals = [], []
     for y in (DB + .2, 1.05, DT - .2):
-        m.plank((.03, y, -.022), (DW - .03, y, -.022), .1, .022, up=(0, 0, -1), mat="wood_dark", warp=.001, segs=1)
+        ps.timber(m, (.03, y, -.022), (DW - .03, y, -.022), .022, .1, "wood_dark", up=(0, 1, 0), chamfer=.004)
         for i in range(n):
-            m.nail(((i + .5) * DW / n, y + (.02 if i % 2 else -.02), .011), (0, 0, 1), .005)
+            for dy in (-.025, .025):
+                nails.append(((i + .5) * DW / n + rng.uniform(-.012, .012), y + dy, .0112))
+                normals.append((0, 0, 1))
     for y0, y1 in ((DB + .26, .99), (1.11, DT - .26)):
-        m.plank((.08, y0, -.022), (DW - .08, y1, -.022), .09, .022, up=(0, 0, -1), mat="wood_dark", warp=.001, segs=1)
+        ps.timber(m, (.08, y0, -.022), (DW - .08, y1, -.022), .022, .09, "wood_dark", up=(-(y1 - y0), DW - .16, 0), chamfer=.004)
     # Strap hinges: the strap is bolted along the ledge line, its knuckle turns on a pin driven into the post.
     for y in (DB + .2, DT - .2):
-        m.box((.2, y, .013), (.44, .045, .005), "steel", chamfer=.0015)
-        m.cyl((-.012, y - .04, .012), (-.012, y + .04, .012), .011, "steel", 8)
-        m.box((-.04, y, .004), (.06, .07, .005), "steel", chamfer=.0015)
+        m.box((.2, y, .013), (.44, .045, .005), "iron_old", chamfer=.0015)
+        ps.lathe(m, "iron_old", [(0, 0), (.011, 0), (.012, .08), (.011, .5), (.012, .92), (.011, 1), (0, 1)], (-.012, y - .04, .012), (-.012, y + .04, .012), 14)
+        m.box((-.04, y, .004), (.06, .07, .005), "iron_old", chamfer=.0015)
         for x in (.06, .2, .36):
-            m.bolt((x, y, .0155), (0, 0, 1), .006, "steel_bare")
+            m.bolt((x, y, .0155), (0, 0, 1), .006, "steel_worn")
     # A turned wooden pull, and the hook that used to hold it shut.
-    m.cyl((DW - .1, 1.05, .011), (DW - .1, 1.05, .05), .016, "wood_dark", 8)
-    m.tube([(DW - .03, 1.2, .013), (DW - .03, 1.2, .03), (DW + .0, 1.17, .03), (DW + .015, 1.1, .03), (DW + .01, 1.06, .03)], .0035, "steel_bare", 5)
+    ps.lathe(m, "wood_dark", [(0, 0), (.013, 0), (.009, .35), (.017, .72), (.012, .96), (0, 1)], (DW - .1, 1.05, .008), (DW - .1, 1.05, .052), 16)
+    m.tube([(DW - .03, 1.2, .013), (DW - .03, 1.2, .03), (DW + .0, 1.17, .03), (DW + .015, 1.1, .03), (DW + .01, 1.06, .03)], .0035, "iron_old", 8)
+    ps.lathe(m, "iron_old", [(0, 0), (.007, .2), (.006, 1), (0, 1)], (DW - .03, 1.2, .008), (DW - .03, 1.2, .022), 10)
+    ps.heads(m, "iron_old", nails, normals, r=.0062, height=.4)
     # The crescent sawn through the top of the door.
     cx, cy, ro = DW / 2, DT - .33, .075
     cv, cn, cuv, cf = [], [], [], []
-    K = 12
+    K = 24
     for k in range(K + 1):
         t = -1.25 + 2.5 * k / K
         outer = (cx - .02 + math.cos(t) * ro, cy + math.sin(t) * ro)
         inner = (cx + .022 + math.cos(t * .8) * ro * .78, cy + math.sin(t) * ro * .96)
         if inner[0] > outer[0]:
             inner = outer
-        cv += [(outer[0], outer[1], .0138), (inner[0], inner[1], .0138)]
+        cv += [(outer[0], outer[1], .0118), (inner[0], inner[1], .0118)]
         cn += [(0, 0, 1)] * 2
         cuv += [(outer[0], outer[1]), (inner[0], inner[1])]
         if k:
@@ -62,37 +71,53 @@ def door_privy():
 
 
 def outhouse():
-    """Board-and-batten privy on timber skids. The door is a ledged-and-braced one, hung on two strap hinges and left open."""
-    m = Model("outhouse", tex=2048, seed=201)
+    """Board-and-batten privy on timber skids under a tin roof. The door is a ledged-and-braced one, hung on two strap hinges
+    and left open. Built tiled: the library's weathered timber and sheet, every board and batten its own piece."""
+    import parts_small as ps
+    m = Model("outhouse", tex=512, seed=201, tiled=True)
+    rng = m.rng
     W, D, H = .62, .72, 2.1
     DROP = .3
     top_at = lambda z: H - DROP * (D - z) / (2 * D)
+    nails, normals = [], []
     # Two skids on the ground, a floor frame on them, four corner posts and a plate all round under the roof.
     for x in (-W, W):
-        m.beam((x, .05, -D - .12), (x, .05, D + .12), .12, .1, "wood_dark", chamfer=.012)
+        ps.timber(m, (x, .05, -D - .12), (x, .05, D + .12), .12, .1, "wood_dark", chamfer=.014)
     for z in (-D, D):
-        m.beam((-W - .04, .14, z), (W + .04, .14, z), .08, .08, "wood_dark")
+        ps.timber(m, (-W - .04, .14, z), (W + .04, .14, z), .08, .08, "wood_dark")
     for sx in (-1, 1):
         for sz in (-1, 1):
-            m.beam((sx * W, .1, sz * D), (sx * W, top_at(sz * D), sz * D), .08, .08, "wood_dark")
+            ps.timber(m, (sx * W, .1, sz * D), (sx * W, top_at(sz * D), sz * D), .08, .08, "wood_dark", up=(0, 0, 1))
     for z in (-D, D):
-        m.beam((-W - .04, top_at(z), z), (W + .04, top_at(z), z), .08, .09, "wood_dark")
+        ps.timber(m, (-W - .04, top_at(z), z), (W + .04, top_at(z), z), .08, .09, "wood_dark")
     for x in (-W, W):
-        m.beam((x, top_at(D), D), (x, top_at(-D), -D), .08, .09, "wood_dark")
+        ps.timber(m, (x, top_at(D), D), (x, top_at(-D), -D), .08, .09, "wood_dark")
     # Floor boards.
     for x in np.arange(-W + .07, W, .15):
-        m.plank((x, .19, -D + .03), (x, .19, D - .03), .145, .022, warp=.002, segs=1)
-    # Boards stand outside the frame and run right up under the tin: no daylight at the eaves.
+        ps.timber(m, (x, .19, -D + .03), (x, .19, D - .03), .145, .022, "wood", chamfer=.003)
+    # Boards stand outside the frame and run right up under the tin: no daylight at the eaves. A batten over every joint.
     OUT = .052
+
     def side_boards(a, b, normal, h0):
-        a, b = np.asarray(a, float), np.asarray(b, float)
+        a, b, normal = np.asarray(a, float), np.asarray(b, float), np.asarray(normal, float)
         L = float(np.linalg.norm(b - a))
+        d = (b - a) / L
         n = int(round(L / .152))
         for i in range(n):
             p = a + (b - a) * (i + .5) / n
-            m.plank((p[0], .09 - m.rng.uniform(0, .02), p[2]), (p[0], h0(p), p[2]), L / n - .004, .02, up=normal, warp=.003, segs=1)
+            ps.timber(m, (p[0], .09 - rng.uniform(0, .02), p[2]), (p[0], h0(p), p[2]), L / n - rng.uniform(.004, .009), .02, "wood",
+                      up=tuple(normal), chamfer=.0035, segs=4, warp=.004)
             for y in (.5, 1.5):
-                m.nail((p[0] + normal[0] * .01, y + m.rng.uniform(-.012, .012), p[2] + normal[2] * .01), normal, .005)
+                nails.append((p[0] + normal[0] * .0105 + d[0] * .035, y + rng.uniform(-.012, .012), p[2] + normal[2] * .0105 + d[2] * .035))
+                normals.append(tuple(normal))
+        for i in range(1, n):
+            q = a + (b - a) * i / n + normal * .0165
+            low, high = .1 + rng.uniform(-.02, .03), h0(q) - rng.uniform(.0, .05)
+            ps.timber(m, (q[0], low, q[2]), (q[0] + d[0] * rng.uniform(-.008, .008), high, q[2] + d[2] * rng.uniform(-.008, .008)), .042, .015, "wood_dark",
+                      up=tuple(normal), chamfer=.0035, segs=3, warp=.003)
+            for y in (low + .08, .5, 1.5, high - .08):
+                nails.append((q[0] + normal[0] * .008, y + rng.uniform(-.02, .02), q[2] + normal[2] * .008))
+                normals.append(tuple(normal))
     roof_under = lambda p: top_at(p[2]) + .075
     side_boards((-W - OUT, 0, -D - .04), (-W - OUT, 0, D + .04), (-1, 0, 0), roof_under)
     side_boards((W + OUT, 0, -D - .04), (W + OUT, 0, D + .04), (1, 0, 0), roof_under)
@@ -100,28 +125,42 @@ def outhouse():
     # The rails the boards are nailed to, let in between the posts.
     for y in (.5, 1.5):
         for x in (-W, W):
-            m.beam((x, y, -D + .04), (x, y, D - .04), .07, .06, "wood_dark")
-        m.beam((-W + .04, y, -D), (W - .04, y, -D), .07, .06, "wood_dark", up=(0, 0, 1))
+            ps.timber(m, (x, y, -D + .04), (x, y, D - .04), .07, .06, "wood_dark")
+        ps.timber(m, (-W + .04, y, -D), (W - .04, y, -D), .07, .06, "wood_dark")
     # Front: a head board over the doorway and a narrow board down each jamb.
-    m.plank((-W - .06, top_at(D) - .03, D + OUT), (W + .06, top_at(D) - .03, D + OUT), .2, .02, up=(0, 0, 1), warp=.002, segs=1)
+    ps.timber(m, (-W - .06, top_at(D) - .03, D + OUT), (W + .06, top_at(D) - .03, D + OUT), .02, .2, "wood", chamfer=.004, segs=3, warp=.002)
     for sx in (-1, 1):
-        m.plank((sx * (W + .01), .09, D + OUT), (sx * (W + .01), top_at(D) - .13, D + OUT), .1, .02, up=(0, 0, 1), warp=.002, segs=1)
-    # The door is a separate, hinged model (door_privy below): the game opens and shuts it.
+        ps.timber(m, (sx * (W + .01), .09, D + OUT), (sx * (W + .01), top_at(D) - .13, D + OUT), .1, .02, "wood", up=(0, 0, 1), chamfer=.004, segs=3, warp=.002)
+        for y in (.3, .9, 1.5):
+            nails.append((sx * (W + .01), y, D + OUT + .0105))
+            normals.append((0, 0, 1))
+    # The door is a separate, hinged model (door_privy above): the game opens and shuts it.
     m.door("door_privy", (-W + .06, 0, D + OUT + .022), 0.0, -1.9, width=PRIVY_DW, height=1.93, thickness=.03, start=.4)
-    # Seat: a boxed bench across the back with a hinged lid board and the hole.
-    m.box((0, .2 + .21, -D + .27), (2 * W - .08, .42, .5), "wood", chamfer=.01)
-    m.plank((-W + .04, .635, -D + .27), (W - .04, .635, -D + .27), .52, .025, mat="wood", warp=.001, segs=1)
-    m.cyl((0, .645, -D + .3), (0, .65, -D + .3), .12, "void", 18)
+    # Seat: a boxed bench across the back, boards on edge for its front, three across the top, the hole and its lid beside it.
+    front = -D + .52
+    for i in range(7):
+        x = -W + .04 + (i + .5) * (2 * W - .08) / 7
+        ps.timber(m, (x, .2, front), (x, .625, front), (2 * W - .08) / 7 - .005, .022, "wood", up=(0, 0, 1), chamfer=.003)
+    for x in (-W + .06, W - .06):
+        ps.timber(m, (x, .2, -D + .06), (x, .625, -D + .06), .05, .05, "wood_dark", up=(0, 0, 1))
+    for k, z in enumerate((-D + .1, -D + .275, -D + .45)):
+        ps.timber(m, (-W + .04, .636, z + .0), (W - .04, .636, z + .0), .17, .026, "wood", chamfer=.004, segs=2)
+    ps.disc(m, "void", (0, .6502, -D + .29), (0, 1, 0), .115, 30)
+    ps.lathe(m, "wood", [(.112, 0), (.118, .7), (.135, 1), (.15, .7), (.152, 0)], (0, .646, -D + .29), (0, .668, -D + .29), 34, sharp=60)
+    ps.lathe(m, "wood_dark", [(0, 0), (.135, 0), (.14, .5), (.135, 1), (0, 1)], (.33, .649, -D + .26), (.33, .668, -D + .27), 30)
+    ps.lathe(m, "wood_dark", [(0, 0), (.012, .0), (.01, .5), (.022, .8), (0, 1)], (.33, .666, -D + .27), (.33, .705, -D + .27), 12)
     # Tin on two purlins that bear on the plates, nailed through the crests.
     for z in (-D + .08, D - .08):
-        m.beam((-W - .2, top_at(z) + .07, z), (W + .2, top_at(z) + .07, z), .06, .05, "wood_dark")
+        ps.timber(m, (-W - .2, top_at(z) + .082, z), (W + .2, top_at(z) + .082, z), .06, .05, "wood_dark")
     slope = np.array((0, -DROP / (2 * D), -1.0))
     for i in range(3):
         x0 = -W - .24 + i * .52
-        m.tin_sheet((x0, top_at(D + .22) + .108 + i % 2 * .006, D + .22), (1, 0, 0), slope * 1.9, .56, 1.94, waves=3)
+        ps.roof_sheet(m, (x0, top_at(D + .22) + .108 + i % 2 * .005, D + .22), (1, 0, 0), slope, .56, 1.94, droop=0.0, rows=4)
         for z in (-D + .08, D - .08):
-            for dx in (.09, .28, .47):
-                m.nail((x0 + dx, top_at(z) + .122, z), (0, 1, 0), .008, "steel_bare")
+            for dx in (.114, .266, .418):
+                nails.append((x0 + dx, top_at(z) + .127 + i % 2 * .005, z))
+                normals.append((0, 1, .1))
+    ps.heads(m, "iron_old", nails, normals, r=.0068, height=.45)
     m.collide_box(0, -D, W + .06, .05, 0, H, tag="outhouse wall")
     m.collide_box(-W, 0, .05, D + .06, 0, H, tag="outhouse wall")
     m.collide_box(W, 0, .05, D + .06, 0, H, tag="outhouse wall")
@@ -132,7 +171,7 @@ def outhouse():
 
 
 def picnic_table():
-    m = Model("picnic_table", tex=1024, seed=202, tiled=True)
+    m = Model("picnic_table", tex=512, seed=202, tiled=True)
     L, TOP, SEAT = .92, .76, .46
     for i in range(5):
         z = (i - 2) * .145
@@ -157,7 +196,7 @@ def picnic_table():
 
 
 def sawhorse():
-    m = Model("sawhorse", tex=1024, seed=203, tiled=True)
+    m = Model("sawhorse", tex=256, seed=203, tiled=True)
     H, L = .92, .65
     for x in (-L, L):
         for s in (-1, 1):
@@ -180,7 +219,7 @@ def sawhorse():
 
 
 def pallet():
-    m = Model("pallet", tex=1024, seed=204, tiled=True)
+    m = Model("pallet", tex=256, seed=204, tiled=True)
     S = .6
     for x in (-S + .06, 0, S - .06):
         m.beam((x, .075, -S), (x, .075, S), .09, .095, "wood_clean", chamfer=.006)
@@ -200,7 +239,7 @@ def pallet():
 
 
 def wheelbarrow():
-    m = Model("wheelbarrow", tex=1024, seed=205, tiled=True)
+    m = Model("wheelbarrow", tex=256, seed=205, tiled=True)
     # Hardwood handles carry everything: the wheel at one end, the tray bolted on top, the legs below.
     for s in (-1, 1):
         m.beam((s * .3, .56, -.85), (s * .16, .33, .62), .05, .05, "wood_dark", chamfer=.012)
@@ -259,7 +298,7 @@ def wheelbarrow():
 
 def shovel():
     """A round-point digging shovel, about chest height stood on end."""
-    m = Model("shovel", tex=1024, seed=206, tiled=True)
+    m = Model("shovel", tex=256, seed=206, tiled=True)
     Y = .045
     a = np.array((0, Y, -.62))     # top of the shaft
     b = np.array((0, Y + .004, .38))
@@ -302,7 +341,7 @@ def shovel():
 
 
 def bucket():
-    m = Model("bucket", tex=1024, seed=207, tiled=True)
+    m = Model("bucket", tex=512, seed=207, tiled=True)
     R0, R1, H = .13, .165, .27
     m.lathe([(0, 0), (R0 - .01, 0), (R0, .02), (R1 - .002, .94), (R1 + .004, .97), (R1 + .004, 1), (R1 - .005, 1), (R0 + .002, .05), (0, .05)], (0, 0, 0), (0, H, 0), "galv", 28, wear=.1)
     for y_ in (.7,):
@@ -320,7 +359,7 @@ def bucket():
 
 
 def cans():
-    m = Model("cans", tex=512, seed=208)
+    m = Model("cans", tex=2048, seed=208)          # picked up and turned in the hand
     rng = m.rng
     # Food tins left at a camp: rolled rims, pressed ribs, a lid cut most of the way round and bent back.
     spots = [(.0, 0, 1, .12, True), (.28, .1, 1, .3, False), (-.22, .24, 0, .62, False), (.14, -.32, 0, .4, True), (-.34, -.16, 1, .78, False)]
@@ -337,7 +376,7 @@ def cans():
             ribs += [(r, t - .025), (r - .0022, t), (r, t + .025)]
         top = [(r, .955), (r + .0028, .97), (r + .0028, 1), (r - .0022, 1), (r - .0035, .955)]
         lid = [] if opened else [(0, .955)]
-        m.lathe([(0, .03), (r - .006, .03), (r - .004, 0), (r + .0026, 0), (r + .0026, .03), (r, .05)] + ribs + top + lid, p0, p1, "tin", 18, wear=wear)
+        m.lathe([(0, .03), (r - .006, .03), (r - .004, 0), (r + .0026, 0), (r + .0026, .03), (r, .05)] + ribs + top + lid, p0, p1, "tin", 28, wear=wear)
         if opened:
             axis = (p1 - p0) / np.linalg.norm(p1 - p0)
             side = np.cross(axis, (0, 0, 1) if abs(axis[2]) < .9 else (1, 0, 0))
@@ -369,13 +408,13 @@ def cans():
 
 
 def bottles():
-    m = Model("bottles", tex=512, seed=209)
+    m = Model("bottles", tex=1024, seed=209)
     prof = [(0, 0), (.032, .0), (.034, .04), (.034, .55), (.026, .68), (.012, .78), (.0115, .94), (.014, .96), (.014, 1), (.009, 1)]
     # One standing, the others emptied and dropped.
-    m.lathe(prof, (0, 0, 0), (0, .25, 0), "bottle_green", 12)
+    m.lathe(prof, (0, 0, 0), (0, .25, 0), "bottle_green", 24)
     for x, z, a in ((.22, .09, 1.0), (-.19, .16, 3.1), (.05, -.26, 5.0)):
         d = np.array((math.cos(a) * .25, 0, math.sin(a) * .25))
-        m.lathe(prof, (x, .034, z), np.array((x, .034, z)) + d, "bottle_brown" if a > 2 else "bottle_green", 12)
+        m.lathe(prof, (x, .034, z), np.array((x, .034, z)) + d, "bottle_brown" if a > 2 else "bottle_green", 24)
     return m
 
 
@@ -461,7 +500,7 @@ def totem():
 
 def trailmarker():
     poster_material("sign_trail", os.path.join(ART, "sign_trail.png"))
-    m = Model("trailmarker", tex=512, seed=212, tiled=True)
+    m = Model("trailmarker", tex=128, seed=212, tiled=True)
     m.log((.0, -.15, 0), (.035, 1.32, 0), .05, "logwood", sides=13, segs=3, noise=.05, taper=.18)
     m.poster("sign_trail", (.015, 1.08, .0525), (1, 0, 0), (0, 1, 0), .085, .17, density=5)
     m.collide_post(0, 0, 0, 0, .06, 0, 1.3, "waymark")
@@ -471,7 +510,7 @@ def trailmarker():
 
 def cairn():
     """Flat stones piled by someone wanting to find the way back. Each sits on the one below."""
-    m = Model("cairn", tex=1024, seed=213, tiled=True)
+    m = Model("cairn", tex=256, seed=213, tiled=True)
     rng = m.rng
     y = .0
     width = .62
@@ -496,7 +535,7 @@ def cairn():
 
 
 def mailbox():
-    m = Model("mailbox", tex=512, seed=214, tiled=True)
+    m = Model("mailbox", tex=256, seed=214, tiled=True)
     m.beam((0, -.15, 0), (0, 1.02, 0), .09, .09, "wood_dark", chamfer=.012)
     m.beam((-.03, 1.03, -.26), (-.03, 1.03, .28), .1, .03, "wood", chamfer=.006)
     # The arched box in one rolled sheet, its door hanging down.
@@ -620,7 +659,7 @@ def fence():
 
 def chair():
     """A kitchen chair knocked on its back. Its frame is mortised, one rung is out."""
-    m = Model("chair", tex=1024, seed=217, tiled=True)
+    m = Model("chair", tex=256, seed=217, tiled=True)
     # Authored lying on its back: seat vertical, back legs on the ground.
     W = .19
     def p(x, y, z):
@@ -654,22 +693,50 @@ def toolbox():
     import baked_hq
     baked_hq.define("toolbox_red", kind="enamel", colour=(.22, .018, .011), chip=.8, rust=.9, dust=.25, rough=.45, streak=.3)
     baked_hq.define("toolbox_steel", kind="metal", colour=(.42, .42, .4), tarnish=(.12, .07, .04), rough=.4, metal=.65)
-    m = Model("toolbox", tex=1024, seed=218)
+    m = Model("toolbox", tex=2048, seed=218)        # carried in the hand: about 2000 texels a metre
     R, S = "toolbox_red", "toolbox_steel"
     L, W, H = .26, .11, .17
-    m.box((0, H / 2 + .004, 0), (2 * L, H, 2 * W), R, chamfer=.008)
+    import parts_small as ps
+
+    def shell(hx, hz, rows, r=.008):
+        """Four walls with rounded corners as separate unwraps (they pack; one wrapped strip would not), rows of (y, inset)."""
+        corners = ((1, 1), (-1, 1), (-1, -1), (1, -1))
+        for turn in range(4):
+            grid = []
+            for y, inset in rows:
+                ax, az, q = hx - inset, hz - inset, max(r - inset, .0015)
+
+                def corner(k):
+                    cx, cz = corners[k % 4]
+                    return [np.array((cx * (ax - q) + q * math.cos((k + t) * math.pi / 2), y, cz * (az - q) + q * math.sin((k + t) * math.pi / 2)))
+                            for t in np.linspace(0, 1, 5)]
+                first, second = corner(turn), corner(turn + 1)
+                flat = [first[-1] * (1 - t) + second[0] * t for t in np.linspace(0, 1, 9)]
+                grid.append(first[2:] + flat[1:-1] + second[:3])
+            grid = np.array(grid)
+            flip = float((hq._grid_normals(grid) * grid * np.array((1, 0, 1))).sum()) < 0
+            ps.grid_part(m, R, grid, flip=flip)
+
+    def slab(y, hx, hz, up, density):
+        grid = np.array([[(x, y, z) for x in (-hx, hx)] for z in (-hz, hz)], float)
+        ps.grid_part(m, R, grid, flip=up > 0, uv=grid[..., (0, 2)], density=density)
+    shell(L, W, ((.004, .004), (.008, 0), (H - .002, 0), (H + .004, .003)))
+    slab(.004, L - .004, W - .004, -1, .15)
     for y in (.06, .12):
         for s in (-1, 1):
             m.beam((-L + .03, y, s * (W + .001)), (L - .03, y, s * (W + .001)), .008, .004, R, up=(0, 1, 0), chamfer=.0015)
-    m.tube([(-L, H + .002, -W), (L, H + .002, -W), (L, H + .002, W), (-L, H + .002, W), (-L, H + .002, -W)], .004, R, 6)
+    # The rolled rim, a length to each side (one loop round the box unwraps 1.5 m long and caps the whole atlas at 1400 a metre).
+    for p, q in (((-L, -W), (L, -W)), ((L, -W), (L, W)), ((L, W), (-L, W)), ((-L, W), (-L, -W))):
+        m.tube([(p[0], H + .002, p[1]), (q[0], H + .002, q[1])], .004, R, 6)
     # The hipped lid: a skirt, then four faces rising to a flat crown.
-    m.box((0, H + .018, 0), (2 * L + .008, .026, 2 * W + .008), R, chamfer=.005)
+    shell(L + .004, W + .004, ((H + .005, .004), (H + .008, 0), (H + .028, 0), (H + .031, .005)))
+    slab(H + .006, L - .002, W - .002, -1, .15)
 
     def roof(u, v):
         x, z = (u - .5) * (2 * L - .004), (v - .5) * (2 * W - .004)
         rise = min(1.0, min(L - .002 - abs(x), W - .002 - abs(z)) / .035)
         return np.array((x, H + .029 + .03 * rise, z))
-    m.surface(R, roof, 16, 8, (2 * L, 2 * W), flip=True)
+    m.surface(R, roof, 16, 8, (4 * L, 4 * W), flip=True)      # kit.surface takes twice the size in metres
     # Piano hinge along the back, draw latches and the hasp at the front.
     m.cyl((-L + .01, H + .006, -W - .006), (L - .01, H + .006, -W - .006), .005, S, 8)
     for s in (-1, 1):
@@ -720,7 +787,7 @@ def firewood():
 
 def stump_axe():
     """A felling axe left sunk in the chopping stump: forged wedge head, hung on a curved ash haft."""
-    m = Model("stump_axe", tex=1024, seed=220, tiled=True)
+    m = Model("stump_axe", tex=256, seed=220, tiled=True)
     h = .62
     def smooth(x, lo, hi):
         t = min(1.0, max(0.0, (x - lo) / (hi - lo)))
@@ -838,7 +905,7 @@ def stump_axe():
 
 
 def antler_post():
-    m = Model("antler_post", tex=1024, seed=221, tiled=True)
+    m = Model("antler_post", tex=256, seed=221, tiled=True)
     H = 1.9
     m.log((0, -.2, 0), (.03, H, 0), .08, "logwood", sides=9, segs=2, noise=.05, taper=.12)
     def beam(side):

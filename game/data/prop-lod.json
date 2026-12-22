@@ -81,101 +81,202 @@
   ],
   "levels": [
    {
-    "error": 0.01,
-    "triangles": 120303,
+    "error": 0.003,
+    "triangles": 179920,
     "prims": [
      {
       "offset": 0,
-      "count": 4053,
+      "count": 8397,
       "wide": false
      },
      {
-      "offset": 8108,
-      "count": 135,
+      "offset": 16796,
+      "count": 372,
       "wide": false
      },
      {
-      "offset": 8380,
-      "count": 261,
+      "offset": 17540,
+      "count": 600,
       "wide": false
      },
      {
-      "offset": 8904,
-      "count": 408,
+      "offset": 18740,
+      "count": 666,
       "wide": false
      },
      {
-      "offset": 9720,
-      "count": 7545,
+      "offset": 20072,
+      "count": 17934,
       "wide": false
      },
      {
-      "offset": 24812,
+      "offset": 55940,
       "count": 6,
       "wide": false
      },
      {
-      "offset": 24824,
-      "count": 10992,
+      "offset": 55952,
+      "count": 11445,
       "wide": false
      },
      {
-      "offset": 46808,
-      "count": 969,
+      "offset": 78844,
+      "count": 1443,
       "wide": false
      },
      {
-      "offset": 48748,
+      "offset": 81732,
+      "count": 453,
+      "wide": false
+     },
+     {
+      "offset": 82640,
+      "count": 152085,
+      "wide": false
+     },
+     {
+      "offset": 386812,
+      "count": 5859,
+      "wide": false
+     },
+     {
+      "offset": 398532,
       "count": 252,
       "wide": false
      },
      {
-      "offset": 49252,
+      "offset": 399036,
+      "count": 93171,
+      "wide": false
+     },
+     {
+      "offset": 585380,
+      "count": 5052,
+      "wide": false
+     },
+     {
+      "offset": 595484,
+      "count": 215967,
+      "wide": false
+     },
+     {
+      "offset": 1027420,
+      "count": 11472,
+      "wide": false
+     },
+     {
+      "offset": 1050364,
+      "count": 11013,
+      "wide": false
+     },
+     {
+      "offset": 1072392,
+      "count": 2628,
+      "wide": false
+     },
+     {
+      "offset": 1077648,
+      "count": 945,
+      "wide": false
+     }
+    ]
+   },
+   {
+    "error": 0.01,
+    "triangles": 120303,
+    "prims": [
+     {
+      "offset": 1079540,
+      "count": 4053,
+      "wide": false
+     },
+     {
+      "offset": 1087648,
+      "count": 135,
+      "wide": false
+     },
+     {
+      "offset": 1087920,
+      "count": 261,
+      "wide": false
+     },
+     {
+      "offset": 1088444,
+      "count": 408,
+      "wide": false
+     },
+     {
+      "offset": 1089260,
+      "count": 7545,
+      "wide": false
+     },
+     {
+      "offset": 1104352,
+      "count": 6,
+      "wide": false
+     },
+     {
+      "offset": 1104364,
+      "count": 10992,
+      "wide": false
+     },
+     {
+      "offset": 1126348,
+      "count": 969,
+      "wide": false
+     },
+     {
+      "offset": 1128288,
+      "count": 252,
+      "wide": false
+     },
+     {
+      "offset": 1128792,
       "count": 64809,
       "wide": false
      },
      {
-      "offset": 178872,
+      "offset": 1258412,
       "count": 2256,
       "wide": false
      },
      {
-      "offset": 183384,
+      "offset": 1262924,
       "count": 240,
       "wide": false
      },
      {
-      "offset": 183864,
+      "offset": 1263404,
       "count": 31698,
       "wide": false
      },
      {
-      "offset": 247260,
+      "offset": 1326800,
       "count": 1296,
       "wide": false
      },
      {
-      "offset": 249852,
+      "offset": 1329392,
       "count": 214053,
       "wide": false
      },
      {
-      "offset": 677960,
+      "offset": 1757500,
       "count": 10164,
       "wide": false
      },
      {
-      "offset": 698288,
+      "offset": 1777828,
       "count": 8517,
       "wide": false
      },
      {
-      "offset": 715324,
+      "offset": 1794864,
       "count": 2592,
       "wide": false
      },
      {
-      "offset": 720508,
+      "offset": 1800048,
       "count": 663,
       "wide": false
      }
@@ -187,18 +288,306 @@
   "url": "/world/lod/mine.bin",
   "prims": [
    {
-    "vertices": 18187,
-    "indices": 66246
+    "vertices": 1928,
+    "indices": 6000
+   },
+   {
+    "vertices": 23678,
+    "indices": 54336
+   },
+   {
+    "vertices": 1800,
+    "indices": 5376
+   },
+   {
+    "vertices": 1588,
+    "indices": 4008
+   },
+   {
+    "vertices": 6498,
+    "indices": 21777
+   },
+   {
+    "vertices": 5108,
+    "indices": 20328
+   },
+   {
+    "vertices": 5522,
+    "indices": 12552
+   },
+   {
+    "vertices": 128,
+    "indices": 192
+   },
+   {
+    "vertices": 4738,
+    "indices": 17544
+   },
+   {
+    "vertices": 4,
+    "indices": 6
+   },
+   {
+    "vertices": 468,
+    "indices": 2304
+   },
+   {
+    "vertices": 2158,
+    "indices": 6216
+   },
+   {
+    "vertices": 1092,
+    "indices": 1638
+   },
+   {
+    "vertices": 680,
+    "indices": 1680
+   },
+   {
+    "vertices": 136,
+    "indices": 336
    }
   ],
   "levels": [
    {
     "error": 0.01,
-    "triangles": 17312,
+    "triangles": 34754,
     "prims": [
      {
       "offset": 0,
-      "count": 51936,
+      "count": 2679,
+      "wide": false
+     },
+     {
+      "offset": 5360,
+      "count": 38094,
+      "wide": false
+     },
+     {
+      "offset": 81548,
+      "count": 3354,
+      "wide": false
+     },
+     {
+      "offset": 88256,
+      "count": 2928,
+      "wide": false
+     },
+     {
+      "offset": 94112,
+      "count": 10464,
+      "wide": false
+     },
+     {
+      "offset": 115040,
+      "count": 12144,
+      "wide": false
+     },
+     {
+      "offset": 139328,
+      "count": 9078,
+      "wide": false
+     },
+     {
+      "offset": 157484,
+      "count": 192,
+      "wide": false
+     },
+     {
+      "offset": 157868,
+      "count": 15249,
+      "wide": false
+     },
+     {
+      "offset": 188368,
+      "count": 6,
+      "wide": false
+     },
+     {
+      "offset": 188380,
+      "count": 2295,
+      "wide": false
+     },
+     {
+      "offset": 192972,
+      "count": 5319,
+      "wide": false
+     },
+     {
+      "offset": 203612,
+      "count": 1242,
+      "wide": false
+     },
+     {
+      "offset": 206096,
+      "count": 972,
+      "wide": false
+     },
+     {
+      "offset": 208040,
+      "count": 246,
+      "wide": false
+     }
+    ]
+   },
+   {
+    "error": 0.3,
+    "triangles": 3002,
+    "prims": [
+     {
+      "offset": 208532,
+      "count": 840,
+      "wide": false
+     },
+     {
+      "offset": 210212,
+      "count": 4530,
+      "wide": false
+     },
+     {
+      "offset": 219272,
+      "count": 120,
+      "wide": false
+     },
+     {
+      "offset": 219512,
+      "count": 0,
+      "wide": false
+     },
+     {
+      "offset": 219512,
+      "count": 786,
+      "wide": false
+     },
+     {
+      "offset": 221084,
+      "count": 1158,
+      "wide": false
+     },
+     {
+      "offset": 223400,
+      "count": 6,
+      "wide": false
+     },
+     {
+      "offset": 223412,
+      "count": 168,
+      "wide": false
+     },
+     {
+      "offset": 223748,
+      "count": 312,
+      "wide": false
+     },
+     {
+      "offset": 224372,
+      "count": 6,
+      "wide": false
+     },
+     {
+      "offset": 224384,
+      "count": 24,
+      "wide": false
+     },
+     {
+      "offset": 224432,
+      "count": 186,
+      "wide": false
+     },
+     {
+      "offset": 224804,
+      "count": 774,
+      "wide": false
+     },
+     {
+      "offset": 226352,
+      "count": 72,
+      "wide": false
+     },
+     {
+      "offset": 226496,
+      "count": 24,
+      "wide": false
+     }
+    ]
+   },
+   {
+    "error": 1,
+    "triangles": 666,
+    "prims": [
+     {
+      "offset": 226544,
+      "count": 0,
+      "wide": false
+     },
+     {
+      "offset": 226544,
+      "count": 12,
+      "wide": false
+     },
+     {
+      "offset": 226568,
+      "count": 0,
+      "wide": false
+     },
+     {
+      "offset": 226568,
+      "count": 0,
+      "wide": false
+     },
+     {
+      "offset": 226568,
+      "count": 78,
+      "wide": false
+     },
+     {
+      "offset": 226724,
+      "count": 654,
+      "wide": false
+     },
+     {
+      "offset": 228032,
+      "count": 0,
+      "wide": false
+     },
+     {
+      "offset": 228032,
+      "count": 168,
+      "wide": false
+     },
+     {
+      "offset": 228368,
+      "count": 312,
+      "wide": false
+     },
+     {
+      "offset": 228992,
+      "count": 0,
+      "wide": false
+     },
+     {
+      "offset": 228992,
+      "count": 0,
+      "wide": false
+     },
+     {
+      "offset": 228992,
+      "count": 0,
+      "wide": false
+     },
+     {
+      "offset": 228992,
+      "count": 774,
+      "wide": false
+     },
+     {
+      "offset": 230540,
+      "count": 0,
+      "wide": false
+     },
+     {
+      "offset": 230540,
+      "count": 0,
       "wide": false
      }
     ]
@@ -209,18 +598,421 @@
   "url": "/world/lod/camp.bin",
   "prims": [
    {
-    "vertices": 7813,
-    "indices": 32394
+    "vertices": 1197,
+    "indices": 4320
+   },
+   {
+    "vertices": 2110,
+    "indices": 6480
+   },
+   {
+    "vertices": 78,
+    "indices": 216
+   },
+   {
+    "vertices": 34,
+    "indices": 84
+   },
+   {
+    "vertices": 204,
+    "indices": 504
+   },
+   {
+    "vertices": 573,
+    "indices": 2124
+   },
+   {
+    "vertices": 524,
+    "indices": 1410
+   },
+   {
+    "vertices": 240,
+    "indices": 684
+   },
+   {
+    "vertices": 268,
+    "indices": 723
+   },
+   {
+    "vertices": 390,
+    "indices": 1296
+   },
+   {
+    "vertices": 1318,
+    "indices": 4464
+   },
+   {
+    "vertices": 690,
+    "indices": 3564
+   },
+   {
+    "vertices": 940,
+    "indices": 3816
+   },
+   {
+    "vertices": 2325,
+    "indices": 9390
+   },
+   {
+    "vertices": 297,
+    "indices": 924
+   },
+   {
+    "vertices": 2012,
+    "indices": 9156
+   },
+   {
+    "vertices": 1813,
+    "indices": 9504
+   },
+   {
+    "vertices": 651,
+    "indices": 2520
+   },
+   {
+    "vertices": 410,
+    "indices": 1800
+   },
+   {
+    "vertices": 2808,
+    "indices": 11700
+   },
+   {
+    "vertices": 3528,
+    "indices": 16968
+   },
+   {
+    "vertices": 2332,
+    "indices": 12600
+   },
+   {
+    "vertices": 3117,
+    "indices": 14478
+   },
+   {
+    "vertices": 1273,
+    "indices": 4584
+   },
+   {
+    "vertices": 2137,
+    "indices": 7956
+   },
+   {
+    "vertices": 90,
+    "indices": 240
+   },
+   {
+    "vertices": 50,
+    "indices": 120
+   },
+   {
+    "vertices": 1788,
+    "indices": 5778
+   },
+   {
+    "vertices": 1215,
+    "indices": 5616
    }
   ],
   "levels": [
    {
-    "error": 0.01,
-    "triangles": 5667,
+    "error": 0.003,
+    "triangles": 36564,
     "prims": [
      {
       "offset": 0,
-      "count": 17001,
+      "count": 2850,
+      "wide": false
+     },
+     {
+      "offset": 5700,
+      "count": 4311,
+      "wide": false
+     },
+     {
+      "offset": 14324,
+      "count": 111,
+      "wide": false
+     },
+     {
+      "offset": 14548,
+      "count": 84,
+      "wide": false
+     },
+     {
+      "offset": 14716,
+      "count": 288,
+      "wide": false
+     },
+     {
+      "offset": 15292,
+      "count": 1128,
+      "wide": false
+     },
+     {
+      "offset": 17548,
+      "count": 561,
+      "wide": false
+     },
+     {
+      "offset": 18672,
+      "count": 606,
+      "wide": false
+     },
+     {
+      "offset": 19884,
+      "count": 549,
+      "wide": false
+     },
+     {
+      "offset": 20984,
+      "count": 1080,
+      "wide": false
+     },
+     {
+      "offset": 23144,
+      "count": 2454,
+      "wide": false
+     },
+     {
+      "offset": 28052,
+      "count": 2199,
+      "wide": false
+     },
+     {
+      "offset": 32452,
+      "count": 2751,
+      "wide": false
+     },
+     {
+      "offset": 37956,
+      "count": 8937,
+      "wide": false
+     },
+     {
+      "offset": 55832,
+      "count": 459,
+      "wide": false
+     },
+     {
+      "offset": 56752,
+      "count": 8205,
+      "wide": false
+     },
+     {
+      "offset": 73164,
+      "count": 3768,
+      "wide": false
+     },
+     {
+      "offset": 80700,
+      "count": 2166,
+      "wide": false
+     },
+     {
+      "offset": 85032,
+      "count": 693,
+      "wide": false
+     },
+     {
+      "offset": 86420,
+      "count": 7752,
+      "wide": false
+     },
+     {
+      "offset": 101924,
+      "count": 15975,
+      "wide": false
+     },
+     {
+      "offset": 133876,
+      "count": 11406,
+      "wide": false
+     },
+     {
+      "offset": 156688,
+      "count": 13560,
+      "wide": false
+     },
+     {
+      "offset": 183808,
+      "count": 3237,
+      "wide": false
+     },
+     {
+      "offset": 190284,
+      "count": 6135,
+      "wide": false
+     },
+     {
+      "offset": 202556,
+      "count": 216,
+      "wide": false
+     },
+     {
+      "offset": 202988,
+      "count": 90,
+      "wide": false
+     },
+     {
+      "offset": 203168,
+      "count": 5097,
+      "wide": false
+     },
+     {
+      "offset": 213364,
+      "count": 3024,
+      "wide": false
+     }
+    ]
+   },
+   {
+    "error": 0.01,
+    "triangles": 30734,
+    "prims": [
+     {
+      "offset": 219412,
+      "count": 2082,
+      "wide": false
+     },
+     {
+      "offset": 223576,
+      "count": 3828,
+      "wide": false
+     },
+     {
+      "offset": 231232,
+      "count": 33,
+      "wide": false
+     },
+     {
+      "offset": 231300,
+      "count": 84,
+      "wide": false
+     },
+     {
+      "offset": 231468,
+      "count": 276,
+      "wide": false
+     },
+     {
+      "offset": 232020,
+      "count": 2103,
+      "wide": false
+     },
+     {
+      "offset": 236228,
+      "count": 399,
+      "wide": false
+     },
+     {
+      "offset": 237028,
+      "count": 252,
+      "wide": false
+     },
+     {
+      "offset": 237532,
+      "count": 279,
+      "wide": false
+     },
+     {
+      "offset": 238092,
+      "count": 552,
+      "wide": false
+     },
+     {
+      "offset": 239196,
+      "count": 3813,
+      "wide": false
+     },
+     {
+      "offset": 246824,
+      "count": 2208,
+      "wide": false
+     },
+     {
+      "offset": 251240,
+      "count": 1293,
+      "wide": false
+     },
+     {
+      "offset": 253828,
+      "count": 6219,
+      "wide": false
+     },
+     {
+      "offset": 266268,
+      "count": 324,
+      "wide": false
+     },
+     {
+      "offset": 266916,
+      "count": 8196,
+      "wide": false
+     },
+     {
+      "offset": 283308,
+      "count": 1728,
+      "wide": false
+     },
+     {
+      "offset": 286764,
+      "count": 2373,
+      "wide": false
+     },
+     {
+      "offset": 291512,
+      "count": 1605,
+      "wide": false
+     },
+     {
+      "offset": 294724,
+      "count": 3090,
+      "wide": false
+     },
+     {
+      "offset": 300904,
+      "count": 15636,
+      "wide": false
+     },
+     {
+      "offset": 332176,
+      "count": 10989,
+      "wide": false
+     },
+     {
+      "offset": 354156,
+      "count": 13509,
+      "wide": false
+     },
+     {
+      "offset": 381176,
+      "count": 3036,
+      "wide": false
+     },
+     {
+      "offset": 387248,
+      "count": 3453,
+      "wide": false
+     },
+     {
+      "offset": 394156,
+      "count": 144,
+      "wide": false
+     },
+     {
+      "offset": 394444,
+      "count": 93,
+      "wide": false
+     },
+     {
+      "offset": 394632,
+      "count": 3498,
+      "wide": false
+     },
+     {
+      "offset": 401628,
+      "count": 1107,
       "wide": false
      }
     ]
@@ -231,29 +1023,253 @@
   "url": "/world/lod/logstack.bin",
   "prims": [
    {
-    "vertices": 13048,
-    "indices": 54258
+    "vertices": 42,
+    "indices": 120
+   },
+   {
+    "vertices": 2526,
+    "indices": 13194
+   },
+   {
+    "vertices": 2259,
+    "indices": 10440
+   },
+   {
+    "vertices": 1452,
+    "indices": 3456
+   },
+   {
+    "vertices": 1344,
+    "indices": 3804
+   },
+   {
+    "vertices": 2085,
+    "indices": 5946
+   },
+   {
+    "vertices": 884,
+    "indices": 2400
+   },
+   {
+    "vertices": 3083,
+    "indices": 10860
+   },
+   {
+    "vertices": 4247,
+    "indices": 17016
+   },
+   {
+    "vertices": 670,
+    "indices": 1968
+   },
+   {
+    "vertices": 380,
+    "indices": 1248
+   },
+   {
+    "vertices": 5690,
+    "indices": 28992
+   },
+   {
+    "vertices": 10207,
+    "indices": 37728
+   },
+   {
+    "vertices": 648,
+    "indices": 2736
+   },
+   {
+    "vertices": 2242,
+    "indices": 4968
+   },
+   {
+    "vertices": 14621,
+    "indices": 61038
+   },
+   {
+    "vertices": 6089,
+    "indices": 25920
    }
   ],
   "levels": [
    {
     "error": 0.01,
-    "triangles": 14030,
+    "triangles": 55126,
     "prims": [
      {
       "offset": 0,
-      "count": 42090,
+      "count": 27,
+      "wide": false
+     },
+     {
+      "offset": 56,
+      "count": 2598,
+      "wide": false
+     },
+     {
+      "offset": 5252,
+      "count": 5244,
+      "wide": false
+     },
+     {
+      "offset": 15740,
+      "count": 15,
+      "wide": false
+     },
+     {
+      "offset": 15772,
+      "count": 2523,
+      "wide": false
+     },
+     {
+      "offset": 20820,
+      "count": 4500,
+      "wide": false
+     },
+     {
+      "offset": 29820,
+      "count": 705,
+      "wide": false
+     },
+     {
+      "offset": 31232,
+      "count": 8826,
+      "wide": false
+     },
+     {
+      "offset": 48884,
+      "count": 8589,
+      "wide": false
+     },
+     {
+      "offset": 66064,
+      "count": 1023,
+      "wide": false
+     },
+     {
+      "offset": 68112,
+      "count": 1002,
+      "wide": false
+     },
+     {
+      "offset": 70116,
+      "count": 27765,
+      "wide": false
+     },
+     {
+      "offset": 125648,
+      "count": 33018,
+      "wide": false
+     },
+     {
+      "offset": 191684,
+      "count": 1722,
+      "wide": false
+     },
+     {
+      "offset": 195128,
+      "count": 4119,
+      "wide": false
+     },
+     {
+      "offset": 203368,
+      "count": 44439,
+      "wide": false
+     },
+     {
+      "offset": 292248,
+      "count": 19263,
       "wide": false
      }
     ]
    },
    {
     "error": 0.03,
-    "triangles": 10816,
+    "triangles": 43639,
     "prims": [
      {
-      "offset": 84180,
-      "count": 32448,
+      "offset": 330776,
+      "count": 120,
+      "wide": false
+     },
+     {
+      "offset": 331016,
+      "count": 1572,
+      "wide": false
+     },
+     {
+      "offset": 334160,
+      "count": 4776,
+      "wide": false
+     },
+     {
+      "offset": 343712,
+      "count": 0,
+      "wide": false
+     },
+     {
+      "offset": 343712,
+      "count": 1032,
+      "wide": false
+     },
+     {
+      "offset": 345776,
+      "count": 1764,
+      "wide": false
+     },
+     {
+      "offset": 349304,
+      "count": 522,
+      "wide": false
+     },
+     {
+      "offset": 350348,
+      "count": 9621,
+      "wide": false
+     },
+     {
+      "offset": 369592,
+      "count": 3732,
+      "wide": false
+     },
+     {
+      "offset": 377056,
+      "count": 1605,
+      "wide": false
+     },
+     {
+      "offset": 380268,
+      "count": 1188,
+      "wide": false
+     },
+     {
+      "offset": 382644,
+      "count": 27576,
+      "wide": false
+     },
+     {
+      "offset": 437796,
+      "count": 28920,
+      "wide": false
+     },
+     {
+      "offset": 495636,
+      "count": 1824,
+      "wide": false
+     },
+     {
+      "offset": 499284,
+      "count": 4452,
+      "wide": false
+     },
+     {
+      "offset": 508188,
+      "count": 29238,
+      "wide": false
+     },
+     {
+      "offset": 566664,
+      "count": 12975,
       "wide": false
      }
     ]
@@ -264,27 +1280,363 @@
   "url": "/world/lod/chapel.bin",
   "prims": [
    {
-    "vertices": 22413,
-    "indices": 63036
+    "vertices": 668,
+    "indices": 972
    },
    {
-    "vertices": 198,
-    "indices": 720
+    "vertices": 10224,
+    "indices": 16992
+   },
+   {
+    "vertices": 1728,
+    "indices": 1728
+   },
+   {
+    "vertices": 756,
+    "indices": 756
+   },
+   {
+    "vertices": 4,
+    "indices": 6
+   },
+   {
+    "vertices": 1450,
+    "indices": 7320
+   },
+   {
+    "vertices": 5456,
+    "indices": 16080
+   },
+   {
+    "vertices": 4326,
+    "indices": 9318
+   },
+   {
+    "vertices": 432,
+    "indices": 672
+   },
+   {
+    "vertices": 13298,
+    "indices": 32004
+   },
+   {
+    "vertices": 39120,
+    "indices": 45114
+   },
+   {
+    "vertices": 3096,
+    "indices": 15720
+   },
+   {
+    "vertices": 7771,
+    "indices": 29100
+   },
+   {
+    "vertices": 3165,
+    "indices": 12072
+   },
+   {
+    "vertices": 9305,
+    "indices": 16386
+   },
+   {
+    "vertices": 12297,
+    "indices": 25470
+   },
+   {
+    "vertices": 1208,
+    "indices": 1812
+   },
+   {
+    "vertices": 193,
+    "indices": 255
    }
   ],
   "levels": [
    {
     "error": 0.01,
-    "triangles": 13778,
+    "triangles": 59400,
     "prims": [
      {
       "offset": 0,
-      "count": 40938,
+      "count": 966,
       "wide": false
      },
      {
-      "offset": 81876,
-      "count": 396,
+      "offset": 1932,
+      "count": 13980,
+      "wide": false
+     },
+     {
+      "offset": 29892,
+      "count": 1728,
+      "wide": false
+     },
+     {
+      "offset": 33348,
+      "count": 756,
+      "wide": false
+     },
+     {
+      "offset": 34860,
+      "count": 6,
+      "wide": false
+     },
+     {
+      "offset": 34872,
+      "count": 1392,
+      "wide": false
+     },
+     {
+      "offset": 37656,
+      "count": 5232,
+      "wide": false
+     },
+     {
+      "offset": 48120,
+      "count": 5169,
+      "wide": false
+     },
+     {
+      "offset": 58460,
+      "count": 651,
+      "wide": false
+     },
+     {
+      "offset": 59764,
+      "count": 24849,
+      "wide": false
+     },
+     {
+      "offset": 109464,
+      "count": 43725,
+      "wide": false
+     },
+     {
+      "offset": 196916,
+      "count": 7806,
+      "wide": false
+     },
+     {
+      "offset": 212528,
+      "count": 23304,
+      "wide": false
+     },
+     {
+      "offset": 259136,
+      "count": 9459,
+      "wide": false
+     },
+     {
+      "offset": 278056,
+      "count": 15210,
+      "wide": false
+     },
+     {
+      "offset": 308476,
+      "count": 21900,
+      "wide": false
+     },
+     {
+      "offset": 352276,
+      "count": 1812,
+      "wide": false
+     },
+     {
+      "offset": 355900,
+      "count": 255,
+      "wide": false
+     }
+    ]
+   },
+   {
+    "error": 0.3,
+    "triangles": 19790,
+    "prims": [
+     {
+      "offset": 356412,
+      "count": 0,
+      "wide": false
+     },
+     {
+      "offset": 356412,
+      "count": 13560,
+      "wide": false
+     },
+     {
+      "offset": 383532,
+      "count": 0,
+      "wide": false
+     },
+     {
+      "offset": 383532,
+      "count": 0,
+      "wide": false
+     },
+     {
+      "offset": 383532,
+      "count": 6,
+      "wide": false
+     },
+     {
+      "offset": 383544,
+      "count": 60,
+      "wide": false
+     },
+     {
+      "offset": 383664,
+      "count": 3432,
+      "wide": false
+     },
+     {
+      "offset": 390528,
+      "count": 3942,
+      "wide": false
+     },
+     {
+      "offset": 398412,
+      "count": 12,
+      "wide": false
+     },
+     {
+      "offset": 398436,
+      "count": 7422,
+      "wide": false
+     },
+     {
+      "offset": 413280,
+      "count": 1218,
+      "wide": false
+     },
+     {
+      "offset": 415716,
+      "count": 42,
+      "wide": false
+     },
+     {
+      "offset": 415800,
+      "count": 498,
+      "wide": false
+     },
+     {
+      "offset": 416796,
+      "count": 234,
+      "wide": false
+     },
+     {
+      "offset": 417264,
+      "count": 13362,
+      "wide": false
+     },
+     {
+      "offset": 443988,
+      "count": 14322,
+      "wide": false
+     },
+     {
+      "offset": 472632,
+      "count": 1260,
+      "wide": false
+     },
+     {
+      "offset": 475152,
+      "count": 0,
+      "wide": false
+     }
+    ]
+   },
+   {
+    "error": 1,
+    "triangles": 9671,
+    "prims": [
+     {
+      "offset": 475152,
+      "count": 0,
+      "wide": false
+     },
+     {
+      "offset": 475152,
+      "count": 5766,
+      "wide": false
+     },
+     {
+      "offset": 486684,
+      "count": 0,
+      "wide": false
+     },
+     {
+      "offset": 486684,
+      "count": 0,
+      "wide": false
+     },
+     {
+      "offset": 486684,
+      "count": 6,
+      "wide": false
+     },
+     {
+      "offset": 486696,
+      "count": 0,
+      "wide": false
+     },
+     {
+      "offset": 486696,
+      "count": 0,
+      "wide": false
+     },
+     {
+      "offset": 486696,
+      "count": 0,
+      "wide": false
+     },
+     {
+      "offset": 486696,
+      "count": 0,
+      "wide": false
+     },
+     {
+      "offset": 486696,
+      "count": 3180,
+      "wide": false
+     },
+     {
+      "offset": 493056,
+      "count": 48,
+      "wide": false
+     },
+     {
+      "offset": 493152,
+      "count": 24,
+      "wide": false
+     },
+     {
+      "offset": 493200,
+      "count": 30,
+      "wide": false
+     },
+     {
+      "offset": 493260,
+      "count": 60,
+      "wide": false
+     },
+     {
+      "offset": 493380,
+      "count": 11073,
+      "wide": false
+     },
+     {
+      "offset": 515528,
+      "count": 8826,
+      "wide": false
+     },
+     {
+      "offset": 533180,
+      "count": 0,
+      "wide": false
+     },
+     {
+      "offset": 533180,
+      "count": 0,
       "wide": false
      }
     ]
@@ -295,40 +1647,40 @@
   "url": "/world/lod/minerock.bin",
   "prims": [
    {
-    "vertices": 22635,
-    "indices": 117444
+    "vertices": 42397,
+    "indices": 167958
    }
   ],
   "levels": [
    {
-    "error": 0.01,
-    "triangles": 14166,
+    "error": 0.03,
+    "triangles": 17368,
     "prims": [
      {
       "offset": 0,
-      "count": 42498,
-      "wide": false
-     }
-    ]
-   },
-   {
-    "error": 0.03,
-    "triangles": 6994,
-    "prims": [
-     {
-      "offset": 84996,
-      "count": 20982,
+      "count": 52104,
       "wide": false
      }
     ]
    },
    {
     "error": 0.1,
-    "triangles": 3366,
+    "triangles": 6220,
     "prims": [
      {
-      "offset": 126960,
-      "count": 10098,
+      "offset": 104208,
+      "count": 18660,
+      "wide": false
+     }
+    ]
+   },
+   {
+    "error": 0.3,
+    "triangles": 4480,
+    "prims": [
+     {
+      "offset": 141528,
+      "count": 13440,
       "wide": false
      }
     ]
@@ -339,40 +1691,51 @@
   "url": "/world/lod/rock_c.bin",
   "prims": [
    {
-    "vertices": 4798,
-    "indices": 24888
+    "vertices": 23165,
+    "indices": 89985
    }
   ],
   "levels": [
    {
     "error": 0.01,
-    "triangles": 3674,
+    "triangles": 23801,
     "prims": [
      {
       "offset": 0,
-      "count": 11022,
+      "count": 71403,
       "wide": false
      }
     ]
    },
    {
     "error": 0.03,
-    "triangles": 1942,
+    "triangles": 8164,
     "prims": [
      {
-      "offset": 22044,
-      "count": 5826,
+      "offset": 142808,
+      "count": 24492,
       "wide": false
      }
     ]
    },
    {
     "error": 0.1,
-    "triangles": 930,
+    "triangles": 3026,
     "prims": [
      {
-      "offset": 33696,
-      "count": 2790,
+      "offset": 191792,
+      "count": 9078,
+      "wide": false
+     }
+    ]
+   },
+   {
+    "error": 0.3,
+    "triangles": 2238,
+    "prims": [
+     {
+      "offset": 209948,
+      "count": 6714,
       "wide": false
      }
     ]
@@ -500,18 +1863,117 @@
   "url": "/world/lod/ruin.bin",
   "prims": [
    {
-    "vertices": 14221,
-    "indices": 38712
+    "vertices": 1148,
+    "indices": 5760
+   },
+   {
+    "vertices": 798,
+    "indices": 2508
+   },
+   {
+    "vertices": 19329,
+    "indices": 87756
+   },
+   {
+    "vertices": 33166,
+    "indices": 72960
+   },
+   {
+    "vertices": 6226,
+    "indices": 14172
+   },
+   {
+    "vertices": 275,
+    "indices": 792
+   },
+   {
+    "vertices": 2943,
+    "indices": 12540
+   },
+   {
+    "vertices": 1595,
+    "indices": 5232
+   },
+   {
+    "vertices": 1047,
+    "indices": 3696
+   },
+   {
+    "vertices": 3906,
+    "indices": 9012
+   },
+   {
+    "vertices": 504,
+    "indices": 1584
+   },
+   {
+    "vertices": 4026,
+    "indices": 21600
    }
   ],
   "levels": [
    {
-    "error": 0.03,
-    "triangles": 9188,
+    "error": 0.01,
+    "triangles": 45655,
     "prims": [
      {
       "offset": 0,
-      "count": 27564,
+      "count": 2736,
+      "wide": false
+     },
+     {
+      "offset": 5472,
+      "count": 1062,
+      "wide": false
+     },
+     {
+      "offset": 7596,
+      "count": 30258,
+      "wide": false
+     },
+     {
+      "offset": 68112,
+      "count": 61452,
+      "wide": false
+     },
+     {
+      "offset": 191016,
+      "count": 11637,
+      "wide": false
+     },
+     {
+      "offset": 214292,
+      "count": 510,
+      "wide": false
+     },
+     {
+      "offset": 215312,
+      "count": 12102,
+      "wide": false
+     },
+     {
+      "offset": 239516,
+      "count": 2949,
+      "wide": false
+     },
+     {
+      "offset": 245416,
+      "count": 1839,
+      "wide": false
+     },
+     {
+      "offset": 249096,
+      "count": 7248,
+      "wide": false
+     },
+     {
+      "offset": 263592,
+      "count": 1584,
+      "wide": false
+     },
+     {
+      "offset": 266760,
+      "count": 3588,
       "wide": false
      }
     ]
@@ -522,18 +1984,162 @@
   "url": "/world/lod/graves.bin",
   "prims": [
    {
-    "vertices": 9639,
-    "indices": 28464
+    "vertices": 210,
+    "indices": 900
+   },
+   {
+    "vertices": 294,
+    "indices": 840
+   },
+   {
+    "vertices": 1184,
+    "indices": 3264
+   },
+   {
+    "vertices": 10173,
+    "indices": 20880
+   },
+   {
+    "vertices": 126,
+    "indices": 396
+   },
+   {
+    "vertices": 258,
+    "indices": 708
+   },
+   {
+    "vertices": 11825,
+    "indices": 21600
+   },
+   {
+    "vertices": 315,
+    "indices": 1440
+   },
+   {
+    "vertices": 140,
+    "indices": 360
+   },
+   {
+    "vertices": 84,
+    "indices": 264
+   },
+   {
+    "vertices": 463,
+    "indices": 1440
+   },
+   {
+    "vertices": 343,
+    "indices": 720
+   },
+   {
+    "vertices": 7434,
+    "indices": 35994
+   },
+   {
+    "vertices": 6595,
+    "indices": 25404
+   },
+   {
+    "vertices": 136,
+    "indices": 384
+   },
+   {
+    "vertices": 279,
+    "indices": 972
+   },
+   {
+    "vertices": 150,
+    "indices": 432
    }
   ],
   "levels": [
    {
     "error": 0.01,
-    "triangles": 6565,
+    "triangles": 29233,
     "prims": [
      {
       "offset": 0,
-      "count": 19695,
+      "count": 882,
+      "wide": false
+     },
+     {
+      "offset": 1764,
+      "count": 255,
+      "wide": false
+     },
+     {
+      "offset": 2276,
+      "count": 1038,
+      "wide": false
+     },
+     {
+      "offset": 4352,
+      "count": 17442,
+      "wide": false
+     },
+     {
+      "offset": 39236,
+      "count": 252,
+      "wide": false
+     },
+     {
+      "offset": 39740,
+      "count": 534,
+      "wide": false
+     },
+     {
+      "offset": 40808,
+      "count": 21096,
+      "wide": false
+     },
+     {
+      "offset": 83000,
+      "count": 1389,
+      "wide": false
+     },
+     {
+      "offset": 85780,
+      "count": 213,
+      "wide": false
+     },
+     {
+      "offset": 86208,
+      "count": 126,
+      "wide": false
+     },
+     {
+      "offset": 86460,
+      "count": 675,
+      "wide": false
+     },
+     {
+      "offset": 87812,
+      "count": 702,
+      "wide": false
+     },
+     {
+      "offset": 89216,
+      "count": 35520,
+      "wide": false
+     },
+     {
+      "offset": 160256,
+      "count": 6870,
+      "wide": false
+     },
+     {
+      "offset": 173996,
+      "count": 186,
+      "wide": false
+     },
+     {
+      "offset": 174368,
+      "count": 366,
+      "wide": false
+     },
+     {
+      "offset": 175100,
+      "count": 153,
       "wide": false
      }
     ]
@@ -544,18 +2150,153 @@
   "url": "/world/lod/shrine.bin",
   "prims": [
    {
-    "vertices": 7276,
-    "indices": 30192
+    "vertices": 222,
+    "indices": 1080
+   },
+   {
+    "vertices": 4432,
+    "indices": 22464
+   },
+   {
+    "vertices": 3972,
+    "indices": 10944
+   },
+   {
+    "vertices": 1512,
+    "indices": 4320
+   },
+   {
+    "vertices": 666,
+    "indices": 1944
+   },
+   {
+    "vertices": 970,
+    "indices": 3720
+   },
+   {
+    "vertices": 522,
+    "indices": 1410
+   },
+   {
+    "vertices": 2537,
+    "indices": 5592
+   },
+   {
+    "vertices": 584,
+    "indices": 2136
+   },
+   {
+    "vertices": 6308,
+    "indices": 24696
+   },
+   {
+    "vertices": 42,
+    "indices": 180
+   },
+   {
+    "vertices": 990,
+    "indices": 4800
+   },
+   {
+    "vertices": 1386,
+    "indices": 6720
+   },
+   {
+    "vertices": 8854,
+    "indices": 36552
+   },
+   {
+    "vertices": 48,
+    "indices": 120
+   },
+   {
+    "vertices": 609,
+    "indices": 2886
    }
   ],
   "levels": [
    {
-    "error": 0.01,
-    "triangles": 5365,
+    "error": 0.003,
+    "triangles": 22982,
     "prims": [
      {
       "offset": 0,
-      "count": 16095,
+      "count": 900,
+      "wide": false
+     },
+     {
+      "offset": 1800,
+      "count": 4773,
+      "wide": false
+     },
+     {
+      "offset": 11348,
+      "count": 6858,
+      "wide": false
+     },
+     {
+      "offset": 25064,
+      "count": 2403,
+      "wide": false
+     },
+     {
+      "offset": 29872,
+      "count": 1146,
+      "wide": false
+     },
+     {
+      "offset": 32164,
+      "count": 1980,
+      "wide": false
+     },
+     {
+      "offset": 36124,
+      "count": 951,
+      "wide": false
+     },
+     {
+      "offset": 38028,
+      "count": 5250,
+      "wide": false
+     },
+     {
+      "offset": 48528,
+      "count": 801,
+      "wide": false
+     },
+     {
+      "offset": 50132,
+      "count": 9840,
+      "wide": false
+     },
+     {
+      "offset": 69812,
+      "count": 180,
+      "wide": false
+     },
+     {
+      "offset": 70172,
+      "count": 4437,
+      "wide": false
+     },
+     {
+      "offset": 79048,
+      "count": 6231,
+      "wide": false
+     },
+     {
+      "offset": 91512,
+      "count": 22248,
+      "wide": false
+     },
+     {
+      "offset": 136008,
+      "count": 87,
+      "wide": false
+     },
+     {
+      "offset": 136184,
+      "count": 861,
       "wide": false
      }
     ]
@@ -566,18 +2307,225 @@
   "url": "/world/lod/watertower.bin",
   "prims": [
    {
-    "vertices": 7717,
-    "indices": 26610
+    "vertices": 168,
+    "indices": 528
+   },
+   {
+    "vertices": 15585,
+    "indices": 48630
+   },
+   {
+    "vertices": 336,
+    "indices": 864
+   },
+   {
+    "vertices": 798,
+    "indices": 2508
+   },
+   {
+    "vertices": 452,
+    "indices": 1296
+   },
+   {
+    "vertices": 34,
+    "indices": 84
+   },
+   {
+    "vertices": 4454,
+    "indices": 12996
+   },
+   {
+    "vertices": 507,
+    "indices": 2340
+   },
+   {
+    "vertices": 1620,
+    "indices": 5184
+   },
+   {
+    "vertices": 18,
+    "indices": 48
+   },
+   {
+    "vertices": 2128,
+    "indices": 9216
+   },
+   {
+    "vertices": 164,
+    "indices": 480
+   },
+   {
+    "vertices": 5149,
+    "indices": 20424
+   },
+   {
+    "vertices": 180,
+    "indices": 576
+   },
+   {
+    "vertices": 102,
+    "indices": 252
    }
   ],
   "levels": [
    {
-    "error": 0.01,
-    "triangles": 6776,
+    "error": 0.003,
+    "triangles": 24169,
     "prims": [
      {
       "offset": 0,
-      "count": 20328,
+      "count": 528,
+      "wide": false
+     },
+     {
+      "offset": 1056,
+      "count": 38244,
+      "wide": false
+     },
+     {
+      "offset": 77544,
+      "count": 576,
+      "wide": false
+     },
+     {
+      "offset": 78696,
+      "count": 912,
+      "wide": false
+     },
+     {
+      "offset": 80520,
+      "count": 942,
+      "wide": false
+     },
+     {
+      "offset": 82404,
+      "count": 78,
+      "wide": false
+     },
+     {
+      "offset": 82560,
+      "count": 10578,
+      "wide": false
+     },
+     {
+      "offset": 103716,
+      "count": 864,
+      "wide": false
+     },
+     {
+      "offset": 105444,
+      "count": 2394,
+      "wide": false
+     },
+     {
+      "offset": 110232,
+      "count": 48,
+      "wide": false
+     },
+     {
+      "offset": 110328,
+      "count": 7107,
+      "wide": false
+     },
+     {
+      "offset": 124544,
+      "count": 480,
+      "wide": false
+     },
+     {
+      "offset": 125504,
+      "count": 9369,
+      "wide": false
+     },
+     {
+      "offset": 144244,
+      "count": 267,
+      "wide": false
+     },
+     {
+      "offset": 144780,
+      "count": 120,
+      "wide": false
+     }
+    ]
+   },
+   {
+    "error": 0.01,
+    "triangles": 20720,
+    "prims": [
+     {
+      "offset": 145020,
+      "count": 528,
+      "wide": false
+     },
+     {
+      "offset": 146076,
+      "count": 31443,
+      "wide": false
+     },
+     {
+      "offset": 208964,
+      "count": 0,
+      "wide": false
+     },
+     {
+      "offset": 208964,
+      "count": 1596,
+      "wide": false
+     },
+     {
+      "offset": 212156,
+      "count": 441,
+      "wide": false
+     },
+     {
+      "offset": 213040,
+      "count": 60,
+      "wide": false
+     },
+     {
+      "offset": 213160,
+      "count": 8997,
+      "wide": false
+     },
+     {
+      "offset": 231156,
+      "count": 2214,
+      "wide": false
+     },
+     {
+      "offset": 235584,
+      "count": 1602,
+      "wide": false
+     },
+     {
+      "offset": 238788,
+      "count": 24,
+      "wide": false
+     },
+     {
+      "offset": 238836,
+      "count": 8958,
+      "wide": false
+     },
+     {
+      "offset": 256752,
+      "count": 480,
+      "wide": false
+     },
+     {
+      "offset": 257712,
+      "count": 5475,
+      "wide": false
+     },
+     {
+      "offset": 268664,
+      "count": 174,
+      "wide": false
+     },
+     {
+      "offset": 269012,
+      "count": 168,
       "wide": false
      }
     ]
@@ -588,8 +2536,72 @@
   "url": "/world/lod/tunnel.bin",
   "prims": [
    {
-    "vertices": 9691,
-    "indices": 33708
+    "vertices": 12714,
+    "indices": 35520
+   },
+   {
+    "vertices": 26161,
+    "indices": 62004
+   },
+   {
+    "vertices": 34,
+    "indices": 84
+   },
+   {
+    "vertices": 1020,
+    "indices": 2520
+   },
+   {
+    "vertices": 130,
+    "indices": 324
+   },
+   {
+    "vertices": 68,
+    "indices": 168
+   },
+   {
+    "vertices": 4,
+    "indices": 6
+   },
+   {
+    "vertices": 3872,
+    "indices": 6720
+   },
+   {
+    "vertices": 1020,
+    "indices": 2520
+   },
+   {
+    "vertices": 3259,
+    "indices": 9600
+   },
+   {
+    "vertices": 4487,
+    "indices": 12912
+   },
+   {
+    "vertices": 168,
+    "indices": 720
+   },
+   {
+    "vertices": 735,
+    "indices": 3240
+   },
+   {
+    "vertices": 102,
+    "indices": 444
+   },
+   {
+    "vertices": 4,
+    "indices": 6
+   },
+   {
+    "vertices": 34,
+    "indices": 84
+   },
+   {
+    "vertices": 1234,
+    "indices": 4404
    },
    {
     "vertices": 66,
@@ -598,17 +2610,289 @@
   ],
   "levels": [
    {
-    "error": 0.03,
-    "triangles": 8568,
+    "error": 0.01,
+    "triangles": 34330,
     "prims": [
      {
       "offset": 0,
-      "count": 25536,
+      "count": 22722,
       "wide": false
      },
      {
-      "offset": 51072,
-      "count": 168,
+      "offset": 45444,
+      "count": 47238,
+      "wide": false
+     },
+     {
+      "offset": 139920,
+      "count": 60,
+      "wide": false
+     },
+     {
+      "offset": 140040,
+      "count": 2520,
+      "wide": false
+     },
+     {
+      "offset": 145080,
+      "count": 132,
+      "wide": false
+     },
+     {
+      "offset": 145344,
+      "count": 120,
+      "wide": false
+     },
+     {
+      "offset": 145584,
+      "count": 6,
+      "wide": false
+     },
+     {
+      "offset": 145596,
+      "count": 5577,
+      "wide": false
+     },
+     {
+      "offset": 156752,
+      "count": 2496,
+      "wide": false
+     },
+     {
+      "offset": 161744,
+      "count": 8472,
+      "wide": false
+     },
+     {
+      "offset": 178688,
+      "count": 7239,
+      "wide": false
+     },
+     {
+      "offset": 193168,
+      "count": 720,
+      "wide": false
+     },
+     {
+      "offset": 194608,
+      "count": 2982,
+      "wide": false
+     },
+     {
+      "offset": 200572,
+      "count": 174,
+      "wide": false
+     },
+     {
+      "offset": 200920,
+      "count": 6,
+      "wide": false
+     },
+     {
+      "offset": 200932,
+      "count": 60,
+      "wide": false
+     },
+     {
+      "offset": 201052,
+      "count": 2226,
+      "wide": false
+     },
+     {
+      "offset": 205504,
+      "count": 240,
+      "wide": false
+     }
+    ]
+   },
+   {
+    "error": 0.3,
+    "triangles": 13013,
+    "prims": [
+     {
+      "offset": 205984,
+      "count": 14343,
+      "wide": false
+     },
+     {
+      "offset": 234672,
+      "count": 12972,
+      "wide": false
+     },
+     {
+      "offset": 260616,
+      "count": 6,
+      "wide": false
+     },
+     {
+      "offset": 260628,
+      "count": 312,
+      "wide": false
+     },
+     {
+      "offset": 261252,
+      "count": 0,
+      "wide": false
+     },
+     {
+      "offset": 261252,
+      "count": 12,
+      "wide": false
+     },
+     {
+      "offset": 261276,
+      "count": 6,
+      "wide": false
+     },
+     {
+      "offset": 261288,
+      "count": 4716,
+      "wide": false
+     },
+     {
+      "offset": 270720,
+      "count": 276,
+      "wide": false
+     },
+     {
+      "offset": 271272,
+      "count": 1917,
+      "wide": false
+     },
+     {
+      "offset": 275108,
+      "count": 4365,
+      "wide": false
+     },
+     {
+      "offset": 283840,
+      "count": 0,
+      "wide": false
+     },
+     {
+      "offset": 283840,
+      "count": 60,
+      "wide": false
+     },
+     {
+      "offset": 283960,
+      "count": 24,
+      "wide": false
+     },
+     {
+      "offset": 284008,
+      "count": 6,
+      "wide": false
+     },
+     {
+      "offset": 284020,
+      "count": 12,
+      "wide": false
+     },
+     {
+      "offset": 284044,
+      "count": 12,
+      "wide": false
+     },
+     {
+      "offset": 284068,
+      "count": 0,
+      "wide": false
+     }
+    ]
+   },
+   {
+    "error": 1,
+    "triangles": 3650,
+    "prims": [
+     {
+      "offset": 284068,
+      "count": 1467,
+      "wide": false
+     },
+     {
+      "offset": 287004,
+      "count": 3186,
+      "wide": false
+     },
+     {
+      "offset": 293376,
+      "count": 0,
+      "wide": false
+     },
+     {
+      "offset": 293376,
+      "count": 0,
+      "wide": false
+     },
+     {
+      "offset": 293376,
+      "count": 0,
+      "wide": false
+     },
+     {
+      "offset": 293376,
+      "count": 0,
+      "wide": false
+     },
+     {
+      "offset": 293376,
+      "count": 0,
+      "wide": false
+     },
+     {
+      "offset": 293376,
+      "count": 4575,
+      "wide": false
+     },
+     {
+      "offset": 302528,
+      "count": 96,
+      "wide": false
+     },
+     {
+      "offset": 302720,
+      "count": 1578,
+      "wide": false
+     },
+     {
+      "offset": 305876,
+      "count": 0,
+      "wide": false
+     },
+     {
+      "offset": 305876,
+      "count": 0,
+      "wide": false
+     },
+     {
+      "offset": 305876,
+      "count": 0,
+      "wide": false
+     },
+     {
+      "offset": 305876,
+      "count": 24,
+      "wide": false
+     },
+     {
+      "offset": 305924,
+      "count": 0,
+      "wide": false
+     },
+     {
+      "offset": 305924,
+      "count": 12,
+      "wide": false
+     },
+     {
+      "offset": 305948,
+      "count": 12,
+      "wide": false
+     },
+     {
+      "offset": 305972,
+      "count": 0,
       "wide": false
      }
     ]
@@ -619,40 +2903,40 @@
   "url": "/world/lod/tunnelrock.bin",
   "prims": [
    {
-    "vertices": 19424,
-    "indices": 107532
+    "vertices": 52169,
+    "indices": 155889
    }
   ],
   "levels": [
    {
-    "error": 0.01,
-    "triangles": 13268,
+    "error": 0.03,
+    "triangles": 29051,
     "prims": [
      {
       "offset": 0,
-      "count": 39804,
-      "wide": false
-     }
-    ]
-   },
-   {
-    "error": 0.03,
-    "triangles": 5242,
-    "prims": [
-     {
-      "offset": 79608,
-      "count": 15726,
+      "count": 87153,
       "wide": false
      }
     ]
    },
    {
     "error": 0.1,
-    "triangles": 2742,
+    "triangles": 10504,
     "prims": [
      {
-      "offset": 111060,
-      "count": 8226,
+      "offset": 174308,
+      "count": 31512,
+      "wide": false
+     }
+    ]
+   },
+   {
+    "error": 0.3,
+    "triangles": 7482,
+    "prims": [
+     {
+      "offset": 237332,
+      "count": 22446,
       "wide": false
      }
     ]
@@ -663,27 +2947,458 @@
   "url": "/world/lod/hut.bin",
   "prims": [
    {
-    "vertices": 3621,
-    "indices": 13446
+    "vertices": 148,
+    "indices": 288
+   },
+   {
+    "vertices": 1736,
+    "indices": 7092
+   },
+   {
+    "vertices": 2292,
+    "indices": 3888
+   },
+   {
+    "vertices": 4070,
+    "indices": 18126
+   },
+   {
+    "vertices": 792,
+    "indices": 2556
+   },
+   {
+    "vertices": 1856,
+    "indices": 5880
+   },
+   {
+    "vertices": 16824,
+    "indices": 25236
+   },
+   {
+    "vertices": 12264,
+    "indices": 18396
+   },
+   {
+    "vertices": 1872,
+    "indices": 2808
+   },
+   {
+    "vertices": 76,
+    "indices": 114
+   },
+   {
+    "vertices": 16,
+    "indices": 24
+   },
+   {
+    "vertices": 1602,
+    "indices": 5424
+   },
+   {
+    "vertices": 680,
+    "indices": 1680
+   },
+   {
+    "vertices": 2967,
+    "indices": 6282
    },
    {
     "vertices": 34,
     "indices": 84
+   },
+   {
+    "vertices": 1232,
+    "indices": 4380
+   },
+   {
+    "vertices": 340,
+    "indices": 840
+   },
+   {
+    "vertices": 3307,
+    "indices": 11664
+   },
+   {
+    "vertices": 4,
+    "indices": 6
+   },
+   {
+    "vertices": 342,
+    "indices": 744
+   },
+   {
+    "vertices": 52,
+    "indices": 180
+   },
+   {
+    "vertices": 301,
+    "indices": 924
+   },
+   {
+    "vertices": 430,
+    "indices": 624
    }
   ],
   "levels": [
    {
-    "error": 0.01,
-    "triangles": 2504,
+    "error": 0.003,
+    "triangles": 25989,
     "prims": [
      {
       "offset": 0,
-      "count": 7452,
+      "count": 192,
       "wide": false
      },
      {
-      "offset": 14904,
-      "count": 60,
+      "offset": 384,
+      "count": 2094,
+      "wide": false
+     },
+     {
+      "offset": 4572,
+      "count": 3492,
+      "wide": false
+     },
+     {
+      "offset": 11556,
+      "count": 4173,
+      "wide": false
+     },
+     {
+      "offset": 19904,
+      "count": 1710,
+      "wide": false
+     },
+     {
+      "offset": 23324,
+      "count": 2832,
+      "wide": false
+     },
+     {
+      "offset": 28988,
+      "count": 25236,
+      "wide": false
+     },
+     {
+      "offset": 79460,
+      "count": 18396,
+      "wide": false
+     },
+     {
+      "offset": 116252,
+      "count": 2808,
+      "wide": false
+     },
+     {
+      "offset": 121868,
+      "count": 114,
+      "wide": false
+     },
+     {
+      "offset": 122096,
+      "count": 24,
+      "wide": false
+     },
+     {
+      "offset": 122144,
+      "count": 2934,
+      "wide": false
+     },
+     {
+      "offset": 128012,
+      "count": 1362,
+      "wide": false
+     },
+     {
+      "offset": 130736,
+      "count": 4317,
+      "wide": false
+     },
+     {
+      "offset": 139372,
+      "count": 78,
+      "wide": false
+     },
+     {
+      "offset": 139528,
+      "count": 858,
+      "wide": false
+     },
+     {
+      "offset": 141244,
+      "count": 618,
+      "wide": false
+     },
+     {
+      "offset": 142480,
+      "count": 4581,
+      "wide": false
+     },
+     {
+      "offset": 151644,
+      "count": 6,
+      "wide": false
+     },
+     {
+      "offset": 151656,
+      "count": 744,
+      "wide": false
+     },
+     {
+      "offset": 153144,
+      "count": 102,
+      "wide": false
+     },
+     {
+      "offset": 153348,
+      "count": 714,
+      "wide": false
+     },
+     {
+      "offset": 154776,
+      "count": 582,
+      "wide": false
+     }
+    ]
+   },
+   {
+    "error": 0.3,
+    "triangles": 580,
+    "prims": [
+     {
+      "offset": 155940,
+      "count": 132,
+      "wide": false
+     },
+     {
+      "offset": 156204,
+      "count": 234,
+      "wide": false
+     },
+     {
+      "offset": 156672,
+      "count": 0,
+      "wide": false
+     },
+     {
+      "offset": 156672,
+      "count": 540,
+      "wide": false
+     },
+     {
+      "offset": 157752,
+      "count": 0,
+      "wide": false
+     },
+     {
+      "offset": 157752,
+      "count": 0,
+      "wide": false
+     },
+     {
+      "offset": 157752,
+      "count": 0,
+      "wide": false
+     },
+     {
+      "offset": 157752,
+      "count": 0,
+      "wide": false
+     },
+     {
+      "offset": 157752,
+      "count": 0,
+      "wide": false
+     },
+     {
+      "offset": 157752,
+      "count": 102,
+      "wide": false
+     },
+     {
+      "offset": 157956,
+      "count": 0,
+      "wide": false
+     },
+     {
+      "offset": 157956,
+      "count": 144,
+      "wide": false
+     },
+     {
+      "offset": 158244,
+      "count": 108,
+      "wide": false
+     },
+     {
+      "offset": 158460,
+      "count": 54,
+      "wide": false
+     },
+     {
+      "offset": 158568,
+      "count": 6,
+      "wide": false
+     },
+     {
+      "offset": 158580,
+      "count": 246,
+      "wide": false
+     },
+     {
+      "offset": 159072,
+      "count": 0,
+      "wide": false
+     },
+     {
+      "offset": 159072,
+      "count": 36,
+      "wide": false
+     },
+     {
+      "offset": 159144,
+      "count": 0,
+      "wide": false
+     },
+     {
+      "offset": 159144,
+      "count": 84,
+      "wide": false
+     },
+     {
+      "offset": 159312,
+      "count": 6,
+      "wide": false
+     },
+     {
+      "offset": 159324,
+      "count": 42,
+      "wide": false
+     },
+     {
+      "offset": 159408,
+      "count": 6,
+      "wide": false
+     }
+    ]
+   },
+   {
+    "error": 1,
+    "triangles": 200,
+    "prims": [
+     {
+      "offset": 159420,
+      "count": 120,
+      "wide": false
+     },
+     {
+      "offset": 159660,
+      "count": 0,
+      "wide": false
+     },
+     {
+      "offset": 159660,
+      "count": 0,
+      "wide": false
+     },
+     {
+      "offset": 159660,
+      "count": 327,
+      "wide": false
+     },
+     {
+      "offset": 160316,
+      "count": 0,
+      "wide": false
+     },
+     {
+      "offset": 160316,
+      "count": 0,
+      "wide": false
+     },
+     {
+      "offset": 160316,
+      "count": 0,
+      "wide": false
+     },
+     {
+      "offset": 160316,
+      "count": 0,
+      "wide": false
+     },
+     {
+      "offset": 160316,
+      "count": 0,
+      "wide": false
+     },
+     {
+      "offset": 160316,
+      "count": 51,
+      "wide": false
+     },
+     {
+      "offset": 160420,
+      "count": 0,
+      "wide": false
+     },
+     {
+      "offset": 160420,
+      "count": 54,
+      "wide": false
+     },
+     {
+      "offset": 160528,
+      "count": 12,
+      "wide": false
+     },
+     {
+      "offset": 160552,
+      "count": 0,
+      "wide": false
+     },
+     {
+      "offset": 160552,
+      "count": 0,
+      "wide": false
+     },
+     {
+      "offset": 160552,
+      "count": 0,
+      "wide": false
+     },
+     {
+      "offset": 160552,
+      "count": 0,
+      "wide": false
+     },
+     {
+      "offset": 160552,
+      "count": 36,
+      "wide": false
+     },
+     {
+      "offset": 160624,
+      "count": 0,
+      "wide": false
+     },
+     {
+      "offset": 160624,
+      "count": 0,
+      "wide": false
+     },
+     {
+      "offset": 160624,
+      "count": 0,
+      "wide": false
+     },
+     {
+      "offset": 160624,
+      "count": 0,
+      "wide": false
+     },
+     {
+      "offset": 160624,
+      "count": 0,
       "wide": false
      }
     ]
@@ -744,67 +3459,67 @@
   ],
   "levels": [
    {
-    "error": 0.01,
-    "triangles": 11271,
+    "error": 0.003,
+    "triangles": 10790,
     "prims": [
      {
       "offset": 0,
-      "count": 648,
+      "count": 561,
       "wide": false
      },
      {
-      "offset": 1296,
+      "offset": 1124,
       "count": 6,
       "wide": false
      },
      {
-      "offset": 1308,
+      "offset": 1136,
       "count": 6,
       "wide": false
      },
      {
-      "offset": 1320,
+      "offset": 1148,
       "count": 6,
       "wide": false
      },
      {
-      "offset": 1332,
-      "count": 4701,
+      "offset": 1160,
+      "count": 3207,
       "wide": false
      },
      {
-      "offset": 10736,
-      "count": 2511,
+      "offset": 7576,
+      "count": 3627,
       "wide": false
      },
      {
-      "offset": 15760,
+      "offset": 14832,
       "count": 6,
       "wide": false
      },
      {
-      "offset": 15772,
-      "count": 252,
+      "offset": 14844,
+      "count": 159,
       "wide": false
      },
      {
-      "offset": 16276,
-      "count": 2715,
+      "offset": 15164,
+      "count": 2565,
       "wide": false
      },
      {
-      "offset": 21708,
-      "count": 162,
+      "offset": 20296,
+      "count": 366,
       "wide": false
      },
      {
-      "offset": 22032,
-      "count": 20088,
+      "offset": 21028,
+      "count": 20409,
       "wide": false
      },
      {
-      "offset": 62208,
-      "count": 2712,
+      "offset": 61848,
+      "count": 1452,
       "wide": false
      }
     ]
@@ -815,18 +3530,155 @@
   "url": "/world/lod/deerstand.bin",
   "prims": [
    {
-    "vertices": 4450,
-    "indices": 13776
+    "vertices": 120,
+    "indices": 336
+   },
+   {
+    "vertices": 1939,
+    "indices": 5274
+   },
+   {
+    "vertices": 1080,
+    "indices": 5040
+   },
+   {
+    "vertices": 330,
+    "indices": 1200
+   },
+   {
+    "vertices": 486,
+    "indices": 1536
+   },
+   {
+    "vertices": 1656,
+    "indices": 6480
+   },
+   {
+    "vertices": 1296,
+    "indices": 3456
+   },
+   {
+    "vertices": 36,
+    "indices": 144
+   },
+   {
+    "vertices": 28,
+    "indices": 72
+   },
+   {
+    "vertices": 1476,
+    "indices": 7200
    }
   ],
   "levels": [
    {
-    "error": 0.01,
-    "triangles": 2396,
+    "error": 0.003,
+    "triangles": 7752,
     "prims": [
      {
       "offset": 0,
-      "count": 7188,
+      "count": 273,
+      "wide": false
+     },
+     {
+      "offset": 548,
+      "count": 4422,
+      "wide": false
+     },
+     {
+      "offset": 9392,
+      "count": 3921,
+      "wide": false
+     },
+     {
+      "offset": 17236,
+      "count": 1200,
+      "wide": false
+     },
+     {
+      "offset": 19636,
+      "count": 1338,
+      "wide": false
+     },
+     {
+      "offset": 22312,
+      "count": 3198,
+      "wide": false
+     },
+     {
+      "offset": 28708,
+      "count": 2031,
+      "wide": false
+     },
+     {
+      "offset": 32772,
+      "count": 48,
+      "wide": false
+     },
+     {
+      "offset": 32868,
+      "count": 48,
+      "wide": false
+     },
+     {
+      "offset": 32964,
+      "count": 6777,
+      "wide": false
+     }
+    ]
+   },
+   {
+    "error": 0.01,
+    "triangles": 5249,
+    "prims": [
+     {
+      "offset": 46520,
+      "count": 87,
+      "wide": false
+     },
+     {
+      "offset": 46696,
+      "count": 1749,
+      "wide": false
+     },
+     {
+      "offset": 50196,
+      "count": 1386,
+      "wide": false
+     },
+     {
+      "offset": 52968,
+      "count": 540,
+      "wide": false
+     },
+     {
+      "offset": 54048,
+      "count": 933,
+      "wide": false
+     },
+     {
+      "offset": 55916,
+      "count": 3474,
+      "wide": false
+     },
+     {
+      "offset": 62864,
+      "count": 882,
+      "wide": false
+     },
+     {
+      "offset": 64628,
+      "count": 93,
+      "wide": false
+     },
+     {
+      "offset": 64816,
+      "count": 72,
+      "wide": false
+     },
+     {
+      "offset": 64960,
+      "count": 6531,
       "wide": false
      }
     ]
@@ -867,41 +3719,82 @@
   ],
   "levels": [
    {
-    "error": 0.01,
-    "triangles": 1991,
+    "error": 0.003,
+    "triangles": 2165,
     "prims": [
      {
       "offset": 0,
-      "count": 1023,
+      "count": 1833,
       "wide": false
      },
      {
-      "offset": 2048,
+      "offset": 3668,
       "count": 24,
       "wide": false
      },
      {
-      "offset": 2096,
+      "offset": 3716,
+      "count": 444,
+      "wide": false
+     },
+     {
+      "offset": 4604,
+      "count": 240,
+      "wide": false
+     },
+     {
+      "offset": 5084,
+      "count": 1572,
+      "wide": false
+     },
+     {
+      "offset": 8228,
+      "count": 2298,
+      "wide": false
+     },
+     {
+      "offset": 12824,
+      "count": 84,
+      "wide": false
+     }
+    ]
+   },
+   {
+    "error": 0.01,
+    "triangles": 1991,
+    "prims": [
+     {
+      "offset": 12992,
+      "count": 1023,
+      "wide": false
+     },
+     {
+      "offset": 15040,
+      "count": 24,
+      "wide": false
+     },
+     {
+      "offset": 15088,
       "count": 534,
       "wide": false
      },
      {
-      "offset": 3164,
+      "offset": 16156,
       "count": 228,
       "wide": false
      },
      {
-      "offset": 3620,
+      "offset": 16612,
       "count": 1404,
       "wide": false
      },
      {
-      "offset": 6428,
+      "offset": 19420,
       "count": 2700,
       "wide": false
      },
      {
-      "offset": 11828,
+      "offset": 24820,
       "count": 60,
       "wide": false
      }
@@ -913,18 +3806,18 @@
   "url": "/world/lod/jerrycan.bin",
   "prims": [
    {
-    "vertices": 3463,
-    "indices": 18612
+    "vertices": 3846,
+    "indices": 19416
    }
   ],
   "levels": [
    {
-    "error": 0.01,
-    "triangles": 1394,
+    "error": 0.003,
+    "triangles": 795,
     "prims": [
      {
       "offset": 0,
-      "count": 4182,
+      "count": 2385,
       "wide": false
      }
     ]
@@ -935,29 +3828,71 @@
   "url": "/world/lod/drum.bin",
   "prims": [
    {
-    "vertices": 2327,
-    "indices": 12708
+    "vertices": 1282,
+    "indices": 6798
+   },
+   {
+    "vertices": 1073,
+    "indices": 5160
+   },
+   {
+    "vertices": 484,
+    "indices": 1152
+   },
+   {
+    "vertices": 84,
+    "indices": 216
    }
   ],
   "levels": [
    {
-    "error": 0.01,
-    "triangles": 709,
+    "error": 0.003,
+    "triangles": 1909,
     "prims": [
      {
       "offset": 0,
-      "count": 2127,
+      "count": 2904,
+      "wide": false
+     },
+     {
+      "offset": 5808,
+      "count": 2307,
+      "wide": false
+     },
+     {
+      "offset": 10424,
+      "count": 300,
+      "wide": false
+     },
+     {
+      "offset": 11024,
+      "count": 216,
       "wide": false
      }
     ]
    },
    {
-    "error": 0.03,
-    "triangles": 535,
+    "error": 0.01,
+    "triangles": 1108,
     "prims": [
      {
-      "offset": 4256,
-      "count": 1605,
+      "offset": 11456,
+      "count": 759,
+      "wide": false
+     },
+     {
+      "offset": 12976,
+      "count": 2409,
+      "wide": false
+     },
+     {
+      "offset": 17796,
+      "count": 3,
+      "wide": false
+     },
+     {
+      "offset": 17804,
+      "count": 153,
       "wide": false
      }
     ]
@@ -968,18 +3903,36 @@
   "url": "/world/lod/tire.bin",
   "prims": [
    {
-    "vertices": 3321,
-    "indices": 14064
+    "vertices": 1412,
+    "indices": 6864
+   },
+   {
+    "vertices": 380,
+    "indices": 696
+   },
+   {
+    "vertices": 4109,
+    "indices": 18240
    }
   ],
   "levels": [
    {
-    "error": 0.01,
-    "triangles": 1106,
+    "error": 0.003,
+    "triangles": 3725,
     "prims": [
      {
       "offset": 0,
-      "count": 3318,
+      "count": 2295,
+      "wide": false
+     },
+     {
+      "offset": 4592,
+      "count": 444,
+      "wide": false
+     },
+     {
+      "offset": 5480,
+      "count": 8436,
       "wide": false
      }
     ]
@@ -990,40 +3943,51 @@
   "url": "/world/lod/rock_a.bin",
   "prims": [
    {
-    "vertices": 3131,
-    "indices": 14364
+    "vertices": 16662,
+    "indices": 68895
    }
   ],
   "levels": [
    {
     "error": 0.01,
-    "triangles": 2908,
+    "triangles": 17135,
     "prims": [
      {
       "offset": 0,
-      "count": 8724,
+      "count": 51405,
       "wide": false
      }
     ]
    },
    {
     "error": 0.03,
-    "triangles": 1778,
+    "triangles": 5344,
     "prims": [
      {
-      "offset": 17448,
-      "count": 5334,
+      "offset": 102812,
+      "count": 16032,
       "wide": false
      }
     ]
    },
    {
     "error": 0.1,
-    "triangles": 838,
+    "triangles": 1928,
     "prims": [
      {
-      "offset": 28116,
-      "count": 2514,
+      "offset": 134876,
+      "count": 5784,
+      "wide": false
+     }
+    ]
+   },
+   {
+    "error": 0.3,
+    "triangles": 1424,
+    "prims": [
+     {
+      "offset": 146444,
+      "count": 4272,
       "wide": false
      }
     ]
@@ -1034,51 +3998,51 @@
   "url": "/world/lod/rock_b.bin",
   "prims": [
    {
-    "vertices": 3739,
-    "indices": 18324
+    "vertices": 19611,
+    "indices": 85248
    }
   ],
   "levels": [
    {
     "error": 0.01,
-    "triangles": 3188,
+    "triangles": 19249,
     "prims": [
      {
       "offset": 0,
-      "count": 9564,
+      "count": 57747,
       "wide": false
      }
     ]
    },
    {
     "error": 0.03,
-    "triangles": 1804,
+    "triangles": 5604,
     "prims": [
      {
-      "offset": 19128,
-      "count": 5412,
+      "offset": 115496,
+      "count": 16812,
       "wide": false
      }
     ]
    },
    {
     "error": 0.1,
-    "triangles": 872,
+    "triangles": 2118,
     "prims": [
      {
-      "offset": 29952,
-      "count": 2616,
+      "offset": 149120,
+      "count": 6354,
       "wide": false
      }
     ]
    },
    {
     "error": 0.3,
-    "triangles": 674,
+    "triangles": 1582,
     "prims": [
      {
-      "offset": 35184,
-      "count": 2022,
+      "offset": 161828,
+      "count": 4746,
       "wide": false
      }
     ]
@@ -1089,51 +4053,51 @@
   "url": "/world/lod/rock_d.bin",
   "prims": [
    {
-    "vertices": 4207,
-    "indices": 22188
+    "vertices": 18293,
+    "indices": 89994
    }
   ],
   "levels": [
    {
     "error": 0.01,
-    "triangles": 2932,
+    "triangles": 16524,
     "prims": [
      {
       "offset": 0,
-      "count": 8796,
+      "count": 49572,
       "wide": false
      }
     ]
    },
    {
     "error": 0.03,
-    "triangles": 1434,
+    "triangles": 4572,
     "prims": [
      {
-      "offset": 17592,
-      "count": 4302,
+      "offset": 99144,
+      "count": 13716,
       "wide": false
      }
     ]
    },
    {
     "error": 0.1,
-    "triangles": 672,
+    "triangles": 1738,
     "prims": [
      {
-      "offset": 26196,
-      "count": 2016,
+      "offset": 126576,
+      "count": 5214,
       "wide": false
      }
     ]
    },
    {
-    "error": 1,
-    "triangles": 504,
+    "error": 0.3,
+    "triangles": 1336,
     "prims": [
      {
-      "offset": 30228,
-      "count": 1512,
+      "offset": 137004,
+      "count": 4008,
       "wide": false
      }
     ]
@@ -1144,18 +4108,63 @@
   "url": "/world/lod/outhouse.bin",
   "prims": [
    {
-    "vertices": 2949,
-    "indices": 7980
+    "vertices": 1764,
+    "indices": 4704
+   },
+   {
+    "vertices": 1302,
+    "indices": 3348
+   },
+   {
+    "vertices": 870,
+    "indices": 4032
+   },
+   {
+    "vertices": 31,
+    "indices": 90
+   },
+   {
+    "vertices": 2009,
+    "indices": 7824
+   },
+   {
+    "vertices": 1684,
+    "indices": 5808
    }
   ],
   "levels": [
    {
-    "error": 0.01,
-    "triangles": 1716,
+    "error": 0.003,
+    "triangles": 5416,
     "prims": [
      {
       "offset": 0,
-      "count": 5148,
+      "count": 2217,
+      "wide": false
+     },
+     {
+      "offset": 4436,
+      "count": 3348,
+      "wide": false
+     },
+     {
+      "offset": 11132,
+      "count": 3744,
+      "wide": false
+     },
+     {
+      "offset": 18620,
+      "count": 81,
+      "wide": false
+     },
+     {
+      "offset": 18784,
+      "count": 3417,
+      "wide": false
+     },
+     {
+      "offset": 25620,
+      "count": 3441,
       "wide": false
      }
     ]
@@ -1192,36 +4201,72 @@
   ],
   "levels": [
    {
-    "error": 0.01,
-    "triangles": 1389,
+    "error": 0.003,
+    "triangles": 1667,
     "prims": [
      {
       "offset": 0,
+      "count": 96,
+      "wide": false
+     },
+     {
+      "offset": 192,
+      "count": 168,
+      "wide": false
+     },
+     {
+      "offset": 528,
+      "count": 2304,
+      "wide": false
+     },
+     {
+      "offset": 5136,
+      "count": 1233,
+      "wide": false
+     },
+     {
+      "offset": 7604,
+      "count": 864,
+      "wide": false
+     },
+     {
+      "offset": 9332,
+      "count": 336,
+      "wide": false
+     }
+    ]
+   },
+   {
+    "error": 0.01,
+    "triangles": 1390,
+    "prims": [
+     {
+      "offset": 10004,
       "count": 48,
       "wide": false
      },
      {
-      "offset": 96,
+      "offset": 10100,
       "count": 72,
       "wide": false
      },
      {
-      "offset": 240,
+      "offset": 10244,
       "count": 2601,
       "wide": false
      },
      {
-      "offset": 5444,
-      "count": 816,
+      "offset": 15448,
+      "count": 819,
       "wide": false
      },
      {
-      "offset": 7076,
+      "offset": 17088,
       "count": 420,
       "wide": false
      },
      {
-      "offset": 7916,
+      "offset": 17928,
       "count": 210,
       "wide": false
      }
@@ -1233,18 +4278,29 @@
   "url": "/world/lod/cans.bin",
   "prims": [
    {
-    "vertices": 2473,
-    "indices": 13068
+    "vertices": 3653,
+    "indices": 19848
    }
   ],
   "levels": [
    {
-    "error": 0.01,
-    "triangles": 1392,
+    "error": 0.003,
+    "triangles": 2301,
     "prims": [
      {
       "offset": 0,
-      "count": 4176,
+      "count": 6903,
+      "wide": false
+     }
+    ]
+   },
+   {
+    "error": 0.01,
+    "triangles": 1979,
+    "prims": [
+     {
+      "offset": 13808,
+      "count": 5937,
       "wide": false
      }
     ]
@@ -1273,27 +4329,27 @@
   ],
   "levels": [
    {
-    "error": 0.01,
-    "triangles": 1516,
+    "error": 0.003,
+    "triangles": 1104,
     "prims": [
      {
       "offset": 0,
-      "count": 3180,
+      "count": 1158,
       "wide": false
      },
      {
-      "offset": 6360,
+      "offset": 2316,
       "count": 30,
       "wide": false
      },
      {
-      "offset": 6420,
+      "offset": 2376,
       "count": 84,
       "wide": false
      },
      {
-      "offset": 6588,
-      "count": 1254,
+      "offset": 2544,
+      "count": 2040,
       "wide": false
      }
     ]
@@ -1368,11 +4424,22 @@
   ],
   "levels": [
    {
+    "error": 0.003,
+    "triangles": 1714,
+    "prims": [
+     {
+      "offset": 0,
+      "count": 5142,
+      "wide": false
+     }
+    ]
+   },
+   {
     "error": 0.01,
     "triangles": 1083,
     "prims": [
      {
-      "offset": 0,
+      "offset": 10284,
       "count": 3249,
       "wide": false
      }
@@ -1414,41 +4481,82 @@
   ],
   "levels": [
    {
-    "error": 0.01,
-    "triangles": 1603,
+    "error": 0.003,
+    "triangles": 2661,
     "prims": [
      {
       "offset": 0,
-      "count": 1173,
+      "count": 2229,
       "wide": false
      },
      {
-      "offset": 2348,
-      "count": 1428,
+      "offset": 4460,
+      "count": 2970,
       "wide": false
      },
      {
-      "offset": 5204,
+      "offset": 10400,
       "count": 84,
       "wide": false
      },
      {
-      "offset": 5372,
+      "offset": 10568,
       "count": 360,
       "wide": false
      },
      {
-      "offset": 6092,
+      "offset": 11288,
       "count": 252,
       "wide": false
      },
      {
-      "offset": 6596,
+      "offset": 11792,
+      "count": 948,
+      "wide": false
+     },
+     {
+      "offset": 13688,
+      "count": 1140,
+      "wide": false
+     }
+    ]
+   },
+   {
+    "error": 0.01,
+    "triangles": 1603,
+    "prims": [
+     {
+      "offset": 15968,
+      "count": 1173,
+      "wide": false
+     },
+     {
+      "offset": 18316,
+      "count": 1428,
+      "wide": false
+     },
+     {
+      "offset": 21172,
+      "count": 84,
+      "wide": false
+     },
+     {
+      "offset": 21340,
+      "count": 360,
+      "wide": false
+     },
+     {
+      "offset": 22060,
+      "count": 252,
+      "wide": false
+     },
+     {
+      "offset": 22564,
       "count": 372,
       "wide": false
      },
      {
-      "offset": 7340,
+      "offset": 23308,
       "count": 1140,
       "wide": false
      }
@@ -1490,41 +4598,82 @@
   ],
   "levels": [
    {
-    "error": 0.01,
-    "triangles": 1094,
+    "error": 0.003,
+    "triangles": 1183,
     "prims": [
      {
       "offset": 0,
-      "count": 861,
+      "count": 1614,
       "wide": false
      },
      {
-      "offset": 1724,
-      "count": 732,
+      "offset": 3228,
+      "count": 684,
       "wide": false
      },
      {
-      "offset": 3188,
-      "count": 336,
+      "offset": 4596,
+      "count": 303,
       "wide": false
      },
      {
-      "offset": 3860,
-      "count": 33,
-      "wide": false
-     },
-     {
-      "offset": 3928,
-      "count": 573,
-      "wide": false
-     },
-     {
-      "offset": 5076,
+      "offset": 5204,
       "count": 78,
       "wide": false
      },
      {
-      "offset": 5232,
+      "offset": 5360,
+      "count": 363,
+      "wide": false
+     },
+     {
+      "offset": 6088,
+      "count": 48,
+      "wide": false
+     },
+     {
+      "offset": 6184,
+      "count": 459,
+      "wide": false
+     }
+    ]
+   },
+   {
+    "error": 0.01,
+    "triangles": 1095,
+    "prims": [
+     {
+      "offset": 7104,
+      "count": 861,
+      "wide": false
+     },
+     {
+      "offset": 8828,
+      "count": 732,
+      "wide": false
+     },
+     {
+      "offset": 10292,
+      "count": 336,
+      "wide": false
+     },
+     {
+      "offset": 10964,
+      "count": 36,
+      "wide": false
+     },
+     {
+      "offset": 11036,
+      "count": 573,
+      "wide": false
+     },
+     {
+      "offset": 12184,
+      "count": 78,
+      "wide": false
+     },
+     {
+      "offset": 12340,
       "count": 669,
       "wide": false
      }
@@ -1536,18 +4685,225 @@
   "url": "/world/lod/well.bin",
   "prims": [
    {
-    "vertices": 3721,
-    "indices": 11076
+    "vertices": 130,
+    "indices": 366
+   },
+   {
+    "vertices": 3691,
+    "indices": 8256
+   },
+   {
+    "vertices": 511,
+    "indices": 1152
+   },
+   {
+    "vertices": 1463,
+    "indices": 3876
+   },
+   {
+    "vertices": 301,
+    "indices": 936
+   },
+   {
+    "vertices": 2308,
+    "indices": 7032
+   },
+   {
+    "vertices": 385,
+    "indices": 990
+   },
+   {
+    "vertices": 18,
+    "indices": 48
+   },
+   {
+    "vertices": 504,
+    "indices": 2244
+   },
+   {
+    "vertices": 132,
+    "indices": 660
+   },
+   {
+    "vertices": 2229,
+    "indices": 11496
+   },
+   {
+    "vertices": 360,
+    "indices": 1056
+   },
+   {
+    "vertices": 50,
+    "indices": 144
+   },
+   {
+    "vertices": 392,
+    "indices": 1020
+   },
+   {
+    "vertices": 1483,
+    "indices": 4644
    }
   ],
   "levels": [
    {
-    "error": 0.01,
-    "triangles": 2885,
+    "error": 0.003,
+    "triangles": 10751,
     "prims": [
      {
       "offset": 0,
-      "count": 8655,
+      "count": 273,
+      "wide": false
+     },
+     {
+      "offset": 548,
+      "count": 8181,
+      "wide": false
+     },
+     {
+      "offset": 16912,
+      "count": 1116,
+      "wide": false
+     },
+     {
+      "offset": 19144,
+      "count": 2742,
+      "wide": false
+     },
+     {
+      "offset": 24628,
+      "count": 696,
+      "wide": false
+     },
+     {
+      "offset": 26020,
+      "count": 5259,
+      "wide": false
+     },
+     {
+      "offset": 36540,
+      "count": 150,
+      "wide": false
+     },
+     {
+      "offset": 36840,
+      "count": 24,
+      "wide": false
+     },
+     {
+      "offset": 36888,
+      "count": 834,
+      "wide": false
+     },
+     {
+      "offset": 38556,
+      "count": 273,
+      "wide": false
+     },
+     {
+      "offset": 39104,
+      "count": 7542,
+      "wide": false
+     },
+     {
+      "offset": 54188,
+      "count": 1056,
+      "wide": false
+     },
+     {
+      "offset": 56300,
+      "count": 144,
+      "wide": false
+     },
+     {
+      "offset": 56588,
+      "count": 870,
+      "wide": false
+     },
+     {
+      "offset": 58328,
+      "count": 3093,
+      "wide": false
+     }
+    ]
+   },
+   {
+    "error": 0.01,
+    "triangles": 10253,
+    "prims": [
+     {
+      "offset": 64516,
+      "count": 147,
+      "wide": false
+     },
+     {
+      "offset": 64812,
+      "count": 7092,
+      "wide": false
+     },
+     {
+      "offset": 78996,
+      "count": 954,
+      "wide": false
+     },
+     {
+      "offset": 80904,
+      "count": 2283,
+      "wide": false
+     },
+     {
+      "offset": 85472,
+      "count": 915,
+      "wide": false
+     },
+     {
+      "offset": 87304,
+      "count": 4830,
+      "wide": false
+     },
+     {
+      "offset": 96964,
+      "count": 990,
+      "wide": false
+     },
+     {
+      "offset": 98944,
+      "count": 36,
+      "wide": false
+     },
+     {
+      "offset": 99016,
+      "count": 501,
+      "wide": false
+     },
+     {
+      "offset": 100020,
+      "count": 618,
+      "wide": false
+     },
+     {
+      "offset": 101256,
+      "count": 9339,
+      "wide": false
+     },
+     {
+      "offset": 119936,
+      "count": 498,
+      "wide": false
+     },
+     {
+      "offset": 120932,
+      "count": 144,
+      "wide": false
+     },
+     {
+      "offset": 121220,
+      "count": 642,
+      "wide": false
+     },
+     {
+      "offset": 122504,
+      "count": 1770,
       "wide": false
      }
     ]
@@ -1558,18 +4914,267 @@
   "url": "/world/lod/busstop.bin",
   "prims": [
    {
-    "vertices": 4311,
-    "indices": 14406
+    "vertices": 420,
+    "indices": 1320
+   },
+   {
+    "vertices": 84,
+    "indices": 264
+   },
+   {
+    "vertices": 200,
+    "indices": 576
+   },
+   {
+    "vertices": 1232,
+    "indices": 4212
+   },
+   {
+    "vertices": 38,
+    "indices": 108
+   },
+   {
+    "vertices": 984,
+    "indices": 3552
+   },
+   {
+    "vertices": 1218,
+    "indices": 3132
+   },
+   {
+    "vertices": 84,
+    "indices": 264
+   },
+   {
+    "vertices": 42,
+    "indices": 132
+   },
+   {
+    "vertices": 1352,
+    "indices": 4680
+   },
+   {
+    "vertices": 1836,
+    "indices": 7704
+   },
+   {
+    "vertices": 42,
+    "indices": 132
+   },
+   {
+    "vertices": 4,
+    "indices": 6
+   },
+   {
+    "vertices": 4224,
+    "indices": 21840
+   },
+   {
+    "vertices": 124,
+    "indices": 372
+   },
+   {
+    "vertices": 1444,
+    "indices": 4392
+   },
+   {
+    "vertices": 178,
+    "indices": 468
+   },
+   {
+    "vertices": 204,
+    "indices": 504
    }
   ],
   "levels": [
    {
-    "error": 0.01,
-    "triangles": 2696,
+    "error": 0.003,
+    "triangles": 13939,
     "prims": [
      {
       "offset": 0,
-      "count": 8088,
+      "count": 1152,
+      "wide": false
+     },
+     {
+      "offset": 2304,
+      "count": 264,
+      "wide": false
+     },
+     {
+      "offset": 2832,
+      "count": 414,
+      "wide": false
+     },
+     {
+      "offset": 3660,
+      "count": 1548,
+      "wide": false
+     },
+     {
+      "offset": 6756,
+      "count": 45,
+      "wide": false
+     },
+     {
+      "offset": 6848,
+      "count": 2589,
+      "wide": false
+     },
+     {
+      "offset": 12028,
+      "count": 498,
+      "wide": false
+     },
+     {
+      "offset": 13024,
+      "count": 264,
+      "wide": false
+     },
+     {
+      "offset": 13552,
+      "count": 84,
+      "wide": false
+     },
+     {
+      "offset": 13720,
+      "count": 2346,
+      "wide": false
+     },
+     {
+      "offset": 18412,
+      "count": 7548,
+      "wide": false
+     },
+     {
+      "offset": 33508,
+      "count": 90,
+      "wide": false
+     },
+     {
+      "offset": 33688,
+      "count": 6,
+      "wide": false
+     },
+     {
+      "offset": 33700,
+      "count": 21126,
+      "wide": false
+     },
+     {
+      "offset": 75952,
+      "count": 111,
+      "wide": false
+     },
+     {
+      "offset": 76176,
+      "count": 3090,
+      "wide": false
+     },
+     {
+      "offset": 82356,
+      "count": 414,
+      "wide": false
+     },
+     {
+      "offset": 83184,
+      "count": 228,
+      "wide": false
+     }
+    ]
+   },
+   {
+    "error": 0.01,
+    "triangles": 13770,
+    "prims": [
+     {
+      "offset": 83640,
+      "count": 408,
+      "wide": false
+     },
+     {
+      "offset": 84456,
+      "count": 264,
+      "wide": false
+     },
+     {
+      "offset": 84984,
+      "count": 246,
+      "wide": false
+     },
+     {
+      "offset": 85476,
+      "count": 2832,
+      "wide": false
+     },
+     {
+      "offset": 91140,
+      "count": 33,
+      "wide": false
+     },
+     {
+      "offset": 91208,
+      "count": 2607,
+      "wide": false
+     },
+     {
+      "offset": 96424,
+      "count": 405,
+      "wide": false
+     },
+     {
+      "offset": 97236,
+      "count": 222,
+      "wide": false
+     },
+     {
+      "offset": 97680,
+      "count": 84,
+      "wide": false
+     },
+     {
+      "offset": 97848,
+      "count": 2772,
+      "wide": false
+     },
+     {
+      "offset": 103392,
+      "count": 7494,
+      "wide": false
+     },
+     {
+      "offset": 118380,
+      "count": 84,
+      "wide": false
+     },
+     {
+      "offset": 118548,
+      "count": 6,
+      "wide": false
+     },
+     {
+      "offset": 118560,
+      "count": 20790,
+      "wide": false
+     },
+     {
+      "offset": 160140,
+      "count": 69,
+      "wide": false
+     },
+     {
+      "offset": 160280,
+      "count": 2370,
+      "wide": false
+     },
+     {
+      "offset": 165020,
+      "count": 300,
+      "wide": false
+     },
+     {
+      "offset": 165620,
+      "count": 324,
       "wide": false
      }
     ]
@@ -1580,18 +5185,113 @@
   "url": "/world/lod/effigy.bin",
   "prims": [
    {
-    "vertices": 1650,
-    "indices": 6162
+    "vertices": 2062,
+    "indices": 9936
+   },
+   {
+    "vertices": 832,
+    "indices": 2304
+   },
+   {
+    "vertices": 270,
+    "indices": 738
+   },
+   {
+    "vertices": 514,
+    "indices": 1188
+   },
+   {
+    "vertices": 198,
+    "indices": 960
+   },
+   {
+    "vertices": 1833,
+    "indices": 7074
+   },
+   {
+    "vertices": 168,
+    "indices": 432
    }
   ],
   "levels": [
    {
-    "error": 0.01,
-    "triangles": 1084,
+    "error": 0.003,
+    "triangles": 3871,
     "prims": [
      {
       "offset": 0,
-      "count": 3252,
+      "count": 2874,
+      "wide": false
+     },
+     {
+      "offset": 5748,
+      "count": 1242,
+      "wide": false
+     },
+     {
+      "offset": 8232,
+      "count": 540,
+      "wide": false
+     },
+     {
+      "offset": 9312,
+      "count": 975,
+      "wide": false
+     },
+     {
+      "offset": 11264,
+      "count": 891,
+      "wide": false
+     },
+     {
+      "offset": 13048,
+      "count": 4845,
+      "wide": false
+     },
+     {
+      "offset": 22740,
+      "count": 246,
+      "wide": false
+     }
+    ]
+   },
+   {
+    "error": 0.01,
+    "triangles": 3774,
+    "prims": [
+     {
+      "offset": 23232,
+      "count": 1860,
+      "wide": false
+     },
+     {
+      "offset": 26952,
+      "count": 1311,
+      "wide": false
+     },
+     {
+      "offset": 29576,
+      "count": 288,
+      "wide": false
+     },
+     {
+      "offset": 30152,
+      "count": 783,
+      "wide": false
+     },
+     {
+      "offset": 31720,
+      "count": 903,
+      "wide": false
+     },
+     {
+      "offset": 33528,
+      "count": 6120,
+      "wide": false
+     },
+     {
+      "offset": 45768,
+      "count": 57,
       "wide": false
      }
     ]
@@ -1602,18 +5302,27 @@
   "url": "/world/lod/wall.bin",
   "prims": [
    {
-    "vertices": 4896,
-    "indices": 12096
+    "vertices": 16581,
+    "indices": 36156
+   },
+   {
+    "vertices": 3456,
+    "indices": 8064
    }
   ],
   "levels": [
    {
     "error": 0.03,
-    "triangles": 2626,
+    "triangles": 11641,
     "prims": [
      {
       "offset": 0,
-      "count": 7878,
+      "count": 28716,
+      "wide": false
+     },
+     {
+      "offset": 57432,
+      "count": 6207,
       "wide": false
      }
     ]
@@ -1624,18 +5333,27 @@
   "url": "/world/lod/wall_gap.bin",
   "prims": [
    {
-    "vertices": 4250,
-    "indices": 10500
+    "vertices": 12375,
+    "indices": 26652
+   },
+   {
+    "vertices": 2728,
+    "indices": 6384
    }
   ],
   "levels": [
    {
     "error": 0.03,
-    "triangles": 2352,
+    "triangles": 8384,
     "prims": [
      {
       "offset": 0,
-      "count": 7056,
+      "count": 20328,
+      "wide": false
+     },
+     {
+      "offset": 40656,
+      "count": 4824,
       "wide": false
      }
     ]
@@ -1728,8 +5446,8 @@
   ],
   "levels": [
    {
-    "error": 0.01,
-    "triangles": 14518,
+    "error": 0.003,
+    "triangles": 19366,
     "prims": [
      {
       "offset": 0,
@@ -1738,96 +5456,202 @@
      },
      {
       "offset": 12,
-      "count": 132,
-      "wide": false
-     },
-     {
-      "offset": 276,
-      "count": 282,
-      "wide": false
-     },
-     {
-      "offset": 840,
-      "count": 183,
-      "wide": false
-     },
-     {
-      "offset": 1208,
-      "count": 930,
-      "wide": false
-     },
-     {
-      "offset": 3068,
-      "count": 9102,
-      "wide": false
-     },
-     {
-      "offset": 21272,
       "count": 168,
       "wide": false
      },
      {
-      "offset": 21608,
-      "count": 1197,
+      "offset": 348,
+      "count": 576,
       "wide": false
      },
      {
-      "offset": 24004,
+      "offset": 1500,
+      "count": 384,
+      "wide": false
+     },
+     {
+      "offset": 2268,
+      "count": 1143,
+      "wide": false
+     },
+     {
+      "offset": 4556,
+      "count": 12348,
+      "wide": false
+     },
+     {
+      "offset": 29252,
+      "count": 168,
+      "wide": false
+     },
+     {
+      "offset": 29588,
+      "count": 699,
+      "wide": false
+     },
+     {
+      "offset": 30988,
       "count": 6,
       "wide": false
      },
      {
-      "offset": 24016,
-      "count": 6780,
+      "offset": 31000,
+      "count": 10398,
       "wide": false
      },
      {
-      "offset": 37576,
-      "count": 5673,
+      "offset": 51796,
+      "count": 13221,
       "wide": false
      },
      {
-      "offset": 48924,
+      "offset": 78240,
       "count": 84,
       "wide": false
      },
      {
-      "offset": 49092,
-      "count": 84,
-      "wide": false
-     },
-     {
-      "offset": 49260,
+      "offset": 78408,
       "count": 48,
       "wide": false
      },
      {
-      "offset": 49356,
+      "offset": 78504,
+      "count": 84,
+      "wide": false
+     },
+     {
+      "offset": 78672,
+      "count": 294,
+      "wide": false
+     },
+     {
+      "offset": 79260,
+      "count": 13197,
+      "wide": false
+     },
+     {
+      "offset": 105656,
+      "count": 462,
+      "wide": false
+     },
+     {
+      "offset": 106580,
+      "count": 336,
+      "wide": false
+     },
+     {
+      "offset": 107252,
+      "count": 252,
+      "wide": false
+     },
+     {
+      "offset": 107756,
+      "count": 4224,
+      "wide": false
+     }
+    ]
+   },
+   {
+    "error": 0.01,
+    "triangles": 14518,
+    "prims": [
+     {
+      "offset": 116204,
+      "count": 6,
+      "wide": false
+     },
+     {
+      "offset": 116216,
+      "count": 132,
+      "wide": false
+     },
+     {
+      "offset": 116480,
+      "count": 282,
+      "wide": false
+     },
+     {
+      "offset": 117044,
+      "count": 183,
+      "wide": false
+     },
+     {
+      "offset": 117412,
+      "count": 930,
+      "wide": false
+     },
+     {
+      "offset": 119272,
+      "count": 9102,
+      "wide": false
+     },
+     {
+      "offset": 137476,
+      "count": 168,
+      "wide": false
+     },
+     {
+      "offset": 137812,
+      "count": 1197,
+      "wide": false
+     },
+     {
+      "offset": 140208,
+      "count": 6,
+      "wide": false
+     },
+     {
+      "offset": 140220,
+      "count": 6780,
+      "wide": false
+     },
+     {
+      "offset": 153780,
+      "count": 5673,
+      "wide": false
+     },
+     {
+      "offset": 165128,
+      "count": 84,
+      "wide": false
+     },
+     {
+      "offset": 165296,
+      "count": 84,
+      "wide": false
+     },
+     {
+      "offset": 165464,
+      "count": 48,
+      "wide": false
+     },
+     {
+      "offset": 165560,
       "count": 120,
       "wide": false
      },
      {
-      "offset": 49596,
+      "offset": 165800,
       "count": 16524,
       "wide": false
      },
      {
-      "offset": 82644,
+      "offset": 198848,
       "count": 420,
       "wide": false
      },
      {
-      "offset": 83484,
+      "offset": 199688,
       "count": 288,
       "wide": false
      },
      {
-      "offset": 84060,
+      "offset": 200264,
       "count": 198,
       "wide": false
      },
      {
-      "offset": 84456,
+      "offset": 200660,
       "count": 1329,
       "wide": false
      }
@@ -1861,32 +5685,32 @@
   ],
   "levels": [
    {
-    "error": 0.01,
-    "triangles": 1339,
+    "error": 0.003,
+    "triangles": 1330,
     "prims": [
      {
       "offset": 0,
-      "count": 1509,
+      "count": 843,
       "wide": false
      },
      {
-      "offset": 3020,
-      "count": 888,
+      "offset": 1688,
+      "count": 1632,
       "wide": false
      },
      {
-      "offset": 4796,
+      "offset": 4952,
       "count": 1314,
       "wide": false
      },
      {
-      "offset": 7424,
+      "offset": 7580,
       "count": 6,
       "wide": false
      },
      {
-      "offset": 7436,
-      "count": 300,
+      "offset": 7592,
+      "count": 195,
       "wide": false
      }
     ]
@@ -1931,47 +5755,47 @@
   ],
   "levels": [
    {
-    "error": 0.01,
-    "triangles": 1884,
+    "error": 0.003,
+    "triangles": 1452,
     "prims": [
      {
       "offset": 0,
-      "count": 228,
+      "count": 192,
       "wide": false
      },
      {
-      "offset": 456,
+      "offset": 384,
       "count": 6,
       "wide": false
      },
      {
-      "offset": 468,
-      "count": 2874,
+      "offset": 396,
+      "count": 2490,
       "wide": false
      },
      {
-      "offset": 6216,
-      "count": 1128,
+      "offset": 5376,
+      "count": 456,
       "wide": false
      },
      {
-      "offset": 8472,
-      "count": 150,
+      "offset": 6288,
+      "count": 168,
       "wide": false
      },
      {
-      "offset": 8772,
+      "offset": 6624,
       "count": 336,
       "wide": false
      },
      {
-      "offset": 9444,
-      "count": 834,
+      "offset": 7296,
+      "count": 576,
       "wide": false
      },
      {
-      "offset": 11112,
-      "count": 96,
+      "offset": 8448,
+      "count": 132,
       "wide": false
      }
     ]
@@ -2057,6 +5881,3317 @@
      {
       "offset": 14172,
       "count": 2172,
+      "wide": false
+     }
+    ]
+   }
+  ]
+ },
+ "hide_culvert": {
+  "url": "/world/lod/hide_culvert.bin",
+  "prims": [
+   {
+    "vertices": 126,
+    "indices": 624
+   },
+   {
+    "vertices": 3887,
+    "indices": 18912
+   },
+   {
+    "vertices": 645,
+    "indices": 3528
+   },
+   {
+    "vertices": 2058,
+    "indices": 9072
+   },
+   {
+    "vertices": 760,
+    "indices": 3672
+   },
+   {
+    "vertices": 1411,
+    "indices": 7488
+   },
+   {
+    "vertices": 244,
+    "indices": 720
+   },
+   {
+    "vertices": 27,
+    "indices": 96
+   }
+  ],
+  "levels": [
+   {
+    "error": 0.003,
+    "triangles": 5734,
+    "prims": [
+     {
+      "offset": 0,
+      "count": 438,
+      "wide": false
+     },
+     {
+      "offset": 876,
+      "count": 4512,
+      "wide": false
+     },
+     {
+      "offset": 9900,
+      "count": 1236,
+      "wide": false
+     },
+     {
+      "offset": 12372,
+      "count": 3936,
+      "wide": false
+     },
+     {
+      "offset": 20244,
+      "count": 408,
+      "wide": false
+     },
+     {
+      "offset": 21060,
+      "count": 6327,
+      "wide": false
+     },
+     {
+      "offset": 33716,
+      "count": 297,
+      "wide": false
+     },
+     {
+      "offset": 34312,
+      "count": 48,
+      "wide": false
+     }
+    ]
+   },
+   {
+    "error": 0.01,
+    "triangles": 3612,
+    "prims": [
+     {
+      "offset": 34408,
+      "count": 285,
+      "wide": false
+     },
+     {
+      "offset": 34980,
+      "count": 2196,
+      "wide": false
+     },
+     {
+      "offset": 39372,
+      "count": 387,
+      "wide": false
+     },
+     {
+      "offset": 40148,
+      "count": 1200,
+      "wide": false
+     },
+     {
+      "offset": 42548,
+      "count": 3642,
+      "wide": false
+     },
+     {
+      "offset": 49832,
+      "count": 2901,
+      "wide": false
+     },
+     {
+      "offset": 55636,
+      "count": 153,
+      "wide": false
+     },
+     {
+      "offset": 55944,
+      "count": 72,
+      "wide": false
+     }
+    ]
+   }
+  ]
+ },
+ "hide_cellar": {
+  "url": "/world/lod/hide_cellar.bin",
+  "prims": [
+   {
+    "vertices": 1190,
+    "indices": 6048
+   },
+   {
+    "vertices": 505,
+    "indices": 2652
+   },
+   {
+    "vertices": 5274,
+    "indices": 22680
+   },
+   {
+    "vertices": 308,
+    "indices": 1296
+   },
+   {
+    "vertices": 252,
+    "indices": 1080
+   },
+   {
+    "vertices": 14222,
+    "indices": 80184
+   },
+   {
+    "vertices": 1374,
+    "indices": 7590
+   },
+   {
+    "vertices": 674,
+    "indices": 2232
+   },
+   {
+    "vertices": 2051,
+    "indices": 6948
+   }
+  ],
+  "levels": [
+   {
+    "error": 0.003,
+    "triangles": 28922,
+    "prims": [
+     {
+      "offset": 0,
+      "count": 5070,
+      "wide": false
+     },
+     {
+      "offset": 10140,
+      "count": 1827,
+      "wide": false
+     },
+     {
+      "offset": 13796,
+      "count": 10158,
+      "wide": false
+     },
+     {
+      "offset": 34112,
+      "count": 513,
+      "wide": false
+     },
+     {
+      "offset": 35140,
+      "count": 972,
+      "wide": false
+     },
+     {
+      "offset": 37084,
+      "count": 54567,
+      "wide": false
+     },
+     {
+      "offset": 146220,
+      "count": 6825,
+      "wide": false
+     },
+     {
+      "offset": 159872,
+      "count": 1308,
+      "wide": false
+     },
+     {
+      "offset": 162488,
+      "count": 5526,
+      "wide": false
+     }
+    ]
+   },
+   {
+    "error": 0.01,
+    "triangles": 13875,
+    "prims": [
+     {
+      "offset": 173540,
+      "count": 4722,
+      "wide": false
+     },
+     {
+      "offset": 182984,
+      "count": 879,
+      "wide": false
+     },
+     {
+      "offset": 184744,
+      "count": 3846,
+      "wide": false
+     },
+     {
+      "offset": 192436,
+      "count": 948,
+      "wide": false
+     },
+     {
+      "offset": 194332,
+      "count": 1080,
+      "wide": false
+     },
+     {
+      "offset": 196492,
+      "count": 20649,
+      "wide": false
+     },
+     {
+      "offset": 237792,
+      "count": 3567,
+      "wide": false
+     },
+     {
+      "offset": 244928,
+      "count": 1332,
+      "wide": false
+     },
+     {
+      "offset": 247592,
+      "count": 4602,
+      "wide": false
+     }
+    ]
+   },
+   {
+    "error": 0.03,
+    "triangles": 10187,
+    "prims": [
+     {
+      "offset": 256796,
+      "count": 4416,
+      "wide": false
+     },
+     {
+      "offset": 265628,
+      "count": 414,
+      "wide": false
+     },
+     {
+      "offset": 266456,
+      "count": 4398,
+      "wide": false
+     },
+     {
+      "offset": 275252,
+      "count": 1008,
+      "wide": false
+     },
+     {
+      "offset": 277268,
+      "count": 1080,
+      "wide": false
+     },
+     {
+      "offset": 279428,
+      "count": 10929,
+      "wide": false
+     },
+     {
+      "offset": 301288,
+      "count": 1362,
+      "wide": false
+     },
+     {
+      "offset": 304012,
+      "count": 1332,
+      "wide": false
+     },
+     {
+      "offset": 306676,
+      "count": 5622,
+      "wide": false
+     }
+    ]
+   }
+  ]
+ },
+ "site_stones": {
+  "url": "/world/lod/site_stones.bin",
+  "prims": [
+   {
+    "vertices": 64,
+    "indices": 294
+   },
+   {
+    "vertices": 270,
+    "indices": 1260
+   },
+   {
+    "vertices": 15852,
+    "indices": 82728
+   },
+   {
+    "vertices": 4050,
+    "indices": 15552
+   }
+  ],
+  "levels": [
+   {
+    "error": 0.003,
+    "triangles": 21174,
+    "prims": [
+     {
+      "offset": 0,
+      "count": 150,
+      "wide": false
+     },
+     {
+      "offset": 300,
+      "count": 834,
+      "wide": false
+     },
+     {
+      "offset": 1968,
+      "count": 53382,
+      "wide": false
+     },
+     {
+      "offset": 108732,
+      "count": 9156,
+      "wide": false
+     }
+    ]
+   },
+   {
+    "error": 0.01,
+    "triangles": 8455,
+    "prims": [
+     {
+      "offset": 127044,
+      "count": 279,
+      "wide": false
+     },
+     {
+      "offset": 127604,
+      "count": 576,
+      "wide": false
+     },
+     {
+      "offset": 128756,
+      "count": 21066,
+      "wide": false
+     },
+     {
+      "offset": 170888,
+      "count": 3444,
+      "wide": false
+     }
+    ]
+   },
+   {
+    "error": 0.03,
+    "triangles": 4291,
+    "prims": [
+     {
+      "offset": 177776,
+      "count": 285,
+      "wide": false
+     },
+     {
+      "offset": 178348,
+      "count": 1176,
+      "wide": false
+     },
+     {
+      "offset": 180700,
+      "count": 7842,
+      "wide": false
+     },
+     {
+      "offset": 196384,
+      "count": 3570,
+      "wide": false
+     }
+    ]
+   }
+  ]
+ },
+ "site_leanto": {
+  "url": "/world/lod/site_leanto.bin",
+  "prims": [
+   {
+    "vertices": 150,
+    "indices": 720
+   },
+   {
+    "vertices": 1837,
+    "indices": 6948
+   },
+   {
+    "vertices": 561,
+    "indices": 3072
+   },
+   {
+    "vertices": 420,
+    "indices": 1404
+   },
+   {
+    "vertices": 1558,
+    "indices": 4368
+   },
+   {
+    "vertices": 8815,
+    "indices": 39744
+   },
+   {
+    "vertices": 1944,
+    "indices": 8100
+   },
+   {
+    "vertices": 806,
+    "indices": 4500
+   },
+   {
+    "vertices": 374,
+    "indices": 924
+   },
+   {
+    "vertices": 1400,
+    "indices": 4644
+   }
+  ],
+  "levels": [
+   {
+    "error": 0.003,
+    "triangles": 17596,
+    "prims": [
+     {
+      "offset": 0,
+      "count": 420,
+      "wide": false
+     },
+     {
+      "offset": 840,
+      "count": 6279,
+      "wide": false
+     },
+     {
+      "offset": 13400,
+      "count": 999,
+      "wide": false
+     },
+     {
+      "offset": 15400,
+      "count": 1134,
+      "wide": false
+     },
+     {
+      "offset": 17668,
+      "count": 3837,
+      "wide": false
+     },
+     {
+      "offset": 25344,
+      "count": 28491,
+      "wide": false
+     },
+     {
+      "offset": 82328,
+      "count": 4536,
+      "wide": false
+     },
+     {
+      "offset": 91400,
+      "count": 3426,
+      "wide": false
+     },
+     {
+      "offset": 98252,
+      "count": 396,
+      "wide": false
+     },
+     {
+      "offset": 99044,
+      "count": 3270,
+      "wide": false
+     }
+    ]
+   },
+   {
+    "error": 0.01,
+    "triangles": 9425,
+    "prims": [
+     {
+      "offset": 105584,
+      "count": 264,
+      "wide": false
+     },
+     {
+      "offset": 106112,
+      "count": 4164,
+      "wide": false
+     },
+     {
+      "offset": 114440,
+      "count": 216,
+      "wide": false
+     },
+     {
+      "offset": 114872,
+      "count": 642,
+      "wide": false
+     },
+     {
+      "offset": 116156,
+      "count": 2193,
+      "wide": false
+     },
+     {
+      "offset": 120544,
+      "count": 14469,
+      "wide": false
+     },
+     {
+      "offset": 149484,
+      "count": 1626,
+      "wide": false
+     },
+     {
+      "offset": 152736,
+      "count": 1275,
+      "wide": false
+     },
+     {
+      "offset": 155288,
+      "count": 528,
+      "wide": false
+     },
+     {
+      "offset": 156344,
+      "count": 2898,
+      "wide": false
+     }
+    ]
+   }
+  ]
+ },
+ "site_hives": {
+  "url": "/world/lod/site_hives.bin",
+  "prims": [
+   {
+    "vertices": 136,
+    "indices": 336
+   },
+   {
+    "vertices": 442,
+    "indices": 1092
+   },
+   {
+    "vertices": 646,
+    "indices": 1596
+   },
+   {
+    "vertices": 850,
+    "indices": 2100
+   },
+   {
+    "vertices": 1394,
+    "indices": 3444
+   },
+   {
+    "vertices": 1080,
+    "indices": 4500
+   },
+   {
+    "vertices": 646,
+    "indices": 1932
+   },
+   {
+    "vertices": 4046,
+    "indices": 9996
+   },
+   {
+    "vertices": 564,
+    "indices": 1548
+   }
+  ],
+  "levels": [
+   {
+    "error": 0.003,
+    "triangles": 4704,
+    "prims": [
+     {
+      "offset": 0,
+      "count": 336,
+      "wide": false
+     },
+     {
+      "offset": 672,
+      "count": 636,
+      "wide": false
+     },
+     {
+      "offset": 1944,
+      "count": 924,
+      "wide": false
+     },
+     {
+      "offset": 3792,
+      "count": 1212,
+      "wide": false
+     },
+     {
+      "offset": 6216,
+      "count": 1992,
+      "wide": false
+     },
+     {
+      "offset": 10200,
+      "count": 2208,
+      "wide": false
+     },
+     {
+      "offset": 14616,
+      "count": 1026,
+      "wide": false
+     },
+     {
+      "offset": 16668,
+      "count": 4410,
+      "wide": false
+     },
+     {
+      "offset": 25488,
+      "count": 1368,
+      "wide": false
+     }
+    ]
+   }
+  ]
+ },
+ "site_bunker": {
+  "url": "/world/lod/site_bunker.bin",
+  "prims": [
+   {
+    "vertices": 2574,
+    "indices": 12306
+   },
+   {
+    "vertices": 513,
+    "indices": 2808
+   },
+   {
+    "vertices": 204,
+    "indices": 504
+   },
+   {
+    "vertices": 2219,
+    "indices": 7776
+   },
+   {
+    "vertices": 306,
+    "indices": 1440
+   },
+   {
+    "vertices": 1496,
+    "indices": 8484
+   },
+   {
+    "vertices": 179,
+    "indices": 468
+   }
+  ],
+  "levels": [
+   {
+    "error": 0.003,
+    "triangles": 6145,
+    "prims": [
+     {
+      "offset": 0,
+      "count": 1938,
+      "wide": false
+     },
+     {
+      "offset": 3876,
+      "count": 1719,
+      "wide": false
+     },
+     {
+      "offset": 7316,
+      "count": 228,
+      "wide": false
+     },
+     {
+      "offset": 7772,
+      "count": 5337,
+      "wide": false
+     },
+     {
+      "offset": 18448,
+      "count": 1284,
+      "wide": false
+     },
+     {
+      "offset": 21016,
+      "count": 7503,
+      "wide": false
+     },
+     {
+      "offset": 36024,
+      "count": 426,
+      "wide": false
+     }
+    ]
+   },
+   {
+    "error": 0.01,
+    "triangles": 4633,
+    "prims": [
+     {
+      "offset": 36876,
+      "count": 453,
+      "wide": false
+     },
+     {
+      "offset": 37784,
+      "count": 714,
+      "wide": false
+     },
+     {
+      "offset": 39212,
+      "count": 210,
+      "wide": false
+     },
+     {
+      "offset": 39632,
+      "count": 7095,
+      "wide": false
+     },
+     {
+      "offset": 53824,
+      "count": 690,
+      "wide": false
+     },
+     {
+      "offset": 55204,
+      "count": 4473,
+      "wide": false
+     },
+     {
+      "offset": 64152,
+      "count": 264,
+      "wide": false
+     }
+    ]
+   },
+   {
+    "error": 1,
+    "triangles": 3675,
+    "prims": [
+     {
+      "offset": 64680,
+      "count": 165,
+      "wide": false
+     },
+     {
+      "offset": 65012,
+      "count": 156,
+      "wide": false
+     },
+     {
+      "offset": 65324,
+      "count": 468,
+      "wide": false
+     },
+     {
+      "offset": 66260,
+      "count": 7677,
+      "wide": false
+     },
+     {
+      "offset": 81616,
+      "count": 1440,
+      "wide": false
+     },
+     {
+      "offset": 84496,
+      "count": 729,
+      "wide": false
+     },
+     {
+      "offset": 85956,
+      "count": 390,
+      "wide": false
+     }
+    ]
+   }
+  ]
+ },
+ "hide_log": {
+  "url": "/world/lod/hide_log.bin",
+  "prims": [
+   {
+    "vertices": 2317,
+    "indices": 10650
+   },
+   {
+    "vertices": 1545,
+    "indices": 8484
+   },
+   {
+    "vertices": 8512,
+    "indices": 49896
+   },
+   {
+    "vertices": 5852,
+    "indices": 34056
+   },
+   {
+    "vertices": 915,
+    "indices": 5040
+   },
+   {
+    "vertices": 105,
+    "indices": 384
+   },
+   {
+    "vertices": 325,
+    "indices": 1440
+   },
+   {
+    "vertices": 931,
+    "indices": 4752
+   }
+  ],
+  "levels": [
+   {
+    "error": 0.003,
+    "triangles": 13464,
+    "prims": [
+     {
+      "offset": 0,
+      "count": 7884,
+      "wide": false
+     },
+     {
+      "offset": 15768,
+      "count": 5583,
+      "wide": false
+     },
+     {
+      "offset": 26936,
+      "count": 9492,
+      "wide": false
+     },
+     {
+      "offset": 45920,
+      "count": 7197,
+      "wide": false
+     },
+     {
+      "offset": 60316,
+      "count": 4503,
+      "wide": false
+     },
+     {
+      "offset": 69324,
+      "count": 378,
+      "wide": false
+     },
+     {
+      "offset": 70080,
+      "count": 885,
+      "wide": false
+     },
+     {
+      "offset": 71852,
+      "count": 4470,
+      "wide": false
+     }
+    ]
+   },
+   {
+    "error": 0.01,
+    "triangles": 6507,
+    "prims": [
+     {
+      "offset": 80792,
+      "count": 6513,
+      "wide": false
+     },
+     {
+      "offset": 93820,
+      "count": 2094,
+      "wide": false
+     },
+     {
+      "offset": 98008,
+      "count": 2700,
+      "wide": false
+     },
+     {
+      "offset": 103408,
+      "count": 2247,
+      "wide": false
+     },
+     {
+      "offset": 107904,
+      "count": 2649,
+      "wide": false
+     },
+     {
+      "offset": 113204,
+      "count": 282,
+      "wide": false
+     },
+     {
+      "offset": 113768,
+      "count": 453,
+      "wide": false
+     },
+     {
+      "offset": 114676,
+      "count": 2583,
+      "wide": false
+     }
+    ]
+   },
+   {
+    "error": 0.03,
+    "triangles": 5190,
+    "prims": [
+     {
+      "offset": 119844,
+      "count": 8163,
+      "wide": false
+     },
+     {
+      "offset": 136172,
+      "count": 891,
+      "wide": false
+     },
+     {
+      "offset": 137956,
+      "count": 1374,
+      "wide": false
+     },
+     {
+      "offset": 140704,
+      "count": 1119,
+      "wide": false
+     },
+     {
+      "offset": 142944,
+      "count": 1077,
+      "wide": false
+     },
+     {
+      "offset": 145100,
+      "count": 231,
+      "wide": false
+     },
+     {
+      "offset": 145564,
+      "count": 1053,
+      "wide": false
+     },
+     {
+      "offset": 147672,
+      "count": 1662,
+      "wide": false
+     }
+    ]
+   }
+  ]
+ },
+ "site_windfall": {
+  "url": "/world/lod/site_windfall.bin",
+  "prims": [
+   {
+    "vertices": 9064,
+    "indices": 39402
+   },
+   {
+    "vertices": 1830,
+    "indices": 10080
+   },
+   {
+    "vertices": 1380,
+    "indices": 7656
+   },
+   {
+    "vertices": 1830,
+    "indices": 10080
+   },
+   {
+    "vertices": 138,
+    "indices": 528
+   }
+  ],
+  "levels": [
+   {
+    "error": 0.003,
+    "triangles": 16805,
+    "prims": [
+     {
+      "offset": 0,
+      "count": 29106,
+      "wide": false
+     },
+     {
+      "offset": 58212,
+      "count": 7917,
+      "wide": false
+     },
+     {
+      "offset": 74048,
+      "count": 3999,
+      "wide": false
+     },
+     {
+      "offset": 82048,
+      "count": 8865,
+      "wide": false
+     },
+     {
+      "offset": 99780,
+      "count": 528,
+      "wide": false
+     }
+    ]
+   },
+   {
+    "error": 0.01,
+    "triangles": 11624,
+    "prims": [
+     {
+      "offset": 100836,
+      "count": 24735,
+      "wide": false
+     },
+     {
+      "offset": 150308,
+      "count": 3201,
+      "wide": false
+     },
+     {
+      "offset": 156712,
+      "count": 1464,
+      "wide": false
+     },
+     {
+      "offset": 159640,
+      "count": 5016,
+      "wide": false
+     },
+     {
+      "offset": 169672,
+      "count": 456,
+      "wide": false
+     }
+    ]
+   }
+  ]
+ },
+ "site_sawyard": {
+  "url": "/world/lod/site_sawyard.bin",
+  "prims": [
+   {
+    "vertices": 2454,
+    "indices": 10902
+   },
+   {
+    "vertices": 314,
+    "indices": 858
+   },
+   {
+    "vertices": 532,
+    "indices": 2256
+   },
+   {
+    "vertices": 481,
+    "indices": 2592
+   },
+   {
+    "vertices": 735,
+    "indices": 2244
+   },
+   {
+    "vertices": 505,
+    "indices": 1836
+   },
+   {
+    "vertices": 1040,
+    "indices": 3600
+   },
+   {
+    "vertices": 884,
+    "indices": 2184
+   },
+   {
+    "vertices": 520,
+    "indices": 1800
+   }
+  ],
+  "levels": [
+   {
+    "error": 0.003,
+    "triangles": 6412,
+    "prims": [
+     {
+      "offset": 0,
+      "count": 7494,
+      "wide": false
+     },
+     {
+      "offset": 14988,
+      "count": 690,
+      "wide": false
+     },
+     {
+      "offset": 16368,
+      "count": 2184,
+      "wide": false
+     },
+     {
+      "offset": 20736,
+      "count": 1044,
+      "wide": false
+     },
+     {
+      "offset": 22824,
+      "count": 1743,
+      "wide": false
+     },
+     {
+      "offset": 26312,
+      "count": 1293,
+      "wide": false
+     },
+     {
+      "offset": 28900,
+      "count": 2172,
+      "wide": false
+     },
+     {
+      "offset": 33244,
+      "count": 1482,
+      "wide": false
+     },
+     {
+      "offset": 36208,
+      "count": 1134,
+      "wide": false
+     }
+    ]
+   },
+   {
+    "error": 0.01,
+    "triangles": 4503,
+    "prims": [
+     {
+      "offset": 38476,
+      "count": 4275,
+      "wide": false
+     },
+     {
+      "offset": 47028,
+      "count": 495,
+      "wide": false
+     },
+     {
+      "offset": 48020,
+      "count": 1446,
+      "wide": false
+     },
+     {
+      "offset": 50912,
+      "count": 366,
+      "wide": false
+     },
+     {
+      "offset": 51644,
+      "count": 1209,
+      "wide": false
+     },
+     {
+      "offset": 54064,
+      "count": 1044,
+      "wide": false
+     },
+     {
+      "offset": 56152,
+      "count": 2280,
+      "wide": false
+     },
+     {
+      "offset": 60712,
+      "count": 1278,
+      "wide": false
+     },
+     {
+      "offset": 63268,
+      "count": 1116,
+      "wide": false
+     }
+    ]
+   }
+  ]
+ },
+ "site_racks": {
+  "url": "/world/lod/site_racks.bin",
+  "prims": [
+   {
+    "vertices": 858,
+    "indices": 3960
+   },
+   {
+    "vertices": 374,
+    "indices": 1032
+   },
+   {
+    "vertices": 3100,
+    "indices": 14040
+   },
+   {
+    "vertices": 12682,
+    "indices": 57702
+   },
+   {
+    "vertices": 340,
+    "indices": 840
+   }
+  ],
+  "levels": [
+   {
+    "error": 0.003,
+    "triangles": 18387,
+    "prims": [
+     {
+      "offset": 0,
+      "count": 3276,
+      "wide": false
+     },
+     {
+      "offset": 6552,
+      "count": 696,
+      "wide": false
+     },
+     {
+      "offset": 7944,
+      "count": 9696,
+      "wide": false
+     },
+     {
+      "offset": 27336,
+      "count": 41043,
+      "wide": false
+     },
+     {
+      "offset": 109424,
+      "count": 450,
+      "wide": false
+     }
+    ]
+   }
+  ]
+ },
+ "site_tent": {
+  "url": "/world/lod/site_tent.bin",
+  "prims": [
+   {
+    "vertices": 150,
+    "indices": 720
+   },
+   {
+    "vertices": 190,
+    "indices": 756
+   },
+   {
+    "vertices": 697,
+    "indices": 3840
+   },
+   {
+    "vertices": 420,
+    "indices": 1404
+   },
+   {
+    "vertices": 308,
+    "indices": 1512
+   },
+   {
+    "vertices": 38,
+    "indices": 108
+   },
+   {
+    "vertices": 114,
+    "indices": 540
+   },
+   {
+    "vertices": 1944,
+    "indices": 8100
+   },
+   {
+    "vertices": 105,
+    "indices": 432
+   },
+   {
+    "vertices": 1304,
+    "indices": 6288
+   },
+   {
+    "vertices": 7410,
+    "indices": 42744
+   }
+  ],
+  "levels": [
+   {
+    "error": 0.01,
+    "triangles": 17578,
+    "prims": [
+     {
+      "offset": 0,
+      "count": 270,
+      "wide": false
+     },
+     {
+      "offset": 540,
+      "count": 264,
+      "wide": false
+     },
+     {
+      "offset": 1068,
+      "count": 744,
+      "wide": false
+     },
+     {
+      "offset": 2556,
+      "count": 630,
+      "wide": false
+     },
+     {
+      "offset": 3816,
+      "count": 1434,
+      "wide": false
+     },
+     {
+      "offset": 6684,
+      "count": 48,
+      "wide": false
+     },
+     {
+      "offset": 6780,
+      "count": 210,
+      "wide": false
+     },
+     {
+      "offset": 7200,
+      "count": 1386,
+      "wide": false
+     },
+     {
+      "offset": 9972,
+      "count": 402,
+      "wide": false
+     },
+     {
+      "offset": 10776,
+      "count": 5877,
+      "wide": false
+     },
+     {
+      "offset": 22532,
+      "count": 41469,
+      "wide": false
+     }
+    ]
+   }
+  ]
+ },
+ "pumphouse": {
+  "url": "/world/lod/pumphouse.bin",
+  "prims": [
+   {
+    "vertices": 844,
+    "indices": 3372
+   },
+   {
+    "vertices": 15624,
+    "indices": 49104
+   },
+   {
+    "vertices": 126,
+    "indices": 396
+   },
+   {
+    "vertices": 170,
+    "indices": 420
+   },
+   {
+    "vertices": 246,
+    "indices": 756
+   },
+   {
+    "vertices": 612,
+    "indices": 2760
+   },
+   {
+    "vertices": 2153,
+    "indices": 7224
+   },
+   {
+    "vertices": 56,
+    "indices": 144
+   },
+   {
+    "vertices": 2620,
+    "indices": 7632
+   },
+   {
+    "vertices": 150,
+    "indices": 432
+   },
+   {
+    "vertices": 7387,
+    "indices": 21120
+   },
+   {
+    "vertices": 72,
+    "indices": 336
+   },
+   {
+    "vertices": 559,
+    "indices": 2460
+   },
+   {
+    "vertices": 4,
+    "indices": 6
+   },
+   {
+    "vertices": 36,
+    "indices": 96
+   },
+   {
+    "vertices": 138,
+    "indices": 426
+   },
+   {
+    "vertices": 832,
+    "indices": 2880
+   },
+   {
+    "vertices": 136,
+    "indices": 336
+   },
+   {
+    "vertices": 152,
+    "indices": 432
+   }
+  ],
+  "levels": [
+   {
+    "error": 0.01,
+    "triangles": 26709,
+    "prims": [
+     {
+      "offset": 0,
+      "count": 2712,
+      "wide": false
+     },
+     {
+      "offset": 5424,
+      "count": 40122,
+      "wide": false
+     },
+     {
+      "offset": 85668,
+      "count": 372,
+      "wide": false
+     },
+     {
+      "offset": 86412,
+      "count": 330,
+      "wide": false
+     },
+     {
+      "offset": 87072,
+      "count": 708,
+      "wide": false
+     },
+     {
+      "offset": 88488,
+      "count": 1770,
+      "wide": false
+     },
+     {
+      "offset": 92028,
+      "count": 5808,
+      "wide": false
+     },
+     {
+      "offset": 103644,
+      "count": 9,
+      "wide": false
+     },
+     {
+      "offset": 103664,
+      "count": 4944,
+      "wide": false
+     },
+     {
+      "offset": 113552,
+      "count": 432,
+      "wide": false
+     },
+     {
+      "offset": 114416,
+      "count": 17994,
+      "wide": false
+     },
+     {
+      "offset": 150404,
+      "count": 48,
+      "wide": false
+     },
+     {
+      "offset": 150500,
+      "count": 2286,
+      "wide": false
+     },
+     {
+      "offset": 155072,
+      "count": 6,
+      "wide": false
+     },
+     {
+      "offset": 155084,
+      "count": 48,
+      "wide": false
+     },
+     {
+      "offset": 155180,
+      "count": 324,
+      "wide": false
+     },
+     {
+      "offset": 155828,
+      "count": 1830,
+      "wide": false
+     },
+     {
+      "offset": 159488,
+      "count": 240,
+      "wide": false
+     },
+     {
+      "offset": 159968,
+      "count": 144,
+      "wide": false
+     }
+    ]
+   }
+  ]
+ },
+ "door_steel": {
+  "url": "/world/lod/door_steel.bin",
+  "prims": [
+   {
+    "vertices": 228,
+    "indices": 648
+   },
+   {
+    "vertices": 126,
+    "indices": 396
+   },
+   {
+    "vertices": 1170,
+    "indices": 4068
+   },
+   {
+    "vertices": 714,
+    "indices": 2244
+   },
+   {
+    "vertices": 1836,
+    "indices": 5256
+   },
+   {
+    "vertices": 336,
+    "indices": 864
+   },
+   {
+    "vertices": 550,
+    "indices": 2832
+   },
+   {
+    "vertices": 84,
+    "indices": 264
+   }
+  ],
+  "levels": [
+   {
+    "error": 0.003,
+    "triangles": 2772,
+    "prims": [
+     {
+      "offset": 0,
+      "count": 492,
+      "wide": false
+     },
+     {
+      "offset": 984,
+      "count": 288,
+      "wide": false
+     },
+     {
+      "offset": 1560,
+      "count": 2748,
+      "wide": false
+     },
+     {
+      "offset": 7056,
+      "count": 1098,
+      "wide": false
+     },
+     {
+      "offset": 9252,
+      "count": 2766,
+      "wide": false
+     },
+     {
+      "offset": 14784,
+      "count": 453,
+      "wide": false
+     },
+     {
+      "offset": 15692,
+      "count": 279,
+      "wide": false
+     },
+     {
+      "offset": 16252,
+      "count": 192,
+      "wide": false
+     }
+    ]
+   }
+  ]
+ },
+ "streetlight": {
+  "url": "/world/lod/streetlight.bin",
+  "prims": [
+   {
+    "vertices": 42,
+    "indices": 132
+   },
+   {
+    "vertices": 42,
+    "indices": 132
+   },
+   {
+    "vertices": 1453,
+    "indices": 5484
+   },
+   {
+    "vertices": 590,
+    "indices": 1788
+   },
+   {
+    "vertices": 231,
+    "indices": 1152
+   },
+   {
+    "vertices": 42,
+    "indices": 132
+   },
+   {
+    "vertices": 736,
+    "indices": 2208
+   },
+   {
+    "vertices": 42,
+    "indices": 132
+   },
+   {
+    "vertices": 108,
+    "indices": 528
+   },
+   {
+    "vertices": 168,
+    "indices": 528
+   }
+  ],
+  "levels": [
+   {
+    "error": 0.003,
+    "triangles": 2110,
+    "prims": [
+     {
+      "offset": 0,
+      "count": 132,
+      "wide": false
+     },
+     {
+      "offset": 264,
+      "count": 132,
+      "wide": false
+     },
+     {
+      "offset": 528,
+      "count": 2010,
+      "wide": false
+     },
+     {
+      "offset": 4548,
+      "count": 1224,
+      "wide": false
+     },
+     {
+      "offset": 6996,
+      "count": 534,
+      "wide": false
+     },
+     {
+      "offset": 8064,
+      "count": 48,
+      "wide": false
+     },
+     {
+      "offset": 8160,
+      "count": 1836,
+      "wide": false
+     },
+     {
+      "offset": 11832,
+      "count": 48,
+      "wide": false
+     },
+     {
+      "offset": 11928,
+      "count": 174,
+      "wide": false
+     },
+     {
+      "offset": 12276,
+      "count": 192,
+      "wide": false
+     }
+    ]
+   },
+   {
+    "error": 0.01,
+    "triangles": 1725,
+    "prims": [
+     {
+      "offset": 12660,
+      "count": 60,
+      "wide": false
+     },
+     {
+      "offset": 12780,
+      "count": 132,
+      "wide": false
+     },
+     {
+      "offset": 13044,
+      "count": 1185,
+      "wide": false
+     },
+     {
+      "offset": 15416,
+      "count": 972,
+      "wide": false
+     },
+     {
+      "offset": 17360,
+      "count": 288,
+      "wide": false
+     },
+     {
+      "offset": 17936,
+      "count": 48,
+      "wide": false
+     },
+     {
+      "offset": 18032,
+      "count": 1590,
+      "wide": false
+     },
+     {
+      "offset": 21212,
+      "count": 84,
+      "wide": false
+     },
+     {
+      "offset": 21380,
+      "count": 516,
+      "wide": false
+     },
+     {
+      "offset": 22412,
+      "count": 300,
+      "wide": false
+     }
+    ]
+   }
+  ]
+ },
+ "door_steel_r": {
+  "url": "/world/lod/door_steel_r.bin",
+  "prims": [
+   {
+    "vertices": 228,
+    "indices": 648
+   },
+   {
+    "vertices": 126,
+    "indices": 396
+   },
+   {
+    "vertices": 1170,
+    "indices": 4068
+   },
+   {
+    "vertices": 714,
+    "indices": 2244
+   },
+   {
+    "vertices": 1836,
+    "indices": 5256
+   },
+   {
+    "vertices": 336,
+    "indices": 864
+   },
+   {
+    "vertices": 550,
+    "indices": 2832
+   },
+   {
+    "vertices": 84,
+    "indices": 264
+   }
+  ],
+  "levels": [
+   {
+    "error": 0.003,
+    "triangles": 2762,
+    "prims": [
+     {
+      "offset": 0,
+      "count": 492,
+      "wide": false
+     },
+     {
+      "offset": 984,
+      "count": 288,
+      "wide": false
+     },
+     {
+      "offset": 1560,
+      "count": 2748,
+      "wide": false
+     },
+     {
+      "offset": 7056,
+      "count": 1092,
+      "wide": false
+     },
+     {
+      "offset": 9240,
+      "count": 2748,
+      "wide": false
+     },
+     {
+      "offset": 14736,
+      "count": 453,
+      "wide": false
+     },
+     {
+      "offset": 15644,
+      "count": 273,
+      "wide": false
+     },
+     {
+      "offset": 16192,
+      "count": 192,
+      "wide": false
+     }
+    ]
+   }
+  ]
+ },
+ "mast": {
+  "url": "/world/lod/mast.bin",
+  "prims": [
+   {
+    "vertices": 1820,
+    "indices": 8760
+   },
+   {
+    "vertices": 14267,
+    "indices": 42900
+   },
+   {
+    "vertices": 1182,
+    "indices": 1764
+   },
+   {
+    "vertices": 1784,
+    "indices": 5904
+   },
+   {
+    "vertices": 5520,
+    "indices": 8928
+   },
+   {
+    "vertices": 6558,
+    "indices": 11520
+   },
+   {
+    "vertices": 240,
+    "indices": 336
+   },
+   {
+    "vertices": 1833,
+    "indices": 9198
+   },
+   {
+    "vertices": 21204,
+    "indices": 35388
+   }
+  ],
+  "levels": [
+   {
+    "error": 0.003,
+    "triangles": 30997,
+    "prims": [
+     {
+      "offset": 0,
+      "count": 6072,
+      "wide": false
+     },
+     {
+      "offset": 12144,
+      "count": 28791,
+      "wide": false
+     },
+     {
+      "offset": 69728,
+      "count": 1680,
+      "wide": false
+     },
+     {
+      "offset": 73088,
+      "count": 3720,
+      "wide": false
+     },
+     {
+      "offset": 80528,
+      "count": 8922,
+      "wide": false
+     },
+     {
+      "offset": 98372,
+      "count": 11511,
+      "wide": false
+     },
+     {
+      "offset": 121396,
+      "count": 336,
+      "wide": false
+     },
+     {
+      "offset": 122068,
+      "count": 2811,
+      "wide": false
+     },
+     {
+      "offset": 127692,
+      "count": 29148,
+      "wide": false
+     }
+    ]
+   },
+   {
+    "error": 0.1,
+    "triangles": 24995,
+    "prims": [
+     {
+      "offset": 185988,
+      "count": 690,
+      "wide": false
+     },
+     {
+      "offset": 187368,
+      "count": 35265,
+      "wide": false
+     },
+     {
+      "offset": 257900,
+      "count": 900,
+      "wide": false
+     },
+     {
+      "offset": 259700,
+      "count": 567,
+      "wide": false
+     },
+     {
+      "offset": 260836,
+      "count": 7623,
+      "wide": false
+     },
+     {
+      "offset": 276084,
+      "count": 10206,
+      "wide": false
+     },
+     {
+      "offset": 296496,
+      "count": 336,
+      "wide": false
+     },
+     {
+      "offset": 297168,
+      "count": 9078,
+      "wide": false
+     },
+     {
+      "offset": 315324,
+      "count": 10320,
+      "wide": false
+     }
+    ]
+   },
+   {
+    "error": 0.3,
+    "triangles": 4669,
+    "prims": [
+     {
+      "offset": 335964,
+      "count": 120,
+      "wide": false
+     },
+     {
+      "offset": 336204,
+      "count": 3546,
+      "wide": false
+     },
+     {
+      "offset": 343296,
+      "count": 360,
+      "wide": false
+     },
+     {
+      "offset": 344016,
+      "count": 0,
+      "wide": false
+     },
+     {
+      "offset": 344016,
+      "count": 4464,
+      "wide": false
+     },
+     {
+      "offset": 352944,
+      "count": 5265,
+      "wide": false
+     },
+     {
+      "offset": 363476,
+      "count": 0,
+      "wide": false
+     },
+     {
+      "offset": 363476,
+      "count": 144,
+      "wide": false
+     },
+     {
+      "offset": 363764,
+      "count": 108,
+      "wide": false
+     }
+    ]
+   },
+   {
+    "error": 1,
+    "triangles": 2312,
+    "prims": [
+     {
+      "offset": 363980,
+      "count": 30,
+      "wide": false
+     },
+     {
+      "offset": 364040,
+      "count": 390,
+      "wide": false
+     },
+     {
+      "offset": 364820,
+      "count": 0,
+      "wide": false
+     },
+     {
+      "offset": 364820,
+      "count": 0,
+      "wide": false
+     },
+     {
+      "offset": 364820,
+      "count": 3024,
+      "wide": false
+     },
+     {
+      "offset": 370868,
+      "count": 3384,
+      "wide": false
+     },
+     {
+      "offset": 377636,
+      "count": 0,
+      "wide": false
+     },
+     {
+      "offset": 377636,
+      "count": 108,
+      "wide": false
+     },
+     {
+      "offset": 377852,
+      "count": 0,
+      "wide": false
+     }
+    ]
+   }
+  ]
+ },
+ "lookout": {
+  "url": "/world/lod/lookout.bin",
+  "prims": [
+   {
+    "vertices": 1162,
+    "indices": 1740
+   },
+   {
+    "vertices": 980,
+    "indices": 4320
+   },
+   {
+    "vertices": 15300,
+    "indices": 15300
+   },
+   {
+    "vertices": 13554,
+    "indices": 13554
+   },
+   {
+    "vertices": 202,
+    "indices": 924
+   },
+   {
+    "vertices": 13386,
+    "indices": 13578
+   },
+   {
+    "vertices": 252,
+    "indices": 324
+   },
+   {
+    "vertices": 12414,
+    "indices": 17298
+   },
+   {
+    "vertices": 4808,
+    "indices": 21288
+   },
+   {
+    "vertices": 1632,
+    "indices": 7200
+   },
+   {
+    "vertices": 8776,
+    "indices": 13110
+   },
+   {
+    "vertices": 14432,
+    "indices": 26400
+   },
+   {
+    "vertices": 35644,
+    "indices": 53976
+   },
+   {
+    "vertices": 27,
+    "indices": 27
+   }
+  ],
+  "levels": [
+   {
+    "error": 0.1,
+    "triangles": 45258,
+    "prims": [
+     {
+      "offset": 0,
+      "count": 1248,
+      "wide": false
+     },
+     {
+      "offset": 2496,
+      "count": 564,
+      "wide": false
+     },
+     {
+      "offset": 3624,
+      "count": 5922,
+      "wide": false
+     },
+     {
+      "offset": 15468,
+      "count": 1242,
+      "wide": false
+     },
+     {
+      "offset": 17952,
+      "count": 849,
+      "wide": false
+     },
+     {
+      "offset": 19652,
+      "count": 672,
+      "wide": false
+     },
+     {
+      "offset": 20996,
+      "count": 324,
+      "wide": false
+     },
+     {
+      "offset": 21644,
+      "count": 3408,
+      "wide": false
+     },
+     {
+      "offset": 28460,
+      "count": 21141,
+      "wide": false
+     },
+     {
+      "offset": 70744,
+      "count": 7179,
+      "wide": false
+     },
+     {
+      "offset": 85104,
+      "count": 13110,
+      "wide": false
+     },
+     {
+      "offset": 111324,
+      "count": 26400,
+      "wide": false
+     },
+     {
+      "offset": 164124,
+      "count": 53712,
+      "wide": false
+     },
+     {
+      "offset": 271548,
+      "count": 3,
+      "wide": false
+     }
+    ]
+   },
+   {
+    "error": 0.3,
+    "triangles": 27180,
+    "prims": [
+     {
+      "offset": 271556,
+      "count": 1086,
+      "wide": false
+     },
+     {
+      "offset": 273728,
+      "count": 120,
+      "wide": false
+     },
+     {
+      "offset": 273968,
+      "count": 0,
+      "wide": false
+     },
+     {
+      "offset": 273968,
+      "count": 90,
+      "wide": false
+     },
+     {
+      "offset": 274148,
+      "count": 72,
+      "wide": false
+     },
+     {
+      "offset": 274292,
+      "count": 672,
+      "wide": false
+     },
+     {
+      "offset": 275636,
+      "count": 324,
+      "wide": false
+     },
+     {
+      "offset": 276284,
+      "count": 0,
+      "wide": false
+     },
+     {
+      "offset": 276284,
+      "count": 129,
+      "wide": false
+     },
+     {
+      "offset": 276544,
+      "count": 81,
+      "wide": false
+     },
+     {
+      "offset": 276708,
+      "count": 12786,
+      "wide": false
+     },
+     {
+      "offset": 302280,
+      "count": 13344,
+      "wide": false
+     },
+     {
+      "offset": 328968,
+      "count": 52836,
+      "wide": false
+     },
+     {
+      "offset": 434640,
+      "count": 0,
+      "wide": false
+     }
+    ]
+   },
+   {
+    "error": 1,
+    "triangles": 19194,
+    "prims": [
+     {
+      "offset": 434640,
+      "count": 0,
+      "wide": false
+     },
+     {
+      "offset": 434640,
+      "count": 0,
+      "wide": false
+     },
+     {
+      "offset": 434640,
+      "count": 0,
+      "wide": false
+     },
+     {
+      "offset": 434640,
+      "count": 0,
+      "wide": false
+     },
+     {
+      "offset": 434640,
+      "count": 36,
+      "wide": false
+     },
+     {
+      "offset": 434712,
+      "count": 0,
+      "wide": false
+     },
+     {
+      "offset": 434712,
+      "count": 0,
+      "wide": false
+     },
+     {
+      "offset": 434712,
+      "count": 0,
+      "wide": false
+     },
+     {
+      "offset": 434712,
+      "count": 54,
+      "wide": false
+     },
+     {
+      "offset": 434820,
+      "count": 54,
+      "wide": false
+     },
+     {
+      "offset": 434928,
+      "count": 4242,
+      "wide": false
+     },
+     {
+      "offset": 443412,
+      "count": 8232,
+      "wide": false
+     },
+     {
+      "offset": 459876,
+      "count": 44964,
+      "wide": false
+     },
+     {
+      "offset": 549804,
+      "count": 0,
+      "wide": false
+     }
+    ]
+   }
+  ]
+ },
+ "door_chapel": {
+  "url": "/world/lod/door_chapel.bin",
+  "prims": [
+   {
+    "vertices": 540,
+    "indices": 540
+   },
+   {
+    "vertices": 3606,
+    "indices": 10164
+   },
+   {
+    "vertices": 1028,
+    "indices": 1542
+   }
+  ],
+  "levels": [
+   {
+    "error": 0.003,
+    "triangles": 1886,
+    "prims": [
+     {
+      "offset": 0,
+      "count": 540,
+      "wide": false
+     },
+     {
+      "offset": 1080,
+      "count": 3576,
+      "wide": false
+     },
+     {
+      "offset": 8232,
+      "count": 1542,
+      "wide": false
+     }
+    ]
+   },
+   {
+    "error": 0.1,
+    "triangles": 578,
+    "prims": [
+     {
+      "offset": 11316,
+      "count": 0,
+      "wide": false
+     },
+     {
+      "offset": 11316,
+      "count": 192,
+      "wide": false
+     },
+     {
+      "offset": 11700,
+      "count": 1542,
+      "wide": false
+     }
+    ]
+   },
+   {
+    "error": 1,
+    "triangles": 304,
+    "prims": [
+     {
+      "offset": 14784,
+      "count": 0,
+      "wide": false
+     },
+     {
+      "offset": 14784,
+      "count": 0,
+      "wide": false
+     },
+     {
+      "offset": 14784,
+      "count": 912,
+      "wide": false
+     }
+    ]
+   }
+  ]
+ },
+ "door_chapel_r": {
+  "url": "/world/lod/door_chapel_r.bin",
+  "prims": [
+   {
+    "vertices": 540,
+    "indices": 540
+   },
+   {
+    "vertices": 3606,
+    "indices": 10164
+   },
+   {
+    "vertices": 1028,
+    "indices": 1542
+   }
+  ],
+  "levels": [
+   {
+    "error": 0.003,
+    "triangles": 1907,
+    "prims": [
+     {
+      "offset": 0,
+      "count": 540,
+      "wide": false
+     },
+     {
+      "offset": 1080,
+      "count": 3639,
+      "wide": false
+     },
+     {
+      "offset": 8360,
+      "count": 1542,
+      "wide": false
+     }
+    ]
+   },
+   {
+    "error": 0.1,
+    "triangles": 578,
+    "prims": [
+     {
+      "offset": 11444,
+      "count": 0,
+      "wide": false
+     },
+     {
+      "offset": 11444,
+      "count": 192,
+      "wide": false
+     },
+     {
+      "offset": 11828,
+      "count": 1542,
+      "wide": false
+     }
+    ]
+   },
+   {
+    "error": 1,
+    "triangles": 304,
+    "prims": [
+     {
+      "offset": 14912,
+      "count": 0,
+      "wide": false
+     },
+     {
+      "offset": 14912,
+      "count": 0,
+      "wide": false
+     },
+     {
+      "offset": 14912,
+      "count": 912,
+      "wide": false
+     }
+    ]
+   }
+  ]
+ },
+ "bicycle_wheel": {
+  "url": "/world/lod/bicycle_wheel.bin",
+  "prims": [
+   {
+    "vertices": 2331,
+    "indices": 7440
+   },
+   {
+    "vertices": 384,
+    "indices": 960
+   },
+   {
+    "vertices": 2821,
+    "indices": 15732
+   },
+   {
+    "vertices": 320,
+    "indices": 768
+   }
+  ],
+  "levels": [
+   {
+    "error": 0.003,
+    "triangles": 3314,
+    "prims": [
+     {
+      "offset": 0,
+      "count": 4536,
+      "wide": false
+     },
+     {
+      "offset": 9072,
+      "count": 834,
+      "wide": false
+     },
+     {
+      "offset": 10740,
+      "count": 3876,
+      "wide": false
+     },
+     {
+      "offset": 18492,
+      "count": 696,
+      "wide": false
+     }
+    ]
+   }
+  ]
+ },
+ "bicycle_fork": {
+  "url": "/world/lod/bicycle_fork.bin",
+  "prims": [
+   {
+    "vertices": 18,
+    "indices": 48
+   },
+   {
+    "vertices": 1946,
+    "indices": 9792
+   },
+   {
+    "vertices": 1531,
+    "indices": 6624
+   },
+   {
+    "vertices": 68,
+    "indices": 168
+   },
+   {
+    "vertices": 1258,
+    "indices": 6528
+   },
+   {
+    "vertices": 251,
+    "indices": 948
+   }
+  ],
+  "levels": [
+   {
+    "error": 0.003,
+    "triangles": 3939,
+    "prims": [
+     {
+      "offset": 0,
+      "count": 27,
+      "wide": false
+     },
+     {
+      "offset": 56,
+      "count": 7671,
+      "wide": false
+     },
+     {
+      "offset": 15400,
+      "count": 2421,
+      "wide": false
+     },
+     {
+      "offset": 20244,
+      "count": 108,
+      "wide": false
+     },
+     {
+      "offset": 20460,
+      "count": 807,
+      "wide": false
+     },
+     {
+      "offset": 22076,
+      "count": 783,
+      "wide": false
+     }
+    ]
+   }
+  ]
+ },
+ "door_privy": {
+  "url": "/world/lod/door_privy.bin",
+  "prims": [
+   {
+    "vertices": 216,
+    "indices": 576
+   },
+   {
+    "vertices": 919,
+    "indices": 3048
+   },
+   {
+    "vertices": 252,
+    "indices": 1080
+   },
+   {
+    "vertices": 50,
+    "indices": 144
+   },
+   {
+    "vertices": 315,
+    "indices": 1344
+   },
+   {
+    "vertices": 260,
+    "indices": 720
+   }
+  ],
+  "levels": [
+   {
+    "error": 0.003,
+    "triangles": 1407,
+    "prims": [
+     {
+      "offset": 0,
+      "count": 378,
+      "wide": false
+     },
+     {
+      "offset": 756,
+      "count": 1980,
+      "wide": false
+     },
+     {
+      "offset": 4716,
+      "count": 972,
+      "wide": false
+     },
+     {
+      "offset": 6660,
+      "count": 0,
+      "wide": false
+     },
+     {
+      "offset": 6660,
+      "count": 396,
+      "wide": false
+     },
+     {
+      "offset": 7452,
+      "count": 495,
+      "wide": false
+     }
+    ]
+   }
+  ]
+ },
+ "gate": {
+  "url": "/world/lod/gate.bin",
+  "prims": [
+   {
+    "vertices": 42,
+    "indices": 132
+   },
+   {
+    "vertices": 330,
+    "indices": 876
+   },
+   {
+    "vertices": 42,
+    "indices": 132
+   },
+   {
+    "vertices": 5037,
+    "indices": 21432
+   },
+   {
+    "vertices": 560,
+    "indices": 1584
+   },
+   {
+    "vertices": 1808,
+    "indices": 7152
+   },
+   {
+    "vertices": 1040,
+    "indices": 2976
+   },
+   {
+    "vertices": 8,
+    "indices": 12
+   },
+   {
+    "vertices": 42,
+    "indices": 132
+   }
+  ],
+  "levels": [
+   {
+    "error": 0.003,
+    "triangles": 6632,
+    "prims": [
+     {
+      "offset": 0,
+      "count": 132,
+      "wide": false
+     },
+     {
+      "offset": 264,
+      "count": 858,
+      "wide": false
+     },
+     {
+      "offset": 1980,
+      "count": 132,
+      "wide": false
+     },
+     {
+      "offset": 2244,
+      "count": 13050,
+      "wide": false
+     },
+     {
+      "offset": 28344,
+      "count": 828,
+      "wide": false
+     },
+     {
+      "offset": 30000,
+      "count": 3210,
+      "wide": false
+     },
+     {
+      "offset": 36420,
+      "count": 1626,
+      "wide": false
+     },
+     {
+      "offset": 39672,
+      "count": 12,
+      "wide": false
+     },
+     {
+      "offset": 39696,
+      "count": 48,
+      "wide": false
+     }
+    ]
+   }
+  ]
+ },
+ "bicycle": {
+  "url": "/world/lod/bicycle.bin",
+  "prims": [
+   {
+    "vertices": 1905,
+    "indices": 8352
+   },
+   {
+    "vertices": 2692,
+    "indices": 12252
+   },
+   {
+    "vertices": 1913,
+    "indices": 6870
+   },
+   {
+    "vertices": 2152,
+    "indices": 5256
+   },
+   {
+    "vertices": 105,
+    "indices": 360
+   },
+   {
+    "vertices": 132,
+    "indices": 366
+   },
+   {
+    "vertices": 980,
+    "indices": 4752
+   },
+   {
+    "vertices": 2375,
+    "indices": 9816
+   },
+   {
+    "vertices": 125,
+    "indices": 432
+   }
+  ],
+  "levels": [
+   {
+    "error": 0.003,
+    "triangles": 12209,
+    "prims": [
+     {
+      "offset": 0,
+      "count": 6588,
+      "wide": false
+     },
+     {
+      "offset": 13176,
+      "count": 8547,
+      "wide": false
+     },
+     {
+      "offset": 30272,
+      "count": 4929,
+      "wide": false
+     },
+     {
+      "offset": 40132,
+      "count": 5088,
+      "wide": false
+     },
+     {
+      "offset": 50308,
+      "count": 105,
+      "wide": false
+     },
+     {
+      "offset": 50520,
+      "count": 222,
+      "wide": false
+     },
+     {
+      "offset": 50964,
+      "count": 1896,
+      "wide": false
+     },
+     {
+      "offset": 54756,
+      "count": 9126,
+      "wide": false
+     },
+     {
+      "offset": 73008,
+      "count": 126,
+      "wide": false
+     }
+    ]
+   }
+  ]
+ },
+ "bicycle_crank": {
+  "url": "/world/lod/bicycle_crank.bin",
+  "prims": [
+   {
+    "vertices": 180,
+    "indices": 840
+   },
+   {
+    "vertices": 998,
+    "indices": 3516
+   },
+   {
+    "vertices": 336,
+    "indices": 1440
+   },
+   {
+    "vertices": 1496,
+    "indices": 3696
+   },
+   {
+    "vertices": 1895,
+    "indices": 5916
+   }
+  ],
+  "levels": [
+   {
+    "error": 0.003,
+    "triangles": 4062,
+    "prims": [
+     {
+      "offset": 0,
+      "count": 504,
+      "wide": false
+     },
+     {
+      "offset": 1008,
+      "count": 2130,
+      "wide": false
+     },
+     {
+      "offset": 5268,
+      "count": 1440,
+      "wide": false
+     },
+     {
+      "offset": 8148,
+      "count": 3336,
+      "wide": false
+     },
+     {
+      "offset": 14820,
+      "count": 4776,
+      "wide": false
+     }
+    ]
+   }
+  ]
+ },
+ "bulbs": {
+  "url": "/world/lod/bulbs.bin",
+  "prims": [
+   {
+    "vertices": 4766,
+    "indices": 21984
+   }
+  ],
+  "levels": [
+   {
+    "error": 0.003,
+    "triangles": 2069,
+    "prims": [
+     {
+      "offset": 0,
+      "count": 6207,
+      "wide": false
+     }
+    ]
+   }
+  ]
+ },
+ "cable_coil": {
+  "url": "/world/lod/cable_coil.bin",
+  "prims": [
+   {
+    "vertices": 5525,
+    "indices": 27924
+   }
+  ],
+  "levels": [
+   {
+    "error": 0.003,
+    "triangles": 5190,
+    "prims": [
+     {
+      "offset": 0,
+      "count": 15570,
+      "wide": false
+     }
+    ]
+   }
+  ]
+ },
+ "helicopter": {
+  "url": "/world/lod/helicopter.bin",
+  "prims": [
+   {
+    "vertices": 19239,
+    "indices": 81228
+   },
+   {
+    "vertices": 1536,
+    "indices": 8046
+   }
+  ],
+  "levels": [
+   {
+    "error": 0.003,
+    "triangles": 11879,
+    "prims": [
+     {
+      "offset": 0,
+      "count": 34641,
+      "wide": false
+     },
+     {
+      "offset": 69284,
+      "count": 996,
+      "wide": false
+     }
+    ]
+   },
+   {
+    "error": 0.01,
+    "triangles": 8732,
+    "prims": [
+     {
+      "offset": 71276,
+      "count": 25608,
+      "wide": false
+     },
+     {
+      "offset": 122492,
+      "count": 588,
+      "wide": false
+     }
+    ]
+   }
+  ]
+ },
+ "helicopter_rotor": {
+  "url": "/world/lod/helicopter_rotor.bin",
+  "prims": [
+   {
+    "vertices": 1792,
+    "indices": 8316
+   }
+  ],
+  "levels": [
+   {
+    "error": 0.003,
+    "triangles": 1516,
+    "prims": [
+     {
+      "offset": 0,
+      "count": 4548,
+      "wide": false
+     }
+    ]
+   }
+  ]
+ },
+ "hide_locker": {
+  "url": "/world/lod/hide_locker.bin",
+  "prims": [
+   {
+    "vertices": 2431,
+    "indices": 8028
+   },
+   {
+    "vertices": 853,
+    "indices": 3948
+   },
+   {
+    "vertices": 1046,
+    "indices": 3756
+   },
+   {
+    "vertices": 537,
+    "indices": 2460
+   }
+  ],
+  "levels": [
+   {
+    "error": 0.003,
+    "triangles": 2270,
+    "prims": [
+     {
+      "offset": 0,
+      "count": 3084,
+      "wide": false
+     },
+     {
+      "offset": 6168,
+      "count": 492,
+      "wide": false
+     },
+     {
+      "offset": 7152,
+      "count": 1776,
+      "wide": false
+     },
+     {
+      "offset": 10704,
+      "count": 1458,
+      "wide": false
+     }
+    ]
+   }
+  ]
+ },
+ "hide_boat": {
+  "url": "/world/lod/hide_boat.bin",
+  "prims": [
+   {
+    "vertices": 592,
+    "indices": 2040
+   },
+   {
+    "vertices": 3064,
+    "indices": 12768
+   },
+   {
+    "vertices": 734,
+    "indices": 2592
+   },
+   {
+    "vertices": 192,
+    "indices": 528
+   },
+   {
+    "vertices": 3466,
+    "indices": 17622
+   },
+   {
+    "vertices": 2940,
+    "indices": 7560
+   },
+   {
+    "vertices": 966,
+    "indices": 4440
+   },
+   {
+    "vertices": 5864,
+    "indices": 26184
+   }
+  ],
+  "levels": [
+   {
+    "error": 0.003,
+    "triangles": 11930,
+    "prims": [
+     {
+      "offset": 0,
+      "count": 1440,
+      "wide": false
+     },
+     {
+      "offset": 2880,
+      "count": 4152,
+      "wide": false
+     },
+     {
+      "offset": 11184,
+      "count": 1245,
+      "wide": false
+     },
+     {
+      "offset": 13676,
+      "count": 288,
+      "wide": false
+     },
+     {
+      "offset": 14252,
+      "count": 8049,
+      "wide": false
+     },
+     {
+      "offset": 30352,
+      "count": 3726,
+      "wide": false
+     },
+     {
+      "offset": 37804,
+      "count": 3591,
+      "wide": false
+     },
+     {
+      "offset": 44988,
+      "count": 13299,
       "wide": false
      }
     ]

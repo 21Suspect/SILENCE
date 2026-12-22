@@ -657,7 +657,7 @@ export function* renderMap(data: MapData, o: RenderOptions, s: Slicer): Generato
 // ---------------------------------------------------------------- pencil
 
 /** One loose graphite loop round a place, as a hand would draw it: a slightly elliptical stroke that overshoots its start, pressing harder mid-way. */
-function pencilLoop(g: CanvasRenderingContext2D, cx: number, cy: number, r0: number, seed: number, k: number) {
+function pencilLoop(g: CanvasRenderingContext2D, cx: number, cy: number, r0: number, seed: number, k: number, ink: readonly [number, number, number] = [62, 57, 52]) {
   const R = rng(Math.floor(seed * 1000)), tilt = R() * Math.PI, ratio = .82 + R() * .14, passes = R() < .5 ? 2 : 1;
   for (let pass = 0; pass < passes; pass++) {
     const start = R() * Math.PI * 2, turns = 1.12 + R() * .1, drift = (R() - .5) * .22, grow = .1 + pass * .04, n = 54;
@@ -668,7 +668,7 @@ function pencilLoop(g: CanvasRenderingContext2D, cx: number, cy: number, r0: num
       const ex = Math.cos(a) * rad, ey = Math.sin(a) * rad * ratio, x = cx + dx + ex * Math.cos(tilt) - ey * Math.sin(tilt), y = cy + dy + ex * Math.sin(tilt) + ey * Math.cos(tilt);
       if (i) {
         const press = .55 + .45 * Math.sin(Math.PI * Math.min(1, t * .95 + .03));
-        g.lineWidth = (1.1 + 1.1 * press * (pass ? .75 : 1)) * k; g.strokeStyle = `rgba(62,57,52,${.5 + press * .3 - pass * .12})`;
+        g.lineWidth = (1.1 + 1.1 * press * (pass ? .75 : 1)) * k; g.strokeStyle = `rgba(${ink[0]},${ink[1]},${ink[2]},${.5 + press * .3 - pass * .12})`;
         g.beginPath(); g.moveTo(px, py); g.lineTo(x, y); g.stroke();
       }
       px = x; py = y;
@@ -690,6 +690,18 @@ function drawCross(g: CanvasRenderingContext2D, cx: number, cy: number, s: numbe
   }
 }
 
+/** The player's own pin: a pencil cross in a loose ring, over a rubbed-clean patch of paper so it reads on any ground. */
+const PIN_SEED = 11;
+export function paintPin(g: CanvasRenderingContext2D, sheet: MapSheet, at: { x: number; z: number }) {
+  const { proj, k, u } = sheet, [x, y] = proj.toCanvas(at.x, at.z), r = Math.max(8, 9.5 * u) * k, a = r * .48;
+  g.save(); g.lineCap = 'round'; g.lineJoin = 'round';
+  g.strokeStyle = 'rgba(246,232,205,.92)'; g.lineWidth = 4.6 * k;
+  g.beginPath(); g.arc(x, y, r, 0, Math.PI * 2); g.moveTo(x - a, y - a); g.lineTo(x + a, y + a); g.moveTo(x + a, y - a); g.lineTo(x - a, y + a); g.stroke();
+  pencilLoop(g, x, y, r, PIN_SEED, k);
+  drawCross(g, x, y, a, k, PIN_SEED);
+  g.restore();
+}
+
 /** The pencil marks over a finished sheet: loops round the ringed places (with their names, if the sheet had to leave them out) and,
  *  at `here` (world metres), the red cross, kept on the island's part of the sheet when you are out past its edge. */
 export function paintPencil(g: CanvasRenderingContext2D, sheet: MapSheet, ringIds: ReadonlySet<string>, here?: { x: number; z: number }) {
@@ -703,6 +715,21 @@ export function paintPencil(g: CanvasRenderingContext2D, sheet: MapSheet, ringId
     }
   }
   if (here) paintHere(g, sheet, here);
+}
+
+/** Tool cases seen from the lookout: a small blue-pencil ring with a dot in it, over paper left clear so it reads on woods and ink.
+ *  It says where a case stands and nothing about what is in it. */
+export const SEEN_INK = [38, 72, 118] as const;
+export function paintSeen(g: CanvasRenderingContext2D, sheet: MapSheet, points: readonly { x: number; z: number }[]) {
+  const { proj, k, u } = sheet, r = Math.max(7, 8.5 * u) * k;
+  g.save(); g.lineCap = 'round'; g.lineJoin = 'round';
+  for (const p of points) {
+    const [x, y] = proj.toCanvas(p.x, p.z);
+    g.strokeStyle = 'rgba(246,232,205,.85)'; g.lineWidth = 4.2 * k; g.beginPath(); g.arc(x, y, r, 0, Math.PI * 2); g.stroke();
+    pencilLoop(g, x, y, r, p.x * .53 + p.z * .29, k * Math.max(.8, u), SEEN_INK);
+    g.fillStyle = `rgb(${SEEN_INK.join(',')})`; g.beginPath(); g.arc(x, y, 2 * k, 0, Math.PI * 2); g.fill();
+  }
+  g.restore();
 }
 
 /** Separate the player's pencil strokes from the ink of a building or a

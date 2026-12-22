@@ -93,6 +93,8 @@ export type GpuWarmupOptions = WarmQueueOptions & {
    * says the programs are linked but still compiling on the GPU's side: the step is asked again until it says 'done'.
    */
   compile: (object: THREE.Object3D, state: number) => PieceStatus | void;
+  /** Told of a task's textures as it is queued, so their pictures can be decoded before their turn comes (decode-ahead.ts). */
+  prepare?: (textures: readonly THREE.Texture[]) => void;
   clock?: () => number;
 };
 
@@ -117,7 +119,7 @@ export function createGpuWarmup(options: GpuWarmupOptions) {
     return { label: item.label, kind: item.step.kind, ms, status };
   };
   return {
-    add: (task: WarmTask) => queue.add(task),
+    add: (task: WarmTask) => { if (task.textures.length) options.prepare?.(task.textures); queue.add(task); },
     get pending() { return queue.pending; },
     /** The piece it worked on last (the loading corner names it); unlike `log` it costs nothing to read every frame. */
     get last() { return last; },

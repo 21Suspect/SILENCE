@@ -4,12 +4,12 @@ import { createListeningCue } from './listening-cue';
 type Frame = {
   active: boolean; dt: number; now: number;
   threat: number; phase: string; pin: number; left: number; assisting?: boolean;
-  listening: boolean; heldLight: boolean; bike: boolean; bikeSpeed: number; online: boolean; pebbles: number; cooldown: number; impact: number; hint: boolean;
+  listening: boolean; heldLight: boolean; bike: boolean; bikeSpeed: number; online: boolean; pebbles: number; flares?: number; cooldown: number; impact: number; hint: boolean;
 };
 
 export function createFieldHud(container: HTMLElement, settings: Settings, touch: boolean,
   actions: { map(): void; inventory(): void; menu(): void; mark(): void; jump(): void; bell(): void;
-    pebble(): void; crouch(on: boolean): void; leave(): void }) {
+    pebble(): void; flare?(): void; crouch(on: boolean): void; leave(): void }) {
   const doc = container.ownerDocument;
   const hearing = createListeningCue();
   const make = (css: string, parent: HTMLElement = container) => {
@@ -27,7 +27,7 @@ export function createFieldHud(container: HTMLElement, settings: Settings, touch
   const ticks = Array.from({ length: 11 }, (_, i) => make(`height:${4 + i}px;width:2px;background:#d6d5bd`, slots));
   const sound = make('', meter);
   const cue = make('position:absolute;bottom:max(25%,calc(17% + 62px));left:50%;transform:translateX(-50%);text-align:center;font-size:12px;width:86%;color:#f5efdf;text-shadow:0 1px 3px #000,0 0 5px #000,0 0 12px #000;transition:opacity .18s', root);
-  let touchState: ((bike: boolean, online: boolean, pebbles: number) => void) | undefined;
+  let touchState: ((bike: boolean, online: boolean, pebbles: number, flares: number) => void) | undefined;
   if (touch) {
     const pad = 'position:absolute;right:max(12px,env(safe-area-inset-right));display:grid;grid-template-columns:repeat(2,auto);gap:6px';
     const menu = make(pad + ';top:max(12px,env(safe-area-inset-top))', root);
@@ -41,15 +41,16 @@ export function createFieldHud(container: HTMLElement, settings: Settings, touch
     const tap = (parent: HTMLElement, text: string, run: () => void) => button(parent, text, down => { if (down) run(); });
     tap(menu, 'Map', actions.map); tap(menu, 'Pack', actions.inventory);
     const mark = tap(menu, 'Mark', actions.mark); tap(menu, 'Menu', actions.menu);
-    const pebble = tap(controls, 'Pebble · 0', actions.pebble), jump = tap(controls, 'Jump', actions.jump);
+    const pebble = tap(controls, 'Pebble · 0', actions.pebble), flare = tap(controls, 'Flare · 0', () => actions.flare?.()), jump = tap(controls, 'Jump', actions.jump);
     const bell = tap(controls, 'Bell', actions.bell), leave = tap(controls, 'Dismount', actions.leave);
     const crouch = button(controls, 'Crouch', actions.crouch);
-    touchState = (bike, online, pebbles) => {
+    touchState = (bike, online, pebbles, flares) => {
       write(pebble, 'Pebble · ' + pebbles);
+      write(flare, 'Flare · ' + flares);
       if (mark.hidden === online) mark.hidden = !online;
       if (bell.hidden === bike) {
         bell.hidden = leave.hidden = !bike;
-        crouch.hidden = pebble.hidden = jump.hidden = bike;
+        crouch.hidden = pebble.hidden = flare.hidden = jump.hidden = bike;
       }
     };
   }
@@ -71,7 +72,7 @@ export function createFieldHud(container: HTMLElement, settings: Settings, touch
       mask.style.opacity = String(Math.min(1, Math.max(f.impact, pressure)).toFixed(2));
       root.style.display = f.active ? 'block' : 'none';
       if (!f.active) return;
-      touchState?.(f.bike, f.online, f.pebbles);
+      touchState?.(f.bike, f.online, f.pebbles, f.flares ?? 0);
       level = Math.max(0, level - f.dt * .94); noteFor -= f.dt;
       const n = Math.round(level * ticks.length);
       if (n !== count) {
@@ -93,7 +94,7 @@ export function createFieldHud(container: HTMLElement, settings: Settings, touch
       } else if (f.threat > .2 && f.hint && !f.bike && !f.assisting) {
         if (f.listening && f.pebbles > 0) {
           if (f.cooldown <= 0) label = touch ? 'Tap Pebble to throw' : `[${key('lure')}] Toss a pebble away`;
-        } else label = f.heldLight ? 'Aim the light at its face' : touch ? 'Crouch to quiet your steps' : `Hold [${key('crouch')}] · move quietly`;
+        } else label = f.heldLight ? 'Aim the light at its face' : touch ? 'Crouch to quiet your steps' : `${settings.crouchToggle ? 'Press' : 'Hold'} [${key('crouch')}] · move quietly`;
       }
       center.style.opacity = label ? '1' : '0'; center.style.color = danger ? '#ffab7b' : '#faf7ea';
       const state = f.pin > 0 || f.phase === 'held' ? 'light' : '';

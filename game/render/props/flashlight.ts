@@ -1,5 +1,8 @@
 import { LIGHT_TUNING } from '../../core/light-tuning';
+import { litInEveryPass } from '../world/pass-lights';
+import { bodyInBeam } from '../world/body-shadows';
 import { perfOn } from '../../core/perf-flags';
+import { shadowDrawn } from '../gpu/shadow-depth';
 import * as THREE from 'three';
 import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js';
 import { solidContact, type SolidCollider } from '../../sim/world/collision';
@@ -121,8 +124,9 @@ export function createFlashlight(scene:THREE.Scene,camera:THREE.PerspectiveCamer
   const cookie=new THREE.CanvasTexture(beamCanvas);cookie.colorSpace=THREE.SRGBColorSpace;
   // Physical beyond 5.5 m and soft inside it (TORCH_NEAR); at decay 1.35 a wall at 30 m was lit nearly as hard as one at 10.
   const light=new THREE.SpotLight(0xfff0dc,0,45,.95,.5,SOFT_DECAY+TORCH_NEAR);light.map=cookie;light.castShadow=true;light.shadow.autoUpdate=false;light.shadow.mapSize.set(1024,1024);light.shadow.camera.near=.06;light.shadow.bias=-.00002;light.shadow.normalBias=.015;
+  light.shadow.camera.userData.bodies=true;
   // On the water's far reflection layer too (river.ts), so the reflected land keeps the main view's set of lights.
-  light.layers.enable(3);
+  litInEveryPass(light);
   // The spot stays in the scene when the torch is off, at zero intensity (light-guards.ts skips it per pixel), like the street lamps'
   // pool. Hidden, it changed the scene's light count: every lit material needed a second program for "torch on", twice the compiling
   // at load, and switching on swapped programs mid-game, where Direct3D 11 (ANGLE) still finishes a program's first draw on the spot.
@@ -216,7 +220,7 @@ export function createFlashlight(scene:THREE.Scene,camera:THREE.PerspectiveCamer
     updateShadow(castersChanged:boolean){
       direction.subVectors(light.target.position,light.position).normalize();
       const moved=light.position.distanceToSquared(shadowPosition)>.004**2||direction.distanceToSquared(shadowDirection)>.001**2;
-      light.shadow.needsUpdate=light.visible&&light.intensity>0&&(castersChanged||moved||light.shadow.map===null);
+      light.shadow.needsUpdate=light.visible&&light.intensity>0&&(castersChanged||moved||!shadowDrawn(light.shadow)||bodyInBeam(scene,light.position,direction,light.angle,light.distance));
       if(light.shadow.needsUpdate){shadowPosition.copy(light.position);shadowDirection.copy(direction);}
     },
     dispose() {

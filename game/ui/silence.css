@@ -164,3 +164,32 @@
 .sl-rescue.sl-critical b {color:#ff916c}
 .sl-rescue i {position:absolute;inset:auto 0 -7px;height:2px;transform-origin:left center;background:#fde4be}
 .sl-rescue[hidden],.sl-rescue i[hidden] {display:none}
+
+/* The compass strip (compass-strip.ts): a viewfinder's horizon at the top of the view, over its own soft shade so it reads on sky. */
+.sl-compass {
+  position:absolute;z-index:3;left:50%;top:max(10px,env(safe-area-inset-top));transform:translateX(-50%);
+  width:clamp(210px,28vw,430px);height:48px;pointer-events:none;opacity:0;transition:opacity .6s ease;
+  font:600 11px/13px Consolas,monospace;letter-spacing:.06em;color:#e8e4d3;text-shadow:0 0 1px #000,0 1px 2px #000,0 0 5px #000a;
+}
+/* Its backing is a slim band, just as wide and as tall as the strip, ending where the letters do: dark enough to carry them in white mist,
+   with a hairline along the foot like a scale's edge. (An ellipse behind it read as a smudge on the lens, bare letters got lost in cloud.) */
+.sl-compass::before {
+  content:'';position:absolute;left:0;right:0;top:-5px;height:32px;z-index:-1;
+  background:linear-gradient(#f4f0df66,#f4f0df66) 0 100%/100% 1px no-repeat,linear-gradient(180deg,#0a1011a6,#0a10118c);
+  -webkit-mask-image:linear-gradient(90deg,transparent,#000 22%,#000 78%,transparent);mask-image:linear-gradient(90deg,transparent,#000 22%,#000 78%,transparent);
+}
+.sl-compass-view {position:absolute;left:0;right:0;top:0;height:24px;overflow:hidden;-webkit-mask-image:linear-gradient(90deg,transparent,#000 18%,#000 82%,transparent);mask-image:linear-gradient(90deg,transparent,#000 18%,#000 82%,transparent)}
+.sl-compass-track {position:absolute;left:0;top:0;height:100%}
+.sl-compass-tick {position:absolute;bottom:0;transform:translateX(-50%);text-align:center;white-space:nowrap}
+.sl-compass-tick::after {content:'';display:block;width:1px;height:4px;margin:3px auto 0;background:#e8e4d38c;box-shadow:0 1px 2px #000}
+.sl-compass-tick.sl-main {font-size:13px;color:#fbf7e6}
+.sl-compass-tick.sl-half {font-size:9px;color:#c9c8ba}
+.sl-compass-tick.sl-main::after, .sl-compass-tick.sl-half::after {height:7px;background:#f4f0dfd9}
+.sl-compass-index {position:absolute;left:50%;top:22px;width:1px;height:8px;margin-left:-.5px;background:#fbf7e6;box-shadow:0 0 3px #000}
+.sl-compass-pin {position:absolute;top:26px;width:7px;height:7px;margin-left:-5px;border:1.5px solid #f0d9a4;transform:rotate(45deg);box-shadow:0 0 4px #000}
+.sl-compass-pin.sl-left, .sl-compass-pin.sl-right {opacity:.6;border-width:1.5px 0 0 1.5px;transform:rotate(-45deg)}
+.sl-compass-pin.sl-right {transform:rotate(135deg)}
+.sl-compass-range {position:absolute;left:0;right:0;top:37px;text-align:center;font-size:10px;color:#f0d9a4;text-transform:uppercase}
+/* On a narrow touch screen it sits between the day in one corner and the buttons in the other. */
+@media (pointer:coarse) and (max-width:640px) {.sl-compass {left:46%;width:31vw;top:env(safe-area-inset-top)}}
+@media (prefers-reduced-motion: reduce) {.sl-compass {transition:none}}

@@ -1,6 +1,7 @@
 import * as THREE from 'three';
 import { RUBBLE_STRIDE, LOG_STRIDE, STUMP_STRIDE, STICK_STRIDE, type FarForestData } from './far-forest-bake';
 import type { FarShadow } from './far-shadow';
+import { forestScale } from './tree-range';
 import { createImpostorAtlas, impostorMaterial, impostorCasterMaterial, buildImpostors, mapsLoaded, type ImpostorInstance, type ImpostorModel } from './impostors';
 
 /**
@@ -37,7 +38,7 @@ export function createFarScatter(scene: THREE.Scene, renderer: THREE.WebGLRender
     atlas = createImpostorAtlas(renderer, models, { frame: 128, clear: [.06, .06, .05] });
     atlas.bake();
     const look = (band: readonly [readonly [number, number], readonly [number, number]]) => {
-      const m = impostorMaterial(atlas!, scene, eyeUniform, { fadeIn: band[0], fadeOut: band[1] }, farShadow, 'scatter'); materials.push(m); return m;
+      const m = impostorMaterial(atlas!, scene, eyeUniform, { fadeIn: band[0], fadeOut: band[1], reach: forestScale.trees }, farShadow, 'scatter'); materials.push(m); return m;
     };
     const caster = farShadow ? impostorCasterMaterial(atlas, farShadow.sun) : undefined;
     if (caster) materials.push(caster);
@@ -86,7 +87,7 @@ export function createFarScatter(scene: THREE.Scene, renderer: THREE.WebGLRender
     /** Builds once the layout and the scans are in and their maps loaded. */
     update() {
       // Only the chunks that can show this frame: inside the band where the streamed pieces still stand, or past where these are gone, none.
-      for (const p of parts) p.built.cull(eye, p.band[0][0], p.band[1][1]);
+      for (const p of parts) p.built.cull(eye, p.band[0][0] / Math.sqrt(forestScale.trees.value), p.band[1][1]);
       if (built || !data || !source.scatter) return;
       const s = source.scatter;
       const maps = [s.rocks, s.stones, s.stumps, [s.trunk], s.branches].flat().flatMap(p => (Array.isArray(p.material) ? p.material : [p.material]) as THREE.MeshStandardMaterial[]).flatMap(m => [m.map, m.alphaMap]).filter((t): t is THREE.Texture => !!t);

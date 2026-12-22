@@ -1,5 +1,6 @@
 import * as THREE from 'three';
 import { buildTreeGroundMask } from '../../sim/world/tree-ground';
+import { writeFloor } from './ground-floor';
 import { smooth } from '../../sim/world/world-noise';
 import { TERRAIN_CHUNK, TERRAIN_SEGMENTS, TERRAIN_STEP, biomeAt, groundMasks, heightAt, horizonHeightAt, rawHeight } from '../../sim/world/world';
 import { WORLD_V2 } from '../../sim/world/world-flags';
@@ -7,8 +8,8 @@ import type { LayoutCell } from '../../sim/world/placement';
 
 type TreeLayout = Parameters<typeof buildTreeGroundMask>[0];
 export type TerrainTile = { x: number; z: number };
-const attributes = ['position','normal','uv','treeGround','biome','horizonY'] as const;
-const itemSizes = [3,3,2,1,4,1];
+const attributes = ['position','normal','uv','treeGround','biome','horizonY','floorCover'] as const;
+const itemSizes = [3,3,2,1,4,1,4];
 export type TerrainTileData = { tile: TerrainTile; index: Uint16Array; arrays: Float32Array[]; bounds:[number,number,number,number] };
 export type PreparedTerrainTile = TerrainTileData & { heights:Float32Array; layout:LayoutCell };
 
@@ -16,6 +17,7 @@ export function groundGeometry(size:number,segments:number,ox:number,oz:number,l
   const geo=new THREE.PlaneGeometry(size,size,segments,segments);geo.rotateX(-Math.PI/2);
   const pos=geo.attributes.position,uv=geo.attributes.uv;
   const biomes=layout?new Float32Array(pos.count*4):undefined,horizonHeights=layout?new Float32Array(pos.count):undefined;
+  const floors=layout?new Float32Array(pos.count*4):undefined;
   let maxMorph=0;
   for(let i=0;i<pos.count;i++){
     const x=Math.fround(pos.getX(i)+ox),z=Math.fround(pos.getZ(i)+oz);
@@ -23,7 +25,8 @@ export function groundGeometry(size:number,segments:number,ox:number,oz:number,l
     if(biomes&&horizonHeights){
       horizonHeights[i]=horizonHeightAt(x,z);
       maxMorph=Math.max(maxMorph,Math.abs(pos.getY(i)-horizonHeights[i]));
-      const b=biomeAt(x,z);biomes.set([b.forest,b.grove,b.heath,b.alpine],i*4);
+      // The floor's material by cause (ground-floor.ts): needles, leaves, moss, heather; the canopy's shade goes in biome.y.
+      const b=biomeAt(x,z),shade=writeFloor(x,z,floors!,i*4);biomes.set([b.forest,shade,b.heath,b.alpine],i*4);
       if(WORLD_V2){
         // Forest weight is unused by the shader, so it carries worn earth in this mode.
         const [worn,rock]=groundMasks(x,z),slope=Math.hypot(heightAt(x+1,z)-heightAt(x-1,z),heightAt(x,z+1)-heightAt(x,z-1))/2;
@@ -36,7 +39,7 @@ export function groundGeometry(size:number,segments:number,ox:number,oz:number,l
   // the old lighting seams without changing the actual collision triangles.
   if(layout&&biomes&&horizonHeights){
     geo.setAttribute('treeGround',new THREE.BufferAttribute(buildTreeGroundMask(layout,size,segments,ox,oz),1));
-    geo.setAttribute('biome',new THREE.BufferAttribute(biomes,4));geo.setAttribute('horizonY',new THREE.BufferAttribute(horizonHeights,1));
+    geo.setAttribute('floorCover',new THREE.BufferAttribute(floors!,4));geo.setAttribute('biome',new THREE.BufferAttribute(biomes,4));geo.setAttribute('horizonY',new THREE.BufferAttribute(horizonHeights,1));
     const normals=geo.attributes.normal,normal=new THREE.Vector3();
     for(let row=0;row<=segments;row++)for(let col=0;col<=segments;col++){
       if(row!==0&&row!==segments&&col!==0&&col!==segments)continue;

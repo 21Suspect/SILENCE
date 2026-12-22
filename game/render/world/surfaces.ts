@@ -1,5 +1,6 @@
 import * as THREE from 'three';
 import { textureVariationGLSL, varyDirectionalTexture } from './texture-variation';
+import { latticeKey, useNoiseLattice } from './noise-lattice';
 
 // Rock and timber variants share their scans instead of uploading another copy
 // for every wet/dry material, bridge, marker and shelter.
@@ -88,8 +89,9 @@ export function createRockMaterial(wet = false): THREE.MeshStandardMaterial {
         vec3 stoneNormalZ = vec3(stoneBase.x + stoneNZ.x, stoneBase.y + stoneNZ.y, stoneBase.z * abs(stoneNZ.z));
         vec3 stoneNormal = normalize(stoneNormalX * stoneWeights.x + stoneNormalY * stoneWeights.y + stoneNormalZ * stoneWeights.z);
         normal = normalize(mat3(viewMatrix) * stoneNormal);`);
+    useNoiseLattice(shader);
   };
-  material.customProgramCacheKey = () => 'silence-stone-triplanar-patches-v2';
+  material.customProgramCacheKey = () => `silence-stone-triplanar-patches-v2${latticeKey()}`;
   return material;
 }
 

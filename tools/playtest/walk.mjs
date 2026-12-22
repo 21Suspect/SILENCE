@@ -1,7 +1,8 @@
 /**
- * A player's legs for the escape playtest (tools/playtest/escape.mjs): the same walking the engine does (the stamina model's
- * walk and sprint speeds, the wading and off-trail slowdowns, moveCharacter against the real colliders: trees, buildings, stair
- * treads), and a planner to give it somewhere to go, since a player looks at the island and the bot has to be told.
+ * A player's legs for the escape playtest (tools/playtest/escape.mjs): the same walking the engine does (the player's own
+ * speeds, acceleration and slopes from game/sim/player/locomotion.ts, the stamina model, moveCharacter against the real
+ * colliders: trees, buildings, stair treads), and a planner to give it somewhere to go, since a player looks at the island
+ * and the bot has to be told.
  *
  * Two planners, as a person uses two kinds of looking:
  *  - coarse: A* over 4 m cells of terrain only (water deeper than a wade, slopes the character slides down), preferring trails.
@@ -12,13 +13,13 @@
  */
 import * as THREE from 'three';
 import { game, heightAt } from './world.mjs';
-const { createStamina, gaitSpeed } = await import('../../game/sim/player/stamina.ts');
+const { createStamina } = await import('../../game/sim/player/stamina.ts');
+const { createLocomotion, slopeAlong, targetSpeed, LOCOMOTION } = await import('../../game/sim/player/locomotion.ts');
 const { waterDepthAt, wadeSpeedFactor, limitWading } = await import('../../game/sim/world/water-depth.ts');
 const { lineOfSight } = await import('../../game/render/props/interaction.ts');
 
 const W = game.world, C = game.collision;
-export const FRAME = 1 / 20, EYE = 1.69;
-const OFF_TRAIL = .88;
+export const FRAME = 1 / 20, EYE = LOCOMOTION.standHeight;
 
 /** A binary min-heap of [priority, value]. */
 class Heap {
@@ -181,7 +182,7 @@ export function createWalker({ world, tick, canSprint = () => true, pace = 'spri
   // The engine's wake: onto the ground (or the floor, indoors) at the spot.
   const supportAt = (x, z) => C.characterSupportAt(x, z, heightAt(x, z) + .5, heightAt, collisions);
   const pos = new THREE.Vector3(start.x, start.y ?? supportAt(start.x, start.z), start.z);
-  const stamina = createStamina();
+  const stamina = createStamina(), legs = createLocomotion(), velocity = { x: 0, z: 0 };
   const stats = { walked: 0, seconds: 0, fine: 0, coarse: 0, replans: 0 };
   let yaw = 0, pitch = 0, lastSpeed = 0, ticks = 0;
   /** Where the body was every second or so: the way back out of a pocket. */
@@ -194,21 +195,34 @@ export function createWalker({ world, tick, canSprint = () => true, pace = 'spri
   }
   const eyeAt = (x, y, z) => new THREE.Vector3(x, y + EYE, z);
 
-  /** One physics frame heading (hx, hz) (a unit vector, or zero to stand). Returns metres moved. */
-  function frame(hx, hz, sprint = true, limit = Infinity) {
+  /**
+   * One physics frame heading (hx, hz) (a unit vector, or zero to stand). Returns metres moved. The body always faces the
+   * way it walks. `left` is given on a fine path: the metres still to go along it. Those steps were tried one by one by the
+   * planner, so they turn on the spot rather than drift wide, never pass the next point, and ease up before the last.
+   */
+  function frame(hx, hz, sprint = true, limit = Infinity, left) {
     const dt = FRAME, moving = hx !== 0 || hz !== 0;
     if (moving) { yaw = Math.atan2(-hx, -hz); pitch = 0; }
     const run = stamina.update(dt, moving && sprint && pace === 'sprint' && canSprint(), lastSpeed);
-    let speed = gaitSpeed(run.blend);
-    const water = W.riverSurfaceAt(pos.x, pos.z);
-    if (water !== undefined && pos.y < water + .10) speed *= wadeSpeedFactor(waterDepthAt(pos.x, pos.z));
-    if (W.vegetationExclusion(pos.x, pos.z) < .25) speed *= OFF_TRAIL;
-    speed = Math.min(speed, limit / dt);
-    const ox = pos.x, oz = pos.z, next = moving ? C.moveCharacter(pos, hx * speed * dt, hz * speed * dt, EYE, heightAt, collisions) : { x: pos.x, y: pos.y, z: pos.z };
-    if (water !== undefined && moving) {
+    const water = W.riverSurfaceAt(pos.x, pos.z), wet = water !== undefined && pos.y < water + .10;
+    const recovery = legs.recovery(dt);
+    let speed = !moving ? 0 : targetSpeed({ blend: run.blend, inputX: 0, inputZ: 1, cover: W.vegetationExclusion(pos.x, pos.z), recovery,
+      wade: wet ? wadeSpeedFactor(waterDepthAt(pos.x, pos.z)) : 1, slope: wet ? 1 : slopeAlong(collisions, pos, hx, hz, heightAt) });
+    if (left !== undefined) {
+      speed = Math.min(speed, left / LOCOMOTION.sprintStop);
+      const going = Math.hypot(velocity.x, velocity.z); velocity.x = hx * going; velocity.z = hz * going;
+    }
+    let { x: sx, z: sz } = legs.steer(velocity, hx * speed, hz * speed, dt);
+    const length = Math.hypot(sx, sz);
+    if (length > limit) { sx *= limit / length; sz *= limit / length; }
+    // Coasting to a stand still moves the body.
+    const ox = pos.x, oz = pos.z, next = length > 1e-5 ? C.moveCharacter(pos, sx, sz, EYE, heightAt, collisions) : { x: pos.x, y: pos.y, z: pos.z };
+    if (water !== undefined && length > 1e-5) {
       const step = limitWading(pos.x, pos.z, next.x, next.z);
       next.x = step.x; next.z = step.z;
     }
+    // A drop the walker takes at once; from high enough it still lands hard.
+    if (pos.y - next.y > 1.5) legs.land(velocity, Math.sqrt(2 * LOCOMOTION.gravity * (pos.y - next.y)));
     pos.set(next.x, next.y, next.z);
     const moved = Math.hypot(pos.x - ox, pos.z - oz);
     lastSpeed = moved / dt; stats.walked += moved; stats.seconds += dt;
@@ -220,7 +234,7 @@ export function createWalker({ world, tick, canSprint = () => true, pace = 'spri
   /** A frame in which something else (a ladder) moves the body to `p`. */
   function externalFrame(p) {
     const moved = Math.hypot(p.x - pos.x, p.z - pos.z, p.y - pos.y);
-    pos.set(p.x, p.y, p.z); stats.walked += moved; stats.seconds += FRAME; lastSpeed = 0;
+    pos.set(p.x, p.y, p.z); stats.walked += moved; stats.seconds += FRAME; lastSpeed = 0; velocity.x = velocity.z = 0;
     world.streamForest(pos); syncCamera(); tick(FRAME, moved);
   }
   const wait = seconds => { for (let t = 0; t < seconds; t += FRAME) frame(0, 0); };
@@ -236,10 +250,13 @@ export function createWalker({ world, tick, canSprint = () => true, pace = 'spri
   /** Walk the lattice points of a fine path. False if the body gets stuck. */
   function followPath(path, tolerance = .06) {
     let i = 1, stalled = 0, best = Infinity;
+    // Metres of path beyond each point.
+    const beyond = new Array(path.length).fill(0);
+    for (let k = path.length - 2; k >= 0; k--) beyond[k] = beyond[k + 1] + Math.hypot(path[k + 1].x - path[k].x, path[k + 1].z - path[k].z);
     while (i < path.length) {
       const p = path[i], dx = p.x - pos.x, dz = p.z - pos.z, d = Math.hypot(dx, dz);
       if (d < tolerance) { i++; stalled = 0; best = Infinity; continue; }
-      frame(dx / d, dz / d, true, d);
+      frame(dx / d, dz / d, true, d, d + beyond[i]);
       if (d < best - .01) { best = d; stalled = 0; } else stalled += FRAME;
       if (stalled > 2.5) { stats.lastStuck = { at: [+pos.x.toFixed(2), +pos.y.toFixed(2), +pos.z.toFixed(2)], toward: [+p.x.toFixed(2), +p.y.toFixed(2), +p.z.toFixed(2)], index: i, of: path.length }; return false; }
     }
@@ -341,6 +358,6 @@ export function createWalker({ world, tick, canSprint = () => true, pace = 'spri
     pos, stats, stamina, frame, wait, lookAt, goTo, reach, reachGoal, syncCamera, eyeAt, externalFrame,
     get yaw() { return yaw; },
     /** Put the walker down somewhere else (waking by the bed after being taken). */
-    teleport(p) { pos.set(p.x, p.y ?? supportAt(p.x, p.z), p.z); yaw = p.yaw ?? yaw; pitch = -.08; stamina.reset(); lastSpeed = 0; trail.length = 0; world.streamForest(pos); syncCamera(); },
+    teleport(p) { pos.set(p.x, p.y ?? supportAt(p.x, p.z), p.z); yaw = p.yaw ?? yaw; pitch = -.08; stamina.reset(); legs.reset(); velocity.x = velocity.z = 0; lastSpeed = 0; trail.length = 0; world.streamForest(pos); syncCamera(); },
   };
 }

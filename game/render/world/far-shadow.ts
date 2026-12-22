@@ -1,5 +1,6 @@
 import * as THREE from 'three';
 import { perfOn } from '../../core/perf-flags';
+import { onContextLoss } from '../gpu/context-loss';
 
 /**
  * The sun's shadows over the whole island. The sun's own shadow map (shadows.ts) is drawn for 72 m round the player, fine enough
@@ -58,6 +59,9 @@ export function createFarShadow(renderer: THREE.WebGLRenderer) {
   let current = 0, blending = false, weight = 0, stale = true, stillFor = 0;
   const previous = new THREE.Vector3(), backward = new THREE.Vector3(), step = new THREE.Vector3(), ahead = new THREE.Vector3(), chord = new THREE.Vector3(), along = new THREE.Vector3();
   const publish = () => { uniforms.uFarShadowMix.value = current === 1 ? 1 - weight : weight; };
+  // Both maps went with a lost context; drawn again after the impostors that cast into them are (rebuild runs once those are back).
+  const redraw = () => { stale = true; valid[0] = valid[1] = false; uniforms.uFarShadowOn.value = 0; };
+  const unhook = onContextLoss(renderer, { restored: redraw, rebuild: redraw });
 
   /** Draws the map `slot` for the sun at `direction`. */
   function draw(slot: number, direction: THREE.Vector3) {
@@ -127,7 +131,7 @@ export function createFarShadow(renderer: THREE.WebGLRenderer) {
       }
       publish(); return false;
     },
-    dispose() { target.dispose(); target.depthTexture?.dispose(); (rootScene.overrideMaterial as THREE.Material).dispose(); },
+    dispose() { unhook(); target.dispose(); target.depthTexture?.dispose(); (rootScene.overrideMaterial as THREE.Material).dispose(); },
   };
 }
 

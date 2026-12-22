@@ -5,11 +5,13 @@ import type { SolidCollider } from '../../sim/world/collision';
 import { MAIN_ROTOR_HZ, TAIL_ROTOR_HZ, type RunAudio } from '../../audio/helicopter-audio';
 import type { Interaction } from './interaction';
 import { glowTexture } from './glow';
+import { splitSeeThrough } from '../gpu/see-through';
 import { downwash, rotor, skidContact } from './helicopter-motion';
 import { perfOn } from '../../core/perf-flags';
 import { createSlice } from '../../core/time-slice';
 import type { GpuWarmup } from '../gpu/gpu-warmup';
 import { buildPassengerBay } from './helicopter-cabin';
+import { dressProp } from './prop-materials';
 import worldAssets from '../../data/world-assets.json';
 
 /**
@@ -22,7 +24,8 @@ import worldAssets from '../../data/world-assets.json';
  * doors; the reducer's `board` wins the run and `onBoard` is how the world tells the engine.
  *
  * helicopter.glb loads when first called. Until then a proxy shares its rotor axes and hooks. The two
- * spinning blades on each hub are batched exposure sweeps so the flight needs only the hull's atlas.
+ * spinning blades on each hub are batched exposure sweeps so the flight needs only the hull's maps: its own macro map and
+ * the shared library's painted steel (prop-materials.ts).
  * The nose is +z, as in every model here, and the skids rest on y = 0.
  */
 export const HELI = {
@@ -110,6 +113,7 @@ export function createHelicopter(o: HelicopterOptions) {
   const fetchModel = (url: string) => Promise.resolve().then(() => o.load ? o.load(url) : (loader ??= new GLTFLoader()).loadAsync(url)).then(g => g.scene, () => undefined);
   function* fit(model: THREE.Object3D) {
     const sliding = yield* buildPassengerBay(model);
+    splitSeeThrough(model);
     const install = () => {
       if (disposed) return;
       doors = sliding;
@@ -136,8 +140,10 @@ export function createHelicopter(o: HelicopterOptions) {
     });
     for (const g of meshes) g.dispose();
     for (const mat of finishes) {
-      // The kit owns its pooled patina. Only the GLB sheets belong to this aircraft.
-      if (mat instanceof THREE.MeshStandardMaterial && !mat.vertexColors) {
+      // The kit owns its pooled patina and the library its shared maps. Only the GLB's own sheets belong to this aircraft.
+      if (mat instanceof THREE.MeshStandardMaterial && mat.userData.lib) {
+        for (const t of [mat.aoMap, mat.emissiveMap]) if (t) maps.add(t);
+      } else if (mat instanceof THREE.MeshStandardMaterial && !mat.vertexColors) {
         for (const t of [mat.map, mat.normalMap, mat.metalnessMap, mat.roughnessMap]) if (t) maps.add(t);
       }
       mat.dispose();
@@ -146,7 +152,8 @@ export function createHelicopter(o: HelicopterOptions) {
   }
   function load() {
     if (loading) return; loading = true;
-    void fetchModel('/world/helicopter.glb').then(model => {
+    void fetchModel('/world/helicopter.glb').then(async model => {
+      if (model && !disposed) await dressProp(model);
       if (!model) {
         if (!disposed) console.warn('SILENCE: /world/helicopter.glb could not load; the helicopter is drawn as a plain stand-in.');
         return;

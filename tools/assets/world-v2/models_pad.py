@@ -343,26 +343,45 @@ def bulbs():
 
 
 def cable_coil():
-    """Twenty metres of rubber cable, coiled and tied, its plug hanging off."""
-    m = Model("cable_coil", tex=1024, seed=503)
+    """Twenty metres of rubber cable, coiled and tied with cloth tape, its plug hanging off. Built crisp (baked_hq.py): carried
+    in the hand, so about 2000 texels a metre; the cable is unwrapped in half turns, which pack."""
+    import baked_hq
+    import parts_small as ps
+    baked_hq.define("cable_rubber", kind="enamel", colour=(.018, .018, .02), chip=0.0, rust=0.0, dust=.55, rough=.62)
+    m = Model("cable_coil", tex=2048, seed=503)
     turns, R, r = 7, .17, .011
-    pts = []
-    for t in np.linspace(0, turns * 2 * math.pi, turns * 24):
+
+    def at(t):
         k = t / (turns * 2 * math.pi)
-        pts.append(np.array((math.cos(t) * (R + .012 * math.sin(t * 3.3)), .012 + k * .05 + .008 * math.sin(t * 1.7), math.sin(t) * (R + .012 * math.sin(t * 3.3)))))
-    m.tube(pts, r, "rubber", 8)
-    end = pts[-1]
+        return np.array((math.cos(t) * (R + .012 * math.sin(t * 3.3)), .012 + k * .05 + .008 * math.sin(t * 1.7), math.sin(t) * (R + .012 * math.sin(t * 3.3))))
+    for half in range(turns * 2):
+        ps.tube(m, "cable_rubber", [at(t) for t in np.linspace(half * math.pi, (half + 1) * math.pi, 23)], r, 10)
+    end = at(turns * 2 * math.pi)
     tail = [end, end + np.array((.06, -.01, .03)), end + np.array((.13, -.04, .05)), end + np.array((.18, -.05, .04))]
-    m.tube(tail, r, "rubber", 8)
+    m.tube(tail, r, "cable_rubber", 10)
     plug = tail[-1]
-    m.box(plug + np.array((.035, .0, 0)), (.06, .035, .035), "rubber", chamfer=.006)
+    # The plug: its moulded body, a strain relief on the cable's side, the face plate and two brass pins.
+    m.lathe([(0, 0), (.0135, .02), (.0125, .35), (.0145, .4), (.0125, .45), (.0155, .5), (.0135, .55), (.0165, .62), (.0165, .98), (.015, 1), (0, 1)],
+            plug + np.array((-.012, 0, 0)), plug + np.array((.038, 0, 0)), "cable_rubber", 18)
+    m.box(plug + np.array((.051, .0, 0)), (.028, .035, .035), "cable_rubber", chamfer=.006)
     for z in (-.008, .008):
-        m.cyl(plug + np.array((.065, 0, z)), plug + np.array((.085, 0, z)), .0025, "brass", 6)
-    for a in (0, 2.1, 4.2):   # ties
-        c = np.array((math.cos(a) * R, .04, math.sin(a) * R))
-        m.lash(c, np.array((-math.sin(a), 0, math.cos(a))), r * 2.6, turns=3, width=.012, mat="canvas")
+        m.cyl(plug + np.array((.065, 0, z)), plug + np.array((.085, 0, z)), .0025, "brass", 10)
+    # Ties: a few turns of cloth tape round the whole bundle.
+    for a in (0, 2.1, 4.2):
+        radial = np.array((math.cos(a), 0, math.sin(a)))
+        along = np.array((-math.sin(a), 0, math.cos(a)))
+        for k in range(3):
+            centre = radial * R + np.array((0, .037, 0)) + along * (k - 1) * .0085
+            loop = [centre + radial * math.cos(q) * (.0255 + k % 2 * .0006) + np.array((0, math.sin(q) * (.0362 + k % 2 * .0006), 0)) for q in np.linspace(0, 2 * math.pi, 25)]
+            ps.tube(m, "canvas", loop, .0045, 5)
+        m.tube([radial * (R + .022) + (0, .05, 0), radial * (R + .027) + along * .008 + (0, .03, 0), radial * (R + .028) + along * .014 + (0, .006, 0)], .0032, "canvas", 5)
     m.radius = .3
     return m
+
+
+def cable_coil_built():
+    import baked_hq
+    return baked_hq.build(cable_coil(), [((.34, .36, .42), (0, .04, 0), 50), ((-.42, .3, -.22), (0, .04, 0), 50)])
 
 
 def bulbs_built():
@@ -371,4 +390,4 @@ def bulbs_built():
 
 
 SHOTS_BULBS = [((.34, .36, .42), (0, .05, 0), 50), ((-.42, .3, -.22), (0, .05, 0), 50), ((.06, .58, .14), (0, .05, 0), 50), ((.16, .14, .24), (.02, .07, 0), 40)]
-ASSETS = {"helipad": (helipad, None), "bulbs": (bulbs_built, None), "cable_coil": (cable_coil, None)}
+ASSETS = {"helipad": (helipad, None), "bulbs": (bulbs_built, None), "cable_coil": (cable_coil_built, None)}

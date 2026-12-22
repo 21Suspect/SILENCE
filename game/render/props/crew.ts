@@ -13,6 +13,7 @@ import { createCrewShadows, type CrewShadows } from './crew-shadows';
 import { PARKED_LEAN, PARKED_STEER, type BicycleView } from './bicycle';
 import { SOFT_DECAY, TORCH_CANDELA, TORCH_NEAR } from './flashlight';
 import { LIGHT_TUNING } from '../../core/light-tuning';
+import { litInEveryPass } from '../world/pass-lights';
 
 const angle = (from: number, to: number) => Math.atan2(Math.sin(to - from), Math.cos(to - from));
 const { clamp, damp, smoothstep } = THREE.MathUtils;
@@ -328,12 +329,14 @@ export function createCrew(scene: THREE.Scene, bicycle?: BicycleView, launch?:TH
   let own: ReturnType<typeof bikeTape> | undefined, slot: number | undefined;
   const passengers=new THREE.Group();passengers.name='Returning crew';
   let seconds=0,hidden:string|undefined;
-  let carriers:ReadonlySet<string>|undefined,fallen:ReadonlySet<string>|undefined;
+  let carriers:ReadonlySet<string>|undefined,fallen:ReadonlySet<string>|undefined,inside:ReadonlySet<string>|undefined;
   let patients:ReadonlyMap<string,DownedPose>|undefined;
   let local:ReturnType<typeof localShoulders>|undefined,localId:string|undefined,localPose:Pose|undefined;
   return {
     hands,
     carry(ids:ReadonlySet<string>){carriers=ids;},
+    /** Hikers in a hide: inside it, not standing on it. */
+    tucked(ids:ReadonlySet<string>){inside=ids;},
     down(ids:ReadonlySet<string>){fallen=ids;},
     aid(targets:ReadonlyMap<string,DownedPose>){patients=targets;},
     local(id:string,pose:Pose){
@@ -350,7 +353,7 @@ export function createCrew(scene: THREE.Scene, bicycle?: BicycleView, launch?:TH
     identify(index?:number){
       if (index!==undefined && !beams.length) for (let i=0;i<3;i++) {
         const beam=new THREE.SpotLight(0xfff0dc,0,45,.32,.88,SOFT_DECAY+TORCH_NEAR);
-        beam.name='Crew flashlight';beam.layers.enable(3);
+        beam.name='Crew flashlight';litInEveryPass(beam);
         scene.add(beam,beam.target);beams.push(beam);
       }
       if (!bicycle || index===slot) return;
@@ -393,7 +396,7 @@ export function createCrew(scene: THREE.Scene, bicycle?: BicycleView, launch?:TH
       for (const [id, pose] of poses) {
         let actor = actors.get(id);
         if (!actor) { actor = hiker(pose.slot ?? Math.max(0,ids.indexOf(id)),scene,hands,bicycle,shadows,ground); actors.set(id, actor); scene.add(actor.root); }
-        const absent=id===hidden||fallen?.has(id);
+        const absent=id===hidden||fallen?.has(id)||inside?.has(id);
         actor.update(pose,dt,eye,id,state,absent,carriers?.has(id),patients?.get(id));
         if(!absent && nextBeam<beams.length)actor.shine(beams[nextBeam++],pose,dt,eye);
       }

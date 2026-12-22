@@ -5,6 +5,11 @@ import { expectedItems, guestAction, near, readPose, reconcileParty, validPoint,
 import { createPebblePocket } from '../sim/player/pebble-pocket';
 import { PEBBLE_CAPACITY } from '../sim/player/pebble';
 import { pebbleSites } from '../sim/world/pebble-sites';
+import { createFlarePocket, type BurningFlare } from '../sim/player/flare-pocket';
+import { FLARE, type Position } from '../sim/player/flare';
+import { flareSites } from '../sim/world/flare-sites';
+import { createHideRooms } from '../sim/player/hide';
+import { HIDE_SITES } from '../sim/world/world-layout';
 import { surveyHeightAt } from '../sim/world/world';
 import type { Point } from '../sim/objectives/guide';
 import { NOISE } from '../sim/noise/noise-scale';
@@ -16,12 +21,13 @@ type Hooks = {
   roster(ids: readonly string[]): void; disconnected(reason: string): void;
   attending?(): number | undefined;
   pebblePicked?(): void;
+  flarePicked?(): void;
   intent?(id: string, attending: number | undefined, request: Input['rescue'], receipt?: Input['receipt']): void;
   incapacitatedAt?(id: string): Pick<Pose,'x'|'y'|'z'> | undefined;
 };
 const distanceLimit: Record<string, number> = {
   stone: NOISE.alarm, footstep: .58, bicycle: .5, bell: NOISE.bell, flashlight: NOISE.torchClick, ladder: NOISE.ladderRung,
-  landing: NOISE.sprintStep, water: .6,
+  landing: NOISE.sprintStep, water: .6, 'siren-wind': NOISE.sirenWind, hide: NOISE.hide, creak: NOISE.creak,
 };
 const STEP_MS = 80, FULL_MS = 450, SILENCE_MS = 2400;
 
@@ -36,6 +42,13 @@ export function createPartyGame(channel: Coop, world: WorldV2, hooks: Hooks) {
   const pocket = createPebblePocket();
   let pocketVersion = -1, airborne: string | undefined;
   const pending = new Map<string, number>();
+  const flarePocket = createFlarePocket();
+  let flareVersion = -1;
+  // A guest's requests the host has not answered yet, and its own throws, shown from the moment they leave the hand.
+  const flaresPending = new Map<string, number>(), thrown = new Map<string, BurningFlare>();
+  // One hiker to a hide; the host's word on who. A guest remembers its own request until the host answers.
+  const rooms = createHideRooms();
+  let roomsVersion = -1, claim: { id: string; at: number } | undefined;
   const finished = () => current?.run.status === 'lost' || current?.run.status === 'won' || world.objectiveState.phase === 'escaped';
   const waiting = () => channel.guest && !finished() && (!current || current.paused || performance.now() - latest > SILENCE_MS);
   const send = (payload: Omit<Input, 'pose'>) => {
@@ -48,8 +61,8 @@ export function createPartyGame(channel: Coop, world: WorldV2, hooks: Hooks) {
     return channel.input({ ...payload, ...aid, pose: active ? pose : { ...pose, torch: false }, wake: current.wake }) !== false;
   };
   // A guest can be far outside the host's registered prompts. Check the actual seeded stone and its ground height.
-  const withinReach = (pose: Pose, id: string) => {
-    const site = pebbleSites().find(p => p.id === id);
+  const withinReach = (pose: Pose, id: string, sites: readonly { id: string; x: number; z: number }[] = pebbleSites()) => {
+    const site = sites.find(p => p.id === id);
     if (!site || !near(pose, site, 2.45)) return false;
     const dy = pose.y + (pose.crouch ? 1.05 : 1.69) - surveyHeightAt(site.x, site.z) - .05;
     return Math.hypot(pose.x - site.x, dy, pose.z - site.z) <= 2.55;
@@ -81,6 +94,68 @@ export function createPartyGame(channel: Coop, world: WorldV2, hooks: Hooks) {
       return true;
     },
   };
+  const handOf = (pose: Pose) => ({ x: pose.x, y: pose.y + (pose.crouch ? .8 : 1.44), z: pose.z });
+  // Where a thrown flare could have landed from a hand: a few metres off, or a long drop from a tower.
+  const couldLand = (pose: Pose, at: Position & { flight: number }) => validPoint(at) && Number.isFinite(at.y) && near(pose, at, 12) &&
+    at.y - pose.y < 5 && pose.y - at.y < 20 && at.flight >= 0 && at.flight <= FLARE.flight;
+  const myFlares = () => flarePocket.held(channel.me).filter(id => !flaresPending.has(id));
+  const flares = {
+    taken: (id: string) => flarePocket.taken(id) || flaresPending.has(id),
+    count: () => flaresPending.size ? myFlares().length : flarePocket.held(channel.me).length,
+    get burning() { return flarePocket.burning; },
+    rings: () => flarePocket.rings(),
+    update: (dt: number) => flarePocket.update(dt),
+    /** Dawn. A guest waits for the host's word. */
+    douse() { if (!channel.guest) flarePocket.douse(); },
+    collect(id: string) {
+      if (!canAct() || flares.taken(id) || flares.count() >= FLARE.carry || !withinReach(hooks.pose(), id, flareSites())) return false;
+      if (channel.guest) {
+        if (!send({ flare: { kind: 'take', id } })) return false;
+        flaresPending.set(id, performance.now()); return true;
+      }
+      if (!flarePocket.take(channel.me, id)) return false;
+      hooks.flarePicked?.(); return true;
+    },
+    /** Strike the next one and throw it from the hand to where it lands. */
+    strike(to: Position & { flight: number }) {
+      const id = myFlares()[0];
+      if (!id || !canAct()) return false;
+      const from = handOf(hooks.pose()), landing = { x: to.x, y: to.y, z: to.z, flight: to.flight };
+      if (!channel.guest) return flarePocket.strike(channel.me, id, from, landing, performance.now());
+      if (!send({ flare: { kind: 'strike', id, ...landing } })) return false;
+      const own = { id, by: channel.me, from, ...landing, age: 0 };
+      flaresPending.set(id, performance.now()); thrown.set(id, own); flarePocket.preview(own);
+      return true;
+    },
+    /** Developer helpers, on the host: flares into the pocket, or one burning on the ground. */
+    give(n: number) { if (!channel.guest) flarePocket.give(channel.me, n); },
+    light(x: number, z: number) { if (!channel.guest) flarePocket.light(channel.me, { x, y: surveyHeightAt(x, z), z }); },
+  };
+  const hides = {
+    who: rooms.who,
+    of: rooms.of,
+    list: rooms.list,
+    enter(id: string) {
+      const who = rooms.who(id);
+      if (who !== undefined && who !== channel.me) return false;
+      if (!channel.guest) return rooms.enter(channel.me, id);
+      if (!send({ hide: { kind: 'enter', id } })) return false;
+      claim = { id, at: performance.now() }; return true;
+    },
+    leave() {
+      claim = undefined;
+      if (channel.guest) send({ hide: { kind: 'leave' } }); else rooms.leave(channel.me);
+    },
+    /** A guest's hide the host gave to someone else, or never granted, or emptied at dawn. */
+    refused(id: string) {
+      if (!channel.guest) return false;
+      const who = rooms.who(id);
+      return who !== channel.me && (who !== undefined || claim?.id !== id || performance.now() - claim.at > SILENCE_MS);
+    },
+    /** Taken: it is empty again (the host's own call). */
+    release(hiker: string) { if (!channel.guest) rooms.leave(hiker); },
+    clear() { if (!channel.guest) rooms.clear(); },
+  };
   const locate = (id: string) => world.interaction.position(id);
   const markSpot = (by: string, p: Point) => { mark = { x: p.x, z: p.z, by }; markUntil = performance.now() + 14_000; };
   const membership = (ids: string[]) => {
@@ -92,7 +167,7 @@ export function createPartyGame(channel: Coop, world: WorldV2, hooks: Hooks) {
     for (const id of others.keys()) if (!ids.includes(id)) { others.delete(id); pulled.delete(id); poseAt.delete(id); }
     if (mark && !ids.includes(mark.by)) mark = undefined;
     if (!channel.guest) {
-      for (const id of departing) pocket.leave(id);
+      for (const id of departing) { pocket.leave(id); flarePocket.leave(id); rooms.leave(id); }
       world.objectives.setState(reconcileParty(world.objectiveState, ids)); dirty = true;
     }
     if (departing.length) hooks.note(returned ? 'A hiker left · gear returned to the cabin chest' : 'A hiker left');
@@ -104,7 +179,7 @@ export function createPartyGame(channel: Coop, world: WorldV2, hooks: Hooks) {
     closed(reason) {
       if (!channel.guest) membership([channel.me]);
       others.clear(); pulled.clear(); poseAt.clear(); sentDoors.clear();
-      pending.clear(); airborne = undefined;
+      pending.clear(); airborne = undefined; flaresPending.clear(); thrown.clear(); claim = undefined;
       active = false; last = full = -Infinity; mark = pressed = undefined; events = []; sounds = [];
       // The winner's card belongs to each tab. A host starting a new game should not
       // cover it with a disconnected lobby or stop a guest's last-dawn fade.
@@ -119,6 +194,7 @@ export function createPartyGame(channel: Coop, world: WorldV2, hooks: Hooks) {
       pose.slot = channel.slotOf?.(id);
       const down=hooks.incapacitatedAt?.(id);
       if (down) {
+        rooms.leave(id);
         // The guest can still signal for help. Mark their current position
         // after a throw or carry, never their last controllable pose.
         const peer=others.get(id);
@@ -141,8 +217,26 @@ export function createPartyGame(channel: Coop, world: WorldV2, hooks: Hooks) {
         hooks.intent?.(id,undefined,undefined);return;
       }
       hooks.intent?.(id, data.attending||undefined, data.rescue, data.attending?receipt:undefined);
+      const hide = data.hide;
+      if (hide?.kind === 'leave') rooms.leave(id);
+      else if (hide?.kind === 'enter' && !pose.bike) {
+        // From the way in, on foot. A guest the host refuses finds out from the snapshots.
+        const site = HIDE_SITES.find(h => h.id === hide.id);
+        if (site && near(pose, site.enter, 2.8)) rooms.enter(id, site.id);
+      }
       // The stone is already in flight if the thrower starts helping someone before it lands.
       if ((data.rescue || data.attending) && data.pebble?.kind !== 'impact') return;
+      if (data.flare) {
+        const request = data.flare;
+        if (typeof request.id !== 'string' || data.wake !== wake || pose.bike) return;
+        if (request.kind === 'take' && withinReach(pose, request.id, flareSites())) flarePocket.take(id, request.id);
+        if (request.kind === 'strike' && couldLand(pose, request) && flarePocket.strike(id, request.id, handOf(pose), request, performance.now())) {
+          // The host makes the strike's noise itself: a guest cannot light one quietly.
+          const sound = { source: 'flare', x: pose.x, z: pose.z, loudness: NOISE.flare, hiker: id };
+          hooks.heard(sound); hooks.remoteSound(sound); if (sounds.length < 24) sounds.push(sound);
+        }
+        return;
+      }
       if (data.pebble) {
         const request = data.pebble;
         if (typeof request.id !== 'string' || data.wake !== wake) return;
@@ -195,8 +289,9 @@ export function createPartyGame(channel: Coop, world: WorldV2, hooks: Hooks) {
       const joining = !current;
       if (joining && !Array.isArray(frame.objectives?.packs?.[channel.me])) return;
       const previous = current?.run;
-      if (frame.wake !== current?.wake) { pending.clear(); airborne = undefined; }
+      if (frame.wake !== current?.wake) { pending.clear(); airborne = undefined; flaresPending.clear(); thrown.clear(); }
       latest = performance.now(); current = frame; others.clear();
+      if (frame.hides) rooms.restore(frame.hides);
       if (frame.pebbles) {
         const before = pocket.held(channel.me);
         pocket.restore(frame.pebbles);
@@ -206,6 +301,16 @@ export function createPartyGame(channel: Coop, world: WorldV2, hooks: Hooks) {
           else if (latest - at > SILENCE_MS) pending.delete(id);
         }
         if (!joining && held.some(id => !before.includes(id))) hooks.pebblePicked?.();
+      }
+      if (frame.flares) {
+        const before = flarePocket.held(channel.me);
+        flarePocket.restore(frame.flares);
+        const held = flarePocket.held(channel.me);
+        for (const [id, at] of flaresPending) {
+          if ((before.includes(id) ? !held.includes(id) : flarePocket.taken(id)) || latest - at > SILENCE_MS) { flaresPending.delete(id); thrown.delete(id); }
+          else { const own = thrown.get(id); if (own && own.age < FLARE.burn) flarePocket.preview(own); }
+        }
+        if (!joining && held.some(id => !before.includes(id))) hooks.flarePicked?.();
       }
       for (const member of frame.members) {
         if (!Array.isArray(member)) continue;
@@ -267,12 +372,15 @@ export function createPartyGame(channel: Coop, world: WorldV2, hooks: Hooks) {
     if (events.length) snapshot.events = events;
     if (sounds.length) snapshot.sounds = sounds;
     if (all) snapshot.objectives = world.objectiveState;
-    if (host.wake !== wake) pocket.clearFlights();
+    if (host.wake !== wake) { pocket.clearFlights(); flarePocket.douse(); rooms.clear(); }
     if (all || pocket.version !== pocketVersion) snapshot.pebbles = pocket.snapshot();
+    // What is burning travels with its age, so a hiker joining sees it as far gone as it is.
+    if (all || flarePocket.version !== flareVersion) snapshot.flares = flarePocket.snapshot();
+    if (all || rooms.version !== roomsVersion) snapshot.hides = rooms.snapshot();
     // The settled skeleton travels on changes and periodic full frames only.
     if (!all && snapshot.rescue?.version === rescueVersion) delete snapshot.rescue;
     if (channel.world(snapshot) === false) { sounds = sounds.filter(n => n.source === 'stone'); dirty = true; return; }
-    sounds = []; pocketVersion = pocket.version;
+    sounds = []; pocketVersion = pocket.version; flareVersion = flarePocket.version; roomsVersion = rooms.version;
     events = []; wake = host.wake; published=host.elapsed; rescueVersion = host.rescue?.version ?? -1;
     if (all) { dirty = false; full = now; }
   }
@@ -285,7 +393,7 @@ export function createPartyGame(channel: Coop, world: WorldV2, hooks: Hooks) {
   };
   globalThis.document?.addEventListener?.('visibilitychange', hide);
   return {
-    others, pebbles,
+    others, pebbles, flares, hides,
     get mark() { return mark; },
     get snapshot() { return current; },
     get waiting() { return waiting(); },

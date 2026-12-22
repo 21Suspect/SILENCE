@@ -6,11 +6,13 @@ import type { GpuWarmup } from '../gpu/gpu-warmup';
 
 // These buildings carry one square, baked WebP set each. A full-size set is 128 MiB
 // with mipmaps. Do not downsample posters, decals, authored library maps or pickups.
-const atlasProps = new Set(['pumphouse', 'chapel', 'lookout', 'logstack', 'tunnel', 'watertower', 'ruin', 'tunnelrock',
-  'hut', 'mast', 'camp', 'mine', 'well', 'shrine', 'busstop', 'graves', 'gate', 'minerock']);
+// None is left since every building went over to the shared, tiled library (2026-12-22); a new prop with its own large bake goes in here.
+const atlasProps = new Set<string>([]);
 const PREVIEW = 1024;
 type Preview = { url: string; source: string };
 const previews: Record<string, Preview> = previewCatalog;
+/** Which props stream and where their previews are. A test hands in its own, because no shipped prop has a large bake to stand for them. */
+type Catalog = { props: ReadonlySet<string>; previews: Record<string, Preview> };
 type Spans = Record<string, [number, number]>;
 type Decode = (name: string, signal: AbortSignal) => Promise<ImageBitmap>;
 export type AtlasBinding = { material: THREE.MeshStandardMaterial; slot: Slot; preview: THREE.Texture; full?: THREE.Texture };
@@ -18,7 +20,7 @@ const slots = ['map','normalMap','metalnessMap','roughnessMap','aoMap'] as const
 type Slot = typeof slots[number];
 export type AtlasApp = { gpuWarmup: GpuWarmup; limitLod: (t: THREE.Texture, level: number) => void };
 
-export const canStreamAtlas = (asset: string) => atlasProps.has(asset);
+export const canStreamAtlas = (asset: string, props: ReadonlySet<string> = atlasProps) => props.has(asset);
 export const atlasDistance = (d: number, alreadyNear: boolean) => d < (alreadyNear ? 160 : 107);
 
 function release(textures: Iterable<THREE.Texture>) {
@@ -129,8 +131,9 @@ function originalPictures(url: string, integrity: string, spans: Spans) {
 
 /** Unpacked models and stale previews keep the previous browser-side resizing
  * path. A missing preview must not remove a building or its material patches. */
-export async function loadDistantProp(url: string, name: string, app: AtlasApp, register: (stream: AtlasStream) => void) {
-  const entry = perfOn('atlasDelivery') && canStreamAtlas(name) ? previews[name] : undefined;
+export async function loadDistantProp(url: string, name: string, app: AtlasApp, register: (stream: AtlasStream) => void,
+  catalog: Catalog = { props: atlasProps, previews }) {
+  const entry = perfOn('atlasDelivery') && canStreamAtlas(name, catalog.props) ? catalog.previews[name] : undefined;
   let resizing = false;
   const loader = new GLTFLoader();
   loader.register(parser => {

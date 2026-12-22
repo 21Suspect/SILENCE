@@ -545,3 +545,40 @@ test('the visible eight-legged rig sustains fast bursts with fixed planted conta
     encounters.dispose();
   }
 });
+
+test('a burning flare keeps the body out: it comes to the edge and circles, and backs off one lit under it', async () => {
+  const s = await stage({ round: () => [] }), rings = [{ x: 0, z: 0, r: 7 }];
+  const out = () => Math.hypot(s.creature().x, s.creature().z);
+  let nearest = Infinity, grabbed = false, status, swept = 0, bearing;
+  // Loud steps from the player standing in the light, for a minute and a half: unseen travel, arrival and the walk up.
+  for (let i = 0; i < 30 * 90; i++) {
+    if (i % 90 === 0) s.encounters.hear({ loudness: 4, source: 'footstep', hiker: 'local', x: 0, z: 0 });
+    s.lookAway(); status = s.frame({ hours: 23, rings });
+    nearest = Math.min(nearest, out()); grabbed ||= s.encounters.takeStrike();
+    if (status.presence === 'body' && out() < 12) {
+      const b = Math.atan2(s.creature().x, s.creature().z);
+      if (bearing !== undefined) swept += Math.abs(Math.atan2(Math.sin(b - bearing), Math.cos(b - bearing)));
+      bearing = b;
+    }
+  }
+  assert.equal(status.presence, 'body');
+  assert.ok(nearest >= 7, `it came ${nearest.toFixed(2)} m from the flame`);
+  assert.ok(out() < 16, `it waits at the light (${out().toFixed(1)} m)`);
+  assert.equal(grabbed, false);
+  assert.ok(swept > 3, `and goes round it (${swept.toFixed(1)} rad)`);
+  // Out, it comes on. The player slips away, so it stands where the noise was; then another is lit there.
+  s.player.set(0, 0, 60);
+  for (let i = 0; i < 30 * 20 && out() > 3; i++) {
+    if (i % 90 === 0) s.encounters.hear({ loudness: 4, source: 'stone', x: 0, z: 0 });
+    s.lookAway(); s.frame({ hours: 23 });
+  }
+  assert.ok(out() <= 4, `the way is open again (${out().toFixed(1)} m)`);
+  let last = out();
+  for (let i = 0; i < 30 * 8; i++) {
+    s.lookAt(); s.frame({ hours: 23, rings });
+    if (out() < 7) assert.ok(out() >= last - .25, `it went further in (${out().toFixed(2)} m after ${last.toFixed(2)})`);
+    last = out();
+  }
+  assert.ok(out() >= 7, `backed out (${out().toFixed(1)} m)`);
+  s.encounters.dispose();
+});

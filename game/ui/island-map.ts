@@ -2,10 +2,14 @@ import { idsKey, ringedPlaceIds } from '../sim/world/map-shapes';
 import { placeOf } from '../sim/world/places';
 import type { RoutePicker } from './routes';
 import { createMapJournal, type MapFrame } from './map-journal';
-import { loadMapData, renderMap, runSliced, paintPencil, paintHere, type MapSheet } from './map-art';
+import { loadMapData, renderMap, runSliced, paintPencil, paintHere, paintSeen, paintPin, type MapSheet } from './map-art';
+import { createPressTracker, placePin, PIN_REACH, PIN_TOUCH_REACH, type Pin } from './map-pin';
+import { MAP_BOUNDS } from '../sim/world/map-shapes';
 
 const coats = ['#b4721c', '#205f76', '#913925', '#475423'];
 const ASPECT = 1.12;
+/** The keyboard's own crosshair moves with the arrows, north being up the sheet (-z). */
+const ARROWS: Record<string, readonly [number, number]> = { ArrowLeft: [-1, 0], ArrowRight: [1, 0], ArrowUp: [0, -1], ArrowDown: [0, 1] };
 
 /** Keep the entire coast visible, with the notes beside it on landscape displays
  * and underneath on a phone. Only the notes and the key can scroll. */
@@ -33,6 +37,9 @@ export function createIslandMap(container: HTMLElement, o: IslandMapOptions) {
   let data: MapFrame | undefined, drawnKey = '', started = false;
   let magnified = false, shiftX = 0, shiftY = 0;
   let pan: { id: number; x: number; y: number; ox: number; oy: number } | undefined;
+  // The player's own pin, this browser's only (the compass strip points to it), and the keyboard's crosshair once an arrow is used.
+  let pin: Pin | undefined, cursor: Pin | undefined;
+  const press = createPressTracker();
   const zoomBy = () => frame.clientWidth < 540 ? 2.8 : 2;
   function panTo(x: number, y: number) {
     const z = magnified ? zoomBy() : 1;
@@ -45,7 +52,7 @@ export function createIslandMap(container: HTMLElement, o: IslandMapOptions) {
     magnified = on; pan = undefined;
     zoom.textContent = on ? '−  Full island' : '+  Zoom to me';
     zoom.title = on ? 'View the full island' : 'Zoom to my position'; zoom.setAttribute('aria-label', zoom.title);
-    view.style.cursor = on ? 'grab' : 'zoom-in';
+    view.style.cursor = on ? 'grab' : 'crosshair';
     if (!on || !sheet || !data) return panTo(0, 0);
     const [px, py] = sheet.proj.toCanvas(data.x, data.z), rect = frame.getBoundingClientRect();
     const x = point ? (point.clientX - rect.left) / rect.width : px / view.width;
@@ -79,14 +86,14 @@ export function createIslandMap(container: HTMLElement, o: IslandMapOptions) {
    * invalidate the print, and a new hint doesn't require a new chart. */
   function paint() {
     if (!data) return;
-    const { x, z, yaw, items, searched: checked = [], crew: friends, mark: ping, dropped } = data;
+    const { x, z, yaw, items, searched: checked = [], crew: friends, mark: ping, dropped, seen = [] } = data;
     const ringIds = ringedPlaceIds(items);
-    journal.update(data, !!ringIds.size);
+    journal.update(data, !!ringIds.size, !!pin);
     if (!sheet) return;
     const [px, py] = sheet.proj.toCanvas(x, z);
     const positions = (points: readonly {x:number; z:number}[]) => points.map(p => Math.round(p.x) + '/' + Math.round(p.z));
     const key = [Math.round(px), Math.round(py), Math.round(yaw * 32), idsKey(ringIds), checked.join('|'),
-      positions(friends), friends.map(f => (f.slot ?? 1) + (f.down ? '+' : '-')), ping?.x, ping?.z, positions(dropped)].join(';');
+      positions(friends), friends.map(f => (f.slot ?? 1) + (f.down ? '+' : '-')), ping?.x, ping?.z, positions(dropped), positions(seen), pin?.x, pin?.z, cursor?.x, cursor?.z].join(';');
     if (key === drawnKey) return;
     drawnKey = key;
     const g = view.getContext('2d')!;
@@ -103,6 +110,7 @@ export function createIslandMap(container: HTMLElement, o: IslandMapOptions) {
       g.strokeStyle = '#215244'; g.lineWidth = 2.2 * k; g.stroke();
     }
     g.restore();
+    paintSeen(g, sheet, seen);
     g.save();
     for (const p of friends) {
       const [x, y] = proj.toCanvas(p.x, p.z);
@@ -121,6 +129,13 @@ export function createIslandMap(container: HTMLElement, o: IslandMapOptions) {
       g.fillRect(-6 * k, -6 * k, 12 * k, 12 * k); g.strokeRect(-6 * k, -6 * k, 12 * k, 12 * k);
       g.restore();
     }
+    if (pin) paintPin(g, sheet, pin);
+    if (cursor) {
+      const [x, y] = proj.toCanvas(cursor.x, cursor.z);
+      g.strokeStyle = '#215244'; g.lineWidth = 1.6 * k; g.beginPath();
+      for (const [ax, ay] of Object.values(ARROWS)) { g.moveTo(x + ax * 5 * k, y + ay * 5 * k); g.lineTo(x + ax * 14 * k, y + ay * 14 * k); }
+      g.stroke();
+    }
     paintHere(g, sheet, data, yaw);
     // Draw the first-aid symbol last so the hiker's own distress mark or a
     // teammate standing over their jacket can't conceal the rescue.
@@ -133,17 +148,55 @@ export function createIslandMap(container: HTMLElement, o: IslandMapOptions) {
     g.restore();
   }
 
+  /** Where a point of the island is on the screen now, after the sheet's pan and zoom. */
+  function onScreen(at: Pin) {
+    const rect = view.getBoundingClientRect(), [x, y] = sheet!.proj.toCanvas(at.x, at.z);
+    return { x: rect.left + x * rect.width / view.width, y: rect.top + y * rect.height / view.height };
+  }
+  /** A click or a tap on the sheet (never a drag): drop the pin there, or lift it if that is where it is. */
+  function pinAt(clientX: number, clientY: number, reach: number) {
+    const rect = view.getBoundingClientRect();
+    if (!sheet || !data || !rect.width) return;
+    const [x, z] = sheet.proj.toWorld((clientX - rect.left) * view.width / rect.width, (clientY - rect.top) * view.height / rect.height);
+    const drawn = pin && onScreen(pin);
+    pin = placePin(pin, { x, z }, drawn && Math.hypot(drawn.x - clientX, drawn.y - clientY), reach);
+    cursor = undefined; paint();
+  }
+  /** The same without a pointer: arrows move a crosshair (from the pin, or from where you stand), Enter drops or lifts. */
+  function nudge(dx: number, dz: number) {
+    if (!sheet || !data) return;
+    const from = cursor ?? pin ?? data, stride = magnified ? 20 : 40, b = MAP_BOUNDS;
+    cursor = { x: Math.max(b.x0, Math.min(b.x1, from.x + dx * stride)), z: Math.max(b.z0, Math.min(b.z1, from.z + dz * stride)) };
+    if (magnified) {
+      const [x, y] = sheet.proj.toCanvas(cursor.x, cursor.z);
+      panTo(frame.clientWidth * (.5 - zoomBy() * x / view.width), frame.clientHeight * (.5 - zoomBy() * y / view.height));
+    }
+    paint();
+  }
+  function pinAtCursor() {
+    if (!sheet || !data) return;
+    const at = cursor ??= { x: data.x, z: data.z }, to = onScreen(at), drawn = pin && onScreen(pin);
+    pin = placePin(pin, at, drawn && Math.hypot(drawn.x - to.x, drawn.y - to.y));
+    paint();
+  }
+
   const api = {
     get isOpen() { return open; },
+    /** Where the player pinned, in world metres: kept until it is clicked again. */
+    get pin() { return pin; },
     shortcut(code: string) {
       if (!open) return false;
+      const arrow = ARROWS[code];
+      if (arrow) { nudge(...arrow); return true; }
+      // A focused button keeps Enter for itself.
+      if (code === 'Enter' || code === 'NumpadEnter') { if (container.ownerDocument?.activeElement?.tagName === 'BUTTON') return false; pinAtCursor(); return true; }
       if (code === 'Equal' || code === 'NumpadAdd') { zoomAt(true); return true; }
       if (code === 'Minus' || code === 'NumpadSubtract') { zoomAt(false); return true; }
       return tabs.key(code);
     },
     open() {
       if (open || disposed) return;
-      tabs.refresh(); ensure(); zoomAt(false); paint();
+      cursor = undefined; tabs.refresh(); ensure(); zoomAt(false); paint();
       journal.pages.scrollTop = 0;
       close.title = 'Close map (' + o.mapKey() + ' or Esc)';
       open = true; root.inert = false; root.classList.add('open'); root.setAttribute('aria-hidden', 'false'); o.onOpenChange?.(true);
@@ -167,17 +220,20 @@ export function createIslandMap(container: HTMLElement, o: IslandMapOptions) {
   };
   function resized() { if (open) { ensure(); zoomAt(magnified); } }
   window.addEventListener('resize', resized);
-  frame.addEventListener('click', e => { if (!magnified) zoomAt(true, e); });
   frame.addEventListener('pointerdown', e => {
+    if (e.button === 0) press.down(e.pointerId, e.clientX, e.clientY, e.isPrimary);
     if (!magnified || !e.isPrimary) return;
     frame.setPointerCapture(e.pointerId);
     pan = { id: e.pointerId, x: e.clientX, y: e.clientY, ox: shiftX, oy: shiftY };
     view.style.cursor = 'grabbing';
   });
+  frame.addEventListener('pointerup', e => { if (press.up(e.pointerId, e.clientX, e.clientY)) pinAt(e.clientX, e.clientY, e.pointerType === 'touch' ? PIN_TOUCH_REACH : PIN_REACH); });
+  frame.addEventListener('pointercancel', () => press.cancel());
   frame.addEventListener('pointermove', e => {
+    press.move(e.pointerId, e.clientX, e.clientY);
     if (pan && e.pointerId === pan.id) panTo(pan.ox + e.clientX - pan.x, pan.oy + e.clientY - pan.y);
   });
-  frame.addEventListener('lostpointercapture', () => { pan = undefined; view.style.cursor = magnified ? 'grab' : 'zoom-in'; });
+  frame.addEventListener('lostpointercapture', () => { pan = undefined; view.style.cursor = magnified ? 'grab' : 'crosshair'; });
   frame.addEventListener('wheel', e => {
     e.preventDefault();
     if (e.deltaY && (e.deltaY < 0) !== magnified) zoomAt(!magnified, e);

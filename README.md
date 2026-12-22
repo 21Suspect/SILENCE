@@ -20,9 +20,9 @@ Select **Play solo** or start a room. You wake at **13:00** with a pack by the b
 | **2 · Mine** | A belt for the pump house and a valve wheel for the mine gate. The gallery must drain before the gate will open. |
 | **3 · Helicopter** | Three fuses and fuel for the radio relay, plus bulbs, cable and fuel for the pad lights. Rescue comes at 06:00. The last pickup is at dawn on day five. |
 
-Red tool cases hold boat and mine parts. An empty case can hold a packing slip from a crew that worked at several sites. The map keeps the latest useful clue for your plan. The bell is tied to the starter cord. For a quiet release, crouch with **Ctrl** and stay crouched while holding **E**.
+Red tool cases hold boat and mine parts. An empty case can hold a packing slip from a crew that worked at several sites. The map keeps the latest useful clue for your plan. The bell is tied to the starter cord. For a quiet release, crouch with **C** and stay crouched while holding **E**.
 
-The red cross and arrow show where you are and which way you face. A check marks a case the crew has searched. A pencil circle means you found gear and left it behind. For loose gear, look directly at the pickup prompt for a moment to note the place on your map. Squares mark dropped gear. Friends appear as dots in their jacket colours and a blue diamond marks the last crew signal.
+The red cross and arrow show where you are and which way you face. A check marks a case the crew has searched. A pencil circle means you found gear and left it behind. For loose gear, look directly at the pickup prompt for a moment to note the place on your map. Squares mark dropped gear. Finger posts at the trail junctions name the places ahead and how far they are on foot. Friends appear as dots in their jacket colours and a blue diamond marks the last crew signal.
 
 Your left hand carries gear, your right holds the flashlight. Look down to check what’s in hand. A can needs a free hand and slows you to a walk. Strap it to a bicycle, or stash things at the cabin chest, relay crate or pad crate. Your flashlight moves to your hood while you steer. If the tanks run low after a missed flight, look for replacement fuel where you found the cans.
 
@@ -36,6 +36,9 @@ Listen for rustling brush, claws, clicks and a sudden intake of breath. A short 
 
 - When it’s close, **stop moving**. Standing still is silent. Crouched footsteps carry about two metres.
 - Look for pale, white-veined pebbles by the cabin steps, on trails, along road edges and on the beach. Look down and press **E** to pocket one. You can carry three. Aim away from your escape line and press **R** to draw the Listener toward the impact.
+- **Hide where its legs can't follow**: a hollow oak, an upturned boat, a steel locker, a root cellar or a road drain. Hold **E** to get in, crouched if it's near. From inside you can look around slowly. A quick turn creaks: the first creak brings it over to listen, the second gives you two and a half seconds to get out. It starts to check hides you use too often.
+- Strike a road flare with **G**. It burns for 28 seconds and the Listener stays seven metres clear of it. There are five on the island and you can carry two.
+- Three places can help once a day. Toll the **chapel bell** or wind the **water tower's siren** to pull it to the noise. From the **lookout**, the fire finder marks nearby cases on your map.
 - Keep the flashlight on its face. When it recoils, back away. It recovers sooner with repeated exposure. A steady beam during the final warning can buy you time.
 - On your own, a catch costs the rest of the day. You wake by the bed with your gear. You can also bar the cabin and try to sleep through a quiet night. The sixth dawn ends the run.
 
@@ -44,21 +47,23 @@ Listen for rustling brush, claws, clicks and a sudden intake of breath. A short 
 | Default | Action |
 | --- | --- |
 | W A S D · mouse | Move and look. Drag to look if the browser blocks mouse capture. |
-| Shift · Ctrl · Space | Sprint, crouch, jump or let go of a ladder. Use W and S to climb. |
+| Shift · C · Space | Sprint (forwards), crouch (Control works too; it can be a toggle), jump or let go of a ladder. Use W and S to climb. |
 | W S A D on the bike | Pedal, brake, steer. Hold S once you have stopped to back up slowly, for getting off a trunk or out of a corner. The bars steer the way they do in a car in reverse. |
 | E | Use the prompt, operate doors, mount or dismount. Hold for repairs and release between actions. |
 | Left click | Pick up an item under the cursor or toggle the flashlight when looking away. |
-| R · Z | Toss a pebble, ring the bike bell. |
+| R · G · Z | Toss a pebble, strike a flare, ring the bike bell. |
 | Tab · 1 / 2 / 3 | Open the map. Choose a route on the map or notice board. |
-| + / − · scroll | Zoom in on your location or return to the whole island. You can also click the map, then drag. |
+| + / − · scroll | Zoom in on your location or return to the whole island. Click the map to pin a spot. The compass strip then points to it. |
 | I · Q | Open the pack or drop the held item. Click a slot to equip or stow. Drag to move things between slots or out to the left to drop. |
 | Q · hold E near a fallen friend | Lift or set them down with Q. Hold E for three seconds to use one first-aid kit. |
 | T | Mark a spot ahead for your crew. Look down to mark a closer point. |
 | O · P | Toggle objective hints or the performance overlay. |
-| Esc · F | Menu or fullscreen. Settings include motion reduction, controls (the map, pack and objective keys can be rebound too), sound, render resolution and frame cap. |
+| Esc · F | Menu or fullscreen. Settings include motion reduction, controls (the map, pack and objective keys can be rebound too), sound, picture quality, render resolution and frame cap. |
 | F2 or backtick | Developer controls for the clock, movement and encounters. |
 
 The map and backpack leave the clock running.
+
+Picture quality is **Automatic** by default. The game picks Low, Medium or High for your GPU, times a few frames while it loads, and goes down one level if the GPU keeps falling behind. It goes back up only at the next start, or when you open the menu after a long smooth stretch. It never picks Ultra and never changes the resolution: if Low cannot keep up, the menu says so, and a lower **Resolution** helps. Changing any picture row switches to Custom.
 
 New games follow the display refresh rate by default. Previous frame limits stay saved. To remove an old cap, open **Esc → Graphics Settings → Frame rate limit → Off**. On Apple Metal the graphics presets use FXAA. You can select 2× or 4× MSAA under Anti-aliasing for smoother edges at a higher GPU cost.
 

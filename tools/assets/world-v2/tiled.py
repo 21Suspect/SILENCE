@@ -86,6 +86,15 @@ TILED.update(
     olive=dict(lib="sheet", tint=(.62, .7, .42), grey=.7, metal=.1, rough=.7, moss=.15, grime=.6, vary=.1, normal=.8),
     red=dict(lib="sheet", tint=(1.25, .32, .24), grey=.75, metal=.1, rough=.65, moss=.05, grime=.55, vary=.08, normal=.8),
 )
+# Painted boards, cliff, and whatever else a family of props needs: each family keeps its recipes in recipes_<family>.py (a dict
+# RECIPES, same fields as above), so two people adding materials never edit the same lines.
+TILED.update(
+    painted_white=dict(lib="painted", tint=(1.0, 1.0, 1.0), moss=.3, grime=1.0, vary=.08, normal=1.0),
+    cliff=dict(lib="cliff", tint=(1.15, 1.15, 1.12), moss=.8, grime=.35, vary=.1, normal=.85),
+)
+for _file in sorted(os.listdir(os.path.dirname(os.path.abspath(__file__)))):
+    if _file.startswith("recipes_") and _file.endswith(".py"):
+        TILED.update(__import__(_file[:-3]).RECIPES)
 AO_DISTANCE = .5
 INDOOR_AMBIENT = .16         # share of the sky's light left where no sky is seen (a closed room)
 
@@ -131,7 +140,8 @@ def tile_uvs(obj, model):
                 c = c @ np.array(((math.cos(a), -math.sin(a)), (math.sin(a), math.cos(a)))).T
                 part[:] = c * .5 * .97 + .25 + np.array((q % 2, q // 2)) * .5
             else:
-                part[:] = part * k / library.LIBRARY[r["lib"]]["metres"]
+                # A recipe may lay its scan at its own repeat (`metres`): a finer one where the entry's is too coarse up close.
+                part[:] = part * k / (r.get("metres") or library.metres(r["lib"]))
                 if r.get("shift"):
                     part += (rng.random() * 7, rng.random() * 7)
         uvs.append(uv)
@@ -142,8 +152,12 @@ def tile_uvs(obj, model):
     tile.data.foreach_set("uv", uv[loops].ravel())
 
 
-def mask_material(name):
-    """What the macro bake sees: emission R moss, G grime, B tone variation (AO is baked on its own)."""
+def mask_material(name, indoor=INDOOR_AMBIENT, crevice_dirt=0.):
+    """What the macro bake sees: emission R moss, G grime, B tone variation (AO is baked on its own). `indoor` is the share
+    of the sky's light left where no sky is seen (model.indoor: a chapel with six open windows is not a closed room).
+    `crevice_dirt` is how much the tight occlusion adds to the grime. Grime darkens the colour, and shade belongs in the
+    macro's occlusion channel (docs/lighting.md), so it is 0 (it was .45, which props built before 2026-12-22 still carry): only
+    dirt with a cause is left, streaks and splash."""
     r = TILED.get(name, dict(moss=0, grime=.3, vary=0))
     mat = bpy.data.materials.new(name)
     mat.use_nodes = True
@@ -175,7 +189,7 @@ def mask_material(name):
     upright = g.math("SUBTRACT", 1.0, g.ramp(g.math("ABSOLUTE", nz), .35, .85))
     streak = g.math("MULTIPLY", g.ramp(g.noise(g.stretch(pos, 7, 7, .3), 1.0, 3, .55), .5, .78), upright)
     splash = g.ramp(z, .6, .04)
-    grime = g.math("ADD", g.math("MULTIPLY", g.math("ADD", g.math("MULTIPLY", streak, .5), g.math("MULTIPLY", splash, .85)), weather), g.math("MULTIPLY", crevice, .45))
+    grime = g.math("ADD", g.math("MULTIPLY", g.math("ADD", g.math("MULTIPLY", streak, .5), g.math("MULTIPLY", splash, .85)), weather), g.math("MULTIPLY", crevice, crevice_dirt))
     grime = g.math("MULTIPLY", g.math("MINIMUM", grime, 1.0), r["grime"])
     vary = g.math("ADD", .5, g.math("MULTIPLY", g.math("SUBTRACT", seed_r.outputs[0], .5), .8))
     vary = g.math("ADD", vary, g.math("MULTIPLY", g.math("SUBTRACT", g.noise(pos, .45, 2, .5), .5), .7), clamp=True)
@@ -185,7 +199,7 @@ def mask_material(name):
     g.link(vary, combine.inputs[2])
     # Second pass (`pass` = 1): how much sky reaches the part. The game's ambient light comes from the whole sky, walls or
     # not, so a room would be lit like the porch; this scales it down indoors to what comes in by the door and windows.
-    sky = g.mixf(g.ramp(open_sky, .03, .42), INDOOR_AMBIENT, 1.0)
+    sky = g.mixf(g.ramp(open_sky, .03, .42), indoor, 1.0)
     pass_ = g.node("ShaderNodeValue", name="pass")
     pass_.outputs[0].default_value = 0.0
     chosen = g.mix(pass_.outputs[0], combine.outputs[0], _grey(g, sky))
@@ -267,6 +281,9 @@ def export_material(model, name):
         mat["grey"] = r["grey"]
     if r.get("shift"):
         mat["shift"] = 1
+    # A family's own switches for the game's material (recipes_*.py).
+    for key, value in r.get("extras", {}).items():
+        mat[key] = value
     return mat
 
 
@@ -435,9 +452,14 @@ def build(model, shots=None, samples=24):
     panes = model.parts.pop("glass", None)
     import support
     support.report(support.audit(model), log)
-    obj, _ = kit.assemble(model, mask_material)
+    indoor = getattr(model, "indoor", INDOOR_AMBIENT)
+    crevice_dirt = getattr(model, "crevice_dirt", getattr(model, "crevice_grime", 0.))
+    obj, _ = kit.assemble(model, lambda n: mask_material(n, indoor, crevice_dirt))
     kit.atlas_uv(obj, model)
     macro = bake_macro(obj, model.tex, samples)
+    # A model that knows better than the bake in places (a mine's dark inside, rust below a fitting) edits the map here.
+    if getattr(model, "finish_macro", None):
+        macro = model.finish_macro(obj, macro)
     log(model.name, "macro baked")
     # At the atlas's own size: its islands are packed 3 texels apart, so a coarser map (or a wider blur) bleeds the light of
     # one surface into the next, and a log end outside glowed with the room's light.
@@ -450,6 +472,16 @@ def build(model, shots=None, samples=24):
     obj.data.uv_layers.active = obj.data.uv_layers["tile"]
     if "seed" in obj.data.color_attributes:
         obj.data.color_attributes.remove(obj.data.color_attributes["seed"])
+    # A machine painted in several colours from one material (the helicopter's livery, parts_small.Livery): the colours travel
+    # as COLOR_0, which three.js multiplies into the library colour by itself, so it stays one draw call.
+    paint = getattr(model, "paint", None)
+    if paint is not None:
+        rgba = np.ones((len(obj.data.vertices), 4), np.float32)
+        rgba[:, :3] = paint()
+        layer = obj.data.color_attributes.new("Col", "FLOAT_COLOR", "POINT")
+        layer.data.foreach_set("color", rgba.ravel())
+        obj.data.color_attributes.active_color = layer
+        obj.data.color_attributes.render_color_index = 0
     extra = [kit.glass_object(model.name, panes)] if panes else []
     bpy.ops.object.select_all(action="DESELECT")
     obj.select_set(True)
@@ -459,7 +491,8 @@ def build(model, shots=None, samples=24):
     path = os.path.join(kit.OUT, model.name + ".glb")
     bpy.ops.export_scene.gltf(filepath=path, export_format="GLB", use_selection=True, export_apply=False, export_animations=False,
                               export_yup=True, export_normals=True, export_texcoords=True, export_materials="EXPORT",
-                              export_image_format="WEBP", export_image_quality=88, export_extras=True, export_vertex_color="NONE")
+                              export_image_format="WEBP", export_image_quality=88, export_extras=True,
+                              export_vertex_color="ACTIVE" if paint is not None else "NONE")
     tagged = attach_macro(path, macro, model.name)
     if lit is not None:
         attach_lamp(path, lit, model.name)

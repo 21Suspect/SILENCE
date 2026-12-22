@@ -5,7 +5,8 @@
  * A place covers its clearing and a margin round it (`radius`): far enough that standing where a part lies counts as being there,
  * near enough that two places never claim the same ground (the nearest wins).
  */
-import { POI_PLACEMENTS, type PoiPlacement } from './world-layout';
+import { POI_PLACEMENTS, SCATTER_PLACEMENTS, type PoiPlacement } from './world-layout';
+import { WAYSIDE_NAMES } from './wayside-sites';
 import { SKIFF } from './field-sites';
 
 export type Place = {
@@ -60,14 +61,14 @@ function reach(p: PoiPlacement) {
 export function buildPlaces(placements: readonly PoiPlacement[]): Place[] {
   const out: Place[] = [];
   for (const p of placements) {
-    const n = NAMES[p.id];
+    const n: { name: string; key?: boolean } | undefined = NAMES[p.id] ?? (WAYSIDE_NAMES[p.asset] ? { name: WAYSIDE_NAMES[p.asset] } : undefined);
     if (!n) continue;
     out.push({ id: p.id, name: n.name, title: title(n.name), x: p.x, z: p.z, radius: reach(p), key: n.key });
   }
   return out;
 }
 
-export const PLACES: readonly Place[] = [...buildPlaces(POI_PLACEMENTS),
+export const PLACES: readonly Place[] = [...buildPlaces(POI_PLACEMENTS), ...buildPlaces(SCATTER_PLACEMENTS),
   { ...SKIFF, id: 'boat', name: 'the boat', title: 'The boat', radius: 21, key: true }];
 
 /** The place (x, z) is in: the nearest whose reach covers it, or undefined out in the woods. */

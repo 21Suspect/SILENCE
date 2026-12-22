@@ -38,7 +38,8 @@ function stoneTexture() {
     seed = (Math.imul(seed, 1664525) + 1013904223) >>> 0;
     const grain = seed / 4294967296, fold = Math.sin(7 * x + 5 * y - 3 * z) + .42 * Math.sin(17 * z - 11 * x);
     const vein = 1 - THREE.MathUtils.smoothstep(Math.abs(x + .24 * z - .19 * y + .09 * fold), .065, .22);
-    const l = 184 + 15 * fold + 76 * vein + 48 * (grain - .5) - (grain < .08 ? 53 : 0);
+    // Grey granite, linear about .2 with a paler seam. At 184 (.48, near quartz) against soil of .05 to .1 every stone glowed like an egg.
+    const l = 124 + 13 * fold + 62 * vein + 46 * (grain - .5) - (grain < .08 ? 45 : 0);
     const k = (j * w + i) * 4;
     pixels[k] = l + 15; pixels[k + 1] = l + 7; pixels[k + 2] = l - 8; pixels[k + 3] = 255;
   }

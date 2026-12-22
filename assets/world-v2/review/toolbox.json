@@ -1,14 +1,14 @@
 {
- "looseParts": 10,
+ "looseParts": 29,
  "connectedGroups": 1,
  "groupsOnGround": 1,
  "floatingGroups": 0,
  "floating": [],
  "sizeMetres": [
   0.53,
-  0.29,
-  0.23
+  0.24,
+  0.24
  ],
- "triangles": 232,
- "fileMB": 0.05
+ "triangles": 1760,
+ "fileMB": 0.2
 }

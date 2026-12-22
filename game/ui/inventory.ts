@@ -1,4 +1,5 @@
 import { PEBBLE_CAPACITY } from '../sim/player/pebble';
+import { FLARE } from '../sim/player/flare';
 import { isHeavy, type ItemKind, type Slot } from '../sim/objectives/objectives';
 
 /** Three across, four down: an upright column takes less of the view than a wide row. */
@@ -26,6 +27,7 @@ export type InventoryOptions = {
   torch?: () => boolean;
   kits?: () => number | undefined;
   pebbles?: () => number;
+  flares?: () => number;
   /** Rearrange: the item at `from` goes to `to`, swapping with what is there. */
   move: (from: Slot, to: Slot) => void;
   /** Put the item at `slot` down in the world, in front of the player. */
@@ -81,8 +83,8 @@ export function createInventory(container: HTMLElement, o: InventoryOptions) {
   const hand = slotElement('hand'); hand.classList.add('sl-inv-hand');
   const hands = document.createElement('div'), detail = document.createElement('div'), extra = document.createElement('div');
   hands.className='sl-inv-hands'; detail.className='sl-inv-detail'; extra.className='sl-inv-stowed';
-  const torch = document.createElement('span'), pebbles = document.createElement('span'), kits = document.createElement('span');
-  extra.append(torch, pebbles, kits);
+  const torch = document.createElement('span'), pebbles = document.createElement('span'), flares = document.createElement('span'), kits = document.createElement('span');
+  extra.append(torch, pebbles, flares, kits);
   hands.append(hand,detail);
   const packLabel = document.createElement('div'); packLabel.className = 'sl-inv-label'; packLabel.textContent = 'Pack';
   const grid = document.createElement('div'); grid.className = 'sl-inv-grid';
@@ -128,6 +130,7 @@ export function createInventory(container: HTMLElement, o: InventoryOptions) {
     const crewKits=o.kits?.();
     write(torch,o.torch?.()?'Right hand · Torch':'');
     write(pebbles,o.pebbles?'Pebbles · '+o.pebbles()+'/'+PEBBLE_CAPACITY:'');
+    write(flares,o.flares?'Flares · '+o.flares()+'/'+FLARE.carry:'');
     write(kits,crewKits!==undefined?'Crew kits · '+crewKits:'');
     write(note,view.hasPack?'Fit parts directly from the pack.':'Find the backpack to carry more.');
     write(hint,view.hasPack?'Click to stow or hold · Drag left to drop':'Drag left to drop');

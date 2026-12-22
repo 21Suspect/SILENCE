@@ -1,6 +1,7 @@
 import { NOISE } from '../noise/noise-scale';
 import { RUN } from '../run/run';
 import { caseNote, inClosedCase, isCase, type CaseId, type PackingSlip } from '../run/field-cases';
+import { rewindJobs, tickJobs, useJob, type JobAction, type JobEvent, type PlaceJobs } from '../run/place-jobs';
 
 /**
  * The gameplay loop as a pure, deterministic reducer: no three.js, no DOM, no clock of its own, no randomness. Actions are plain
@@ -80,6 +81,8 @@ export type ObjectiveState = {
   pad: PadState;
   helicopter: HelicopterState;
   repairs: Repairs;
+  /** The chapel bell, the siren and the lookout (game/sim/run/place-jobs.ts). Absent until one of them is first used. */
+  jobs?: PlaceJobs;
   /** The last game time the host told us, in absolute game hours (day * 24 + hour of day). */
   clock: number;
 };
@@ -115,6 +118,7 @@ export type ObjectiveAction =
   | { type: 'board'; player: PlayerId }
   | { type: 'fit'; player: PlayerId; part: RepairPart }
   | { type: 'start-pump' | 'pull-outboard' | 'cast-off' | 'leave-mine'; player: PlayerId }
+  | JobAction
   /** The run's clock moved to `hours` (absolute game hours, never backwards). Nobody's doing, so no player is needed. */
   | { type: 'time'; hours: number };
 
@@ -157,6 +161,7 @@ export type ObjectiveEvent =
   | { type: 'pump-started'; player: PlayerId }
   | { type: 'drained' }
   | { type: 'outboard'; player: PlayerId; pull: number }
+  | JobEvent
   | { type: 'refused'; action: string; player?: PlayerId; reason: RefusalReason };
 
 export const FUSE_SLOTS = 3;
@@ -309,6 +314,7 @@ const copy = (s: ObjectiveState): ObjectiveState => ({
   boardRead: s.boardRead,
   ...(s.searched ? { searched: s.searched } : {}),
   ...(s.slips ? { slips: s.slips } : {}),
+  ...(s.jobs ? { jobs: s.jobs } : {}),
   signalBy: s.signalBy,
   phase: s.phase,
   pad: { ...(s.pad ?? { bulbs: false, cable: false, fuel: 0, lit: false }) },
@@ -342,6 +348,7 @@ export function rewindClock(state: ObjectiveState, hours: number): ObjectiveStat
   const dawn = h.status === 'inbound' && h.arrives === nextDawn(state.clock);
   return { ...state, clock: hours,
     repairs: { ...r, lastPull: shift(r.lastPull), drainedAt: shift(r.drainedAt) },
+    ...(state.jobs ? { jobs: rewindJobs(state.jobs, at => hours + (at - state.clock)) } : {}),
     helicopter: { ...h, until: shift(h.until), arrives: dawn ? nextDawn(hours) : shift(h.arrives) } };
 }
 
@@ -425,6 +432,7 @@ export function applyAction(state: ObjectiveState, action: ObjectiveAction): Red
     const next = { ...state, generator: { ...state.generator, hours: generatorHours(state) }, pad: { ...state.pad }, helicopter: { ...state.helicopter }, repairs: state.repairs ?? freshRepairs() };
     const events: ObjectiveEvent[] = [];
     const here = advance(next, hours, events);
+    if (next.jobs) { const due = tickJobs(next.jobs, next.clock); next.jobs = due.jobs; events.push(...due.events); }
     if (draining(state) && drained(next)) events.push({ type: 'drained' });
     if ((state.pad.fuel >= PAD_RESERVE && next.pad.fuel < PAD_RESERVE) ||
         events.some(e => e.type === 'generator-dry' || (e.type === 'pad-lights' && !e.on))) restoreFuel(next);
@@ -438,6 +446,13 @@ export function applyAction(state: ObjectiveState, action: ObjectiveAction): Red
   const held = state.carrying[player];
 
   switch (a.type) {
+    case 'ring-bell':
+    case 'wind-siren':
+    case 'sight-finder': {
+      const used = useJob(state.jobs, a as JobAction, state.clock, state.searched ?? []);
+      if (!used) return refuse('unavailable');
+      return { state: { ...copy(state), jobs: used.jobs }, events: used.events };
+    }
     case 'search': {
       const { site } = a as { site?: unknown };
       if (!isCase(site) || state.searched?.includes(site)) return refuse('unavailable');

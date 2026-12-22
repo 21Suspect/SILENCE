@@ -114,6 +114,35 @@ export function createPerfProbe(renderer: THREE.WebGLRenderer) {
 }
 export type PerfProbe = ReturnType<typeof createPerfProbe>;
 
+/**
+ * Counts how often three.js looks a material's program up again (WebGLRenderer getProgram: getParameters and getProgramCacheKey,
+ * each lookup calling material.customProgramCacheKey once), by material, until stop(). A settled frame has none: a material
+ * that shows up here is shared by two kinds of mesh, or drawn by two renders with different lights, and is paid for on every draw.
+ */
+export function countProgramLookups(renderer: THREE.WebGLRenderer) {
+  const properties = renderer.properties as unknown as { get(object: unknown): unknown }, get = properties.get;
+  const prototype = THREE.Material.prototype, base = prototype.customProgramCacheKey;
+  const counts = new Map<string, number>(), own = new Map<THREE.Material, () => string>();
+  const note = (m: THREE.Material) => { const key = `${m.name || m.type} ${m.uuid.slice(0, 8)}`; counts.set(key, (counts.get(key) ?? 0) + 1); };
+  prototype.customProgramCacheKey = function (this: THREE.Material) { note(this); return base.call(this); };
+  // A patched material has a key of its own: wrap it the first time the renderer asks for that material's properties.
+  properties.get = (object: unknown) => {
+    const m = object as THREE.Material;
+    if (m.isMaterial && !own.has(m) && Object.prototype.hasOwnProperty.call(m, 'customProgramCacheKey')) {
+      const key = m.customProgramCacheKey;
+      own.set(m, key); m.customProgramCacheKey = () => { note(m); return key.call(m); };
+    }
+    return get(object);
+  };
+  return {
+    stop() {
+      properties.get = get; prototype.customProgramCacheKey = base;
+      for (const [m, key] of own) m.customProgramCacheKey = key;
+      return [...counts].sort((a, b) => b[1] - a[1]);
+    },
+  };
+}
+
 export type DrawGroup = { name: string; meshes: number; draws: number; instances: number; triangles: number; castShadow: boolean };
 
 /**
@@ -213,7 +242,9 @@ export function textureReport(scene: THREE.Scene): { rows: TextureRow[]; totalMe
     const width = image?.width ?? 0, height = image?.height ?? 0;
     if (!width) return;
     const key = image?.currentSrc?.replace(location.origin, '') || image?.src?.replace(location.origin, '') || t.name || t.source.uuid.slice(0, 8);
-    const mb = width * height * 4 * (t.generateMipmaps ? 4 / 3 : 1) / 1048576;
+    // Block-compressed (texture-compressor.ts): a byte a texel, with the mips it was given.
+    const packed = (t as THREE.CompressedTexture).isCompressedTexture, mipped = t.generateMipmaps || (packed && t.mipmaps!.length > 1);
+    const mb = width * height * (packed ? 1 : 4) * (mipped ? 4 / 3 : 1) / 1048576;
     const row = groups.get(key); if (row) { row.copies++; row.megabytes += mb; } else groups.set(key, { key, width, height, copies: 1, megabytes: mb, kind: (image as object)?.constructor?.name ?? '?' });
   };
   scene.traverse(o => { const m = (o as THREE.Mesh).material; if (!m) return; for (const material of Array.isArray(m) ? m : [m]) for (const v of Object.values(material)) if ((v as THREE.Texture)?.isTexture) add(v as THREE.Texture); });

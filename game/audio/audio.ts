@@ -146,6 +146,7 @@ export class ForestAudio {
   // The claws lifting off have their own few voices: at a charge (some 70 a second with the landings) they must never take a landing's.
   private stepPool = createVoicePool(); private liftPool = createVoicePool(6);
   private nextFoliage = 0; private lastFoliage = 0;
+  private nextBrush = 0;
   private brush: { voice: Brush; pan: PannerNode; next: number; moving: boolean } | null = null;
 
   async start(): Promise<void> {
@@ -608,7 +609,7 @@ export class ForestAudio {
   }
 
   /** Cloth, impacts and the contact noise of working on metal, all on the existing user mix. */
-  foley(kind: 'pack' | 'pickup' | 'fit' | 'stone' | 'landing' | 'throw' | 'step' | 'door' | 'case' | 'rescue-bell' | 'ladder' | 'water' | 'bicycle', position?: Point, ground?: Landing, strength?: number) {
+  foley(kind: 'pack' | 'pickup' | 'fit' | 'stone' | 'landing' | 'throw' | 'step' | 'door' | 'case' | 'rescue-bell' | 'ladder' | 'water' | 'bicycle' | 'hide' | 'creak', position?: Point, ground?: Landing, strength?: number) {
     const sink = this.emitter(position);
     const tap = (frequency: number, level: number, duration: number, delay = 0) =>
       this.noiseHit({ duration, frequency, level, delay, attack: .003, type: 'bandpass', ...sink });
@@ -630,6 +631,14 @@ export class ForestAudio {
           this.tone({ frequency, duration: duration * (.6 + .4 * level), level: gain * level, delay, attack: .002, ...sink });
         }
       }
+    } else if (kind === 'hide') {
+      // Cloth and weight going into a tight place; `strength` under one is slipping in with care.
+      const s = strength ?? 1;
+      grain(1500,.34*s,.36,0,.72); thud(112,.05*s,.24,.17); tap(610,.09*s,.18,.27);
+    } else if (kind === 'creak') {
+      // Something takes the weight: a dry, binding creak and one tick.
+      const speed = .42 + Math.random()*.12;
+      grain(820,.46,.44,0,speed); grain(1260,.22,.3,.11,speed*1.4); hit('timber',.08,.33,1.24);
     } else if (kind === 'ladder') {
       tap(1710, .072, .14); hit('frame',.19,.01,.76); tap(388, .066, .21, .075);
     } else if (kind === 'water') {
@@ -1083,6 +1092,25 @@ export class ForestAudio {
     const b = this.brush;
     b.pan.positionX.value = position.x; b.pan.positionY.value = position.y; b.pan.positionZ.value = position.z;
     if (!b.moving || now >= b.next) { b.voice.set(speed, surface, now); b.next = now + .06 + Math.random() * .08; b.moving = true; }
+  }
+
+  /**
+   * A hiker shouldering through a young tree or past a thin trunk: one quiet sweep of leaves where the stem stands
+   * (creature-foliage.ts's takes), `strength` 0 at a walk to 1 at a run. At most three a second, whoever it is.
+   */
+  stemBrush(at: Point, strength: number): void {
+    const c = this.context;
+    if (!c || c.state !== 'running' || !this.master || c.currentTime < this.nextBrush || c.currentTime < this.focusUntil) return;
+    this.nextBrush = c.currentTime + .34;
+    this.lastFoliage = (this.lastFoliage + 1 + Math.floor(Math.random() * (FOLIAGE_TAKES - 1))) % FOLIAGE_TAKES;
+    const source = c.createBufferSource(), gain = c.createGain(), air = c.createBiquadFilter(), pan = this.spatial(at, this.master);
+    source.buffer = foliageBuffer(c, this.lastFoliage);
+    source.playbackRate.value = 1.05 + .25 * Math.random() + .15 * strength;
+    gain.gain.value = .09 + .16 * strength;
+    air.type = 'lowpass'; air.frequency.value = 3800 + 3200 * strength; air.Q.value = -.8;
+    source.connect(air).connect(gain).connect(pan);
+    this.track(source, [air, gain, pan]);
+    source.start(c.currentTime);
   }
 
   /** A creak of its body, now and then, when it runs (creature-steps.ts). Returns the seconds before the next is due, or undefined if none played. */

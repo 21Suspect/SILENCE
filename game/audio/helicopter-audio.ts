@@ -154,6 +154,8 @@ export function createRunAudio() {
       }
     },
     resume() { if (!shared && context && context.state === 'suspended') void context.resume(); },
+    /** The mix the machines play into (undefined until attached or first used), for the places' bell and siren. */
+    get output() { return context && master ? { context, bus: master as AudioNode } : undefined; },
     /** Who to tell about machines (see `machine` above); one listener. */
     onMachine(listener: typeof machine) { machine = listener; },
     get started() { return !!context; },

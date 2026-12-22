@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import {createCollisionWorld,moveCharacter,solidContact} from '../../../game/sim/world/collision.ts';
+import {createCollisionWorld,moveCharacter,solidContact,yieldingPace,characterSupportAt} from '../../../game/sim/world/collision.ts';
 const flat=()=>0;
 const rock={kind:'capsule',ax:0,az:0,bx:0,bz:0,radius:1,minY:-.3,maxY:1.4};
 test('large rocks and thin fallen logs block without tunnelling at high speeds',()=>{
@@ -54,4 +54,21 @@ test('pose-driven diagonal capsules only block where their centerline reaches th
   assert.ok(low.z<.01,'a low foot segment still collides');
   const high=moveCharacter({x:1.8,y:0,z:-1},0,2,1.69,()=>0,world);
   assert.ok(high.z>0.99,'the raised knee does not become a vertical wall');
+});
+
+test('a thin stem that yields stops nobody on foot and slows them a little, and still stops everything else',()=>{
+  const stem={kind:'capsule',ax:0,az:0,bx:0,bz:0,radius:.17,minY:-.15,maxY:11,tag:'tree',yields:true},trunk={kind:'capsule',ax:0,az:3,bx:0,bz:3,radius:.4,minY:-.15,maxY:20,tag:'tree'};
+  const world=createCollisionWorld();world.replace('forest',[stem,trunk]);
+  const through=moveCharacter({x:-1,y:0,z:.1},2,0,1.69,flat,world,.24,true);
+  assert.ok(Math.abs(through.x-1)<1e-9&&through.z===.1&&through.y===0,'walked straight through, neither stopped nor turned');
+  const bike=moveCharacter({x:-1,y:0,z:0},2,0,1.69,flat,world,.24);
+  assert.ok(bike.x<=-.4,'what is not a hiker on foot is stopped as before');
+  const held=moveCharacter({x:-1,y:0,z:3},2,0,1.69,flat,world,.24,true);
+  assert.ok(held.x<=-.63,'a trunk that does not yield still blocks');
+  assert.equal(yieldingPace(world,{x:-1,y:0,z:0}),1);
+  assert.equal(yieldingPace(world,{x:0,y:0,z:3}),1,'only what yields slows');
+  let last=1,least=1;
+  for(let x=-.6;x<=.6;x+=.02){const pace=yieldingPace(world,{x,y:0,z:0});assert.ok(pace>=.8&&pace<=1&&Math.abs(pace-last)<.03,`${pace} after ${last} at ${x}`);last=pace;least=Math.min(least,pace);}
+  assert.ok(least<.82&&last===1);
+  assert.equal(characterSupportAt(0,0,0,flat,world),0,'nobody is lifted onto it');
 });

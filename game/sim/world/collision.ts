@@ -8,7 +8,9 @@ export type SolidCollider = ({kind:'capsule'; ax:number; az:number; bx:number; b
     /** A tree's lowest bough, world y: below it the bole is bare, above it the crown hides whatever is on the trunk. */
     crownBase?:number;
     /** Optional center-line height for articulated/diagonal capsules. */
-    heightAt?:(x:number,z:number)=>number|undefined};
+    heightAt?:(x:number,z:number)=>number|undefined;
+    /** A stem thin enough that a hiker pushes past it (stem-sway.ts YIELD_RADIUS): solid to everything but a walking hiker. */
+    yields?:boolean};
 export type CharacterPosition = {x:number;y:number;z:number};
 
 export function createCollisionWorld(cellSize=8) {
@@ -69,10 +71,22 @@ export function characterSupportAt(x:number,z:number,referenceY:number,terrain:(
   return support;
 }
 
+/** How much of its speed a hiker keeps while shouldering through stems that yield: by how deep into one the body is, never
+ * under four fifths. The legs ease toward it (locomotion.ts), so there is no step in the speed. */
+export function yieldingPace(world:Pick<ReturnType<typeof createCollisionWorld>,'nearby'>,at:CharacterPosition,radius=.24){
+  let deep=0;
+  for(const c of world.nearby(at.x,at.z,radius+.1)){
+    if(!c.yields||c.minY>at.y+1.69||c.maxY<at.y)continue;
+    deep=Math.max(deep,solidContact(c,at.x,at.z,radius).depth);
+  }
+  return 1-.2*Math.min(1,deep/.2);
+}
+
 /** Substeps prevent tunnelling through thin posts. Ground/bridge selection
- * follows the character's current layer, permitting real underpasses. */
+ * follows the character's current layer, permitting real underpasses.
+ * `soft` is a hiker on foot, who goes through what yields. */
 export function moveCharacter(position:CharacterPosition,dx:number,dz:number,height:number,
-  terrain:(x:number,z:number)=>number,world:ReturnType<typeof createCollisionWorld>,radius=.24){
+  terrain:(x:number,z:number)=>number,world:ReturnType<typeof createCollisionWorld>,radius=.24,soft=false){
   const steps=Math.max(1,Math.ceil(Math.hypot(dx,dz)/.10));let x=position.x,z=position.z,y=position.y;
   for(let step=0;step<steps;step++){
     const oldX=x,oldZ=z,oldY=Math.max(y,terrain(x,z));let sx=dx/steps,sz=dz/steps;
@@ -89,6 +103,7 @@ export function moveCharacter(position:CharacterPosition,dx:number,dz:number,hei
     for(let iteration=0;iteration<3;iteration++){
       let moved=false;
       for(const c of world.nearby(x,z,radius+.1)){
+        if(soft&&c.yields)continue;
         if(c.minY>oldY+height+.025||c.maxY<oldY-.12)continue;
         const centerY=c.heightAt?.(x,z),verticalRadius=c.kind==='capsule'?c.radius:Math.max(c.halfX,c.halfZ);
         if(centerY!==undefined&&(centerY-verticalRadius>oldY+height+.025||centerY+verticalRadius<oldY-.12))continue;

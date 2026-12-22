@@ -1,12 +1,18 @@
-import { guardUnlitLights } from '../render/gpu/light-guards';
+import { guardUnlitLights, loopPlainLights } from '../render/gpu/light-guards';
+import { installEvenSky } from '../render/gpu/even-sky';
+import { centreCoverage } from '../render/world/foliage-shading';
+import { drawShadowDepth, installShadowDepth, shadowDrawn } from '../render/gpu/shadow-depth';
+import { litInEveryPass } from '../render/world/pass-lights';
 import * as THREE from 'three';
 import { WORLD_V2, WORLD_SEED } from '../sim/world/world-flags';
 import { createWorldV2, doorAt, bedPlan, bedWakePoint } from '../render/props/world-v2';
+import { jobNote } from '../render/props/jobs-runtime';
 import { channelOffset } from '../sim/world/world-noise';
-import {readSettings,keyLabel,type Action} from './settings';
+import {readSettings,keyLabel,actionKeys,type Action} from './settings';
 import { createTerrain, heightAt, exclusion, riverX, roadZ, pathX } from '../render/world/terrain';
 import { createForest } from '../render/world/forest';
 import { createAtmosphere } from '../render/world/atmosphere';
+import { createSkyField } from '../render/world/sky-field';
 import { ForestAudio } from '../audio/audio';
 import { createEncounters } from '../render/creature/encounters';
 import { createCaptureScene } from '../render/creature/capture-scene';
@@ -17,8 +23,12 @@ import worldAssets from '../data/world-assets.json';
 import { createStory } from '../render/props/story';
 import { createStableSunShadow, installSunBlend } from '../render/world/shadows';
 import { renderRatio, configureAuto } from './quality';
-import { detectDevice, describeDevice, presetAA } from './device';
-import { createCollisionWorld, moveCharacter, characterSupportAt, solidContact } from '../sim/world/collision';
+import { detectDevice, describeDevice } from './device';
+import { createAutoQuality, effectivePicture, nextStep, AUTO_KEY, STEP_MS } from './auto-quality';
+import type { QualityLevel } from './quality-levels';
+import { createGpuTimer } from '../render/gpu/gpu-timer';
+import { createCollisionWorld, moveCharacter, characterSupportAt, solidContact, yieldingPace } from '../sim/world/collision';
+import { hikersAbout } from '../sim/world/stem-sway';
 import { createAdmin } from '../ui/admin';
 import { createSky } from '../render/world/sky';
 import { createFarForest } from '../render/world/far-forest';
@@ -42,14 +52,17 @@ import { createFieldNotes } from '../sim/run/field-cases';
 import { createFieldHud } from '../ui/field-hud';
 import { createGroundPebbles } from '../render/props/ground-pebbles';
 import { createPebble, PEBBLE_CAPACITY } from '../sim/player/pebble';
+import { createFlares } from '../render/props/flares';
+import { FLARE, throwFlare } from '../sim/player/flare';
 import { createObjectiveHud } from '../ui/objective-hud';
+import { createCompassStrip } from '../ui/compass-strip';
 import { createInventory } from '../ui/inventory';
 import { createIslandMap } from '../ui/island-map';
 import { createPlaceBanner, createBannerTracker } from '../ui/place-banner';
 import { placeAt } from '../sim/world/places';
 import { createPerfOverlay, PERF_OVERLAY_KEY } from '../ui/perf-overlay';
 import { MOUNTAIN_LAIR, lairRock } from '../sim/world/lair';
-import { POI_PLACEMENTS, LANDING_PAD, placeLocal } from '../sim/world/world-layout';
+import { POI_PLACEMENTS, LANDING_PAD, HIDE_SITES, placeLocal } from '../sim/world/world-layout';
 import { createBicycle, BICYCLE, cabinBikeBay } from '../sim/player/bicycle';
 import { createBicycleView } from '../render/props/bicycle';
 import { landingMaterial } from '../audio/impact-surface';
@@ -58,14 +71,22 @@ import { angleDelta } from '../render/props/bicycle-math';
 import { islandRoutes as islandRoutesFrom } from '../sim/world/island-routes';
 // Lives are retired (the run keeps everything and only loses time, game/sim/run/run.ts); lives.ts stays for the timing of being taken.
 import { grabTimeline, GRAB } from '../sim/player/lives';
-import { createPerfProbe, drawList, shadowInstanceCulling, textureReport } from '../dev/perf-probe';
+import { createPerfProbe, drawList, shadowInstanceCulling, textureReport, countProgramLookups } from '../dev/perf-probe';
 import { createTravelLog } from '../dev/travel-log';
 import { perfOn, perfSwitches } from './perf-flags';
 import { createGpuWarmup } from '../render/gpu/gpu-warmup';
 import { createTextureSlicer } from '../render/gpu/texture-slicer';
+import { createDecodeAhead } from '../render/gpu/decode-ahead';
+import { createTextureCompressor, materialTextures } from '../render/gpu/texture-compressor';
+import { createSlice, runSlice } from './time-slice';
+import { onContextLoss, rebuildBaked } from '../render/gpu/context-loss';
+import { filterFor, isCard, setAnisotropy } from '../render/gpu/filter-policy';
 import { limitLod } from '../render/props/prop-textures';
 import { createShadowProgramWarmer } from '../render/gpu/shadow-programs';
-import { createStamina, gaitSpeed, sprintFov } from '../sim/player/stamina';
+import { steadyDepthPrograms } from '../render/gpu/shadow-variants';
+import { createStamina, sprintFov } from '../sim/player/stamina';
+import { createLocomotion, lowestCeiling, slopeAlong, sprintsToward, targetSpeed, LOCOMOTION } from '../sim/player/locomotion';
+import { createTabGuard, movementKeys, requestLook, type KeyboardLock } from './input-guard';
 import { createStaminaHud } from '../ui/stamina-hud';
 import { createLoadingHud, type LoadingHud } from '../ui/loading-hud';
 import { createLoadingProgress } from '../ui/loading-progress';
@@ -77,6 +98,7 @@ import { createCoop } from './coop';
 import { createPartyGame } from './party-game';
 import { createFieldRescue } from './field-rescue';
 import { createCrew } from '../render/props/crew';
+import { createHides, type Hides } from '../render/props/hides';
 import { createBodyCam } from '../render/props/body-cam';
 import { createFirstAidHands } from '../render/props/first-aid-hands';
 import { RESCUE } from '../sim/run/rescue';
@@ -100,9 +122,13 @@ export async function createGame(container:HTMLElement,hud?:LoadingHud):Promise<
   let entered=!WORLD_V2||!!(import.meta.env.DEV&&/\b(spider-lab|door-test|playtest)\b/.test(location.search));
   const arrival=entered?undefined:createArrival(container,channel,settings,()=>{entered=true;start(coarse);});
   let party:ReturnType<typeof createPartyGame>|undefined;
+  let hides:Hides|undefined;
   let loading=true,loadCompleteAt=Infinity,pendingAssets=0,lastAsset=performance.now(),texturesDirty=true;
   // Where the start-up's synchronous building goes, stage by stage, in ms since createGame began (dev: __SILENCE__.perf.startup()).
   const startupAt=performance.now(),startupMarks:[string,number][]=[],startupMark=(stage:string)=>{startupMarks.push([stage,Math.round(performance.now()-startupAt)]);};
+  // What the veil is still waiting for, marked each time it comes true (the last mark of each is the one that counts).
+  const gates=new Map<string,boolean>(),gate=(name:string,open:boolean)=>{if(open&&!gates.get(name))startupMark(name);gates.set(name,open);};
+  startupMarks.push(['createGame, ms after navigation',Math.round(startupAt)]);
   // The corner on the veil that says what is loading and how far along it is (ui/loading-hud.ts); it is fed from the counts below.
   const loadingHud=hud??createLoadingHud(container),loadingProgress=createLoadingProgress();
   // The world is built in stages with a painted frame between them, so the tab is never frozen for the whole build at once and the
@@ -123,7 +149,8 @@ export async function createGame(container:HTMLElement,hud?:LoadingHud):Promise<
     leftShoulder:new THREE.Vector3(),rightShoulder:new THREE.Vector3(),leftBusy:false,rightBusy:false};
   // The field of view the settings ask for, eased towards; the sprint widening is added on top of it each frame.
   let baseFov=camera.fov;
-  if(perfOn('lightGuards'))guardUnlitLights(perfOn('idleSlots'));
+  if(perfOn('lightGuards'))guardUnlitLights(perfOn('idleSlots'));if(perfOn('lightLoops'))loopPlainLights();if(perfOn('evenSky'))installEvenSky();if(perfOn('coverageEdge'))centreCoverage();
+  const shadowDepth=installShadowDepth();
   // The torch's soft near field (flashlight.ts TORCH_NEAR): up close a point source's 1/d2 flashed the fixed exposure white.
   installSoftNearLights();
   // The sun's second shadow map (shadows.ts): carried to the lighting chunk in a light probe that lights nothing. Must run after the guard.
@@ -131,14 +158,21 @@ export async function createGame(container:HTMLElement,hud?:LoadingHud):Promise<
   const renderer=new THREE.WebGLRenderer({antialias:false,powerPreference:'high-performance',alpha:false});
   // What this is running on (device.ts): the per-device policies are read from here, and the line in the console says which apply.
   const device=detectDevice(renderer.getContext());configureAuto(device.policy.nativeRows);scene.userData.device=device;
-  if(settings.quality!=='custom'&&perfOn('deviceAA'))settings.aa=presetAA(device,settings.quality);
+  // What is drawn (quality-levels.ts): a preset's values, the player's own while custom, or the level auto-quality.ts picks.
+  // Computed, never written back over the player's values. `picture` is what is being drawn, `wanted` what it is heading for.
+  const gpuTimer=createGpuTimer(renderer);
+  const auto=createAutoQuality({device,timed:gpuTimer.available,fixed:!perfOn('autoQuality'),storage:{get:()=>localStorage.getItem(AUTO_KEY),set:text=>localStorage.setItem(AUTO_KEY,text)}});
+  // Running: the level shown is the automatic one. Adjusting: it may also move (`?perf-off=autoQuality` holds it).
+  const autoRunning=()=>!!auto.forced||settings.quality==='auto',autoAdjusting=()=>autoRunning()&&perfOn('autoQuality');
+  const effective=()=>effectivePicture(settings,device,auto,perfOn('deviceAA'));
+  let wanted=effective(),picture=wanted,steppedAt=0,drawnResolution=settings.resolution;
   console.info(`SILENCE: ${describeDevice(device)} (${device.discrete?'discrete':'shared-memory'} GPU, ${device.highDensity?'high':'standard'}-density screen).`);
   let pixelRatio=renderRatio(settings.resolution,window.innerWidth,window.innerHeight,window.devicePixelRatio);
   renderer.outputColorSpace=THREE.LinearSRGBColorSpace;
   renderer.toneMapping=THREE.NoToneMapping;
   renderer.info.autoReset=false;
   renderer.shadowMap.enabled=true;renderer.shadowMap.type=THREE.PCFSoftShadowMap;
-  renderer.shadowMap.autoUpdate=false;
+  renderer.shadowMap.autoUpdate=false;steadyDepthPrograms(renderer);if(shadowDepth)drawShadowDepth(renderer);
   scene.userData.maxAnisotropy=renderer.capabilities.getMaxAnisotropy();
   renderer.domElement.setAttribute('aria-label','First-person view of a misty forest');
   renderer.domElement.tabIndex=0;
@@ -148,7 +182,8 @@ export async function createGame(container:HTMLElement,hud?:LoadingHud):Promise<
   sun.position.set(25,37,-68);sun.castShadow=true;sun.shadow.autoUpdate=false;
   // three lights only what shares a layer with the camera: the water's far reflection pass draws layer 3 (river.ts), and
   // without them the reflected mountains were lit by the environment alone, nearly black. The torch and the lamps join too.
-  sun.layers.enable(3);hemi.layers.enable(3);
+  // Layer 1, the water pass's, is there for another reason (pass-lights.ts).
+  litInEveryPass(sun);litInEveryPass(hemi);
   const sunProbe=new THREE.LightProbe();
   const sunShadow=createStableSunShadow(sun,renderer.capabilities.maxTextureSize,()=>perfOn('sunShadowThrottle'),sunProbe,renderer);
   scene.add(sun,sun.target,sunProbe);
@@ -167,13 +202,15 @@ export async function createGame(container:HTMLElement,hud?:LoadingHud):Promise<
   const farScatter=WORLD_V2?createFarScatter(scene,renderer,forest.impostorSource,player,farShadow):undefined;
   // The undergrowth past its streamed ring (far-plants.ts): the same plants from the same ecology, as impostors, grown in a worker.
   const farPlants=WORLD_V2?createFarPlants(scene,renderer,forest.impostorSource,player,farShadow):undefined;startupMark('far forest, scatter and plants');
+  // How much of the sky each spot sees through the trees (sky-field.ts): the ambient light's map, from the same layout.
+  const skyField=WORLD_V2?createSkyField(renderer):undefined;
   if(farForest){
     void terrain.mountainTrees.then(d=>farForest.setRange(d.trees,d.horizons));
     void terrain.heightGridReady.then(grid=>{
       if(!grid||terrain.heightGrid!==grid)return;
       return bakeFarForest(grid.heights,grid.n,grid.step,grid.x0).then(d=>{
         if(terrain.heightGrid!==grid)return;
-        listenerTrees=d.trees;farForest.setIsland(d);farScatter?.setData(d);terrain.setFarGround(d.groundA,d.groundB);farPlants?.start(grid,player);
+        listenerTrees=d.trees;farForest.setIsland(d);skyField?.setForest(d.trees,grid);farScatter?.setData(d);terrain.setFarGround(d.groundA,d.groundB);farPlants?.start(grid,player);
       });
     }).catch(error=>console.warn('SILENCE: distant forest unavailable.',error));
   }
@@ -182,7 +219,7 @@ export async function createGame(container:HTMLElement,hud?:LoadingHud):Promise<
   collisions.replace('story',story.solidColliders);
   if(WORLD_V2)collisions.replace('lair',[lairRock()]);
   let forestCollisionVersion=-1,terrainCollisionVersion=-1;
-  startupMark('collisions');const atmosphere=createAtmosphere(renderer,scene,camera,terrain.water,sun,terrain.heightGrid??terrain.heightGridReady);startupMark('atmosphere');
+  startupMark('collisions');const atmosphere=createAtmosphere(renderer,scene,camera,terrain.water,sun,terrain.heightGrid??terrain.heightGridReady,farShadow,skyField);startupMark('atmosphere');
   const audio=new ForestAudio();audio.setVolumes(settings);
   let stepSound:'dirt'|'forest'|'wood'|'road'|'beach'|'water'='dirt';
   // The run (game/sim/run/run.ts): five days, dawn 06:00, a start at 13:00 on day 1. Being taken or sleeping moves the run's own time
@@ -202,7 +239,7 @@ export async function createGame(container:HTMLElement,hud?:LoadingHud):Promise<
   const flashlight=createFlashlight(scene,camera,heightAt,collisions,()=>{audio.flashlightClick();noise.emit({type:'noise',loudness:NOISE.torchClick,source:'flashlight',x:player.x,z:player.z});});
   // The run's machines as world-v2 reports them (the relay's and the pad's generators, the helicopter while its rotors turn): synced
   // each frame into the creature's running sources and, for a generator, the game's own engine voice (syncMachines).
-  const machines=new Map<string,{x:number;y:number;z:number;kind:'generator'|'helicopter'}>();
+  const machines=new Map<string,{x:number;y:number;z:number;kind:'generator'|'helicopter'|'siren'}>();
   let route:Exit|undefined,hudRoute:Exit|undefined,guide:Goal|undefined,reading=false;
   const routes={current:()=>route,choose:(next:Exit)=>{route=next;mapAt=-Infinity;}};
   const fieldNotes=createFieldNotes();
@@ -218,6 +255,8 @@ export async function createGame(container:HTMLElement,hud?:LoadingHud):Promise<
     },
     onMachine:(id,at,kind)=>{if(at)machines.set(id,{x:at.x,y:at.y,z:at.z,kind});else machines.delete(id);return kind==='generator';},
     onGeneratorPull:(at,caught,pull)=>{audio.generatorPull(at,caught,pull);},
+    // Where it is, drawn or not (unseen it still travels): the lookout names a bearing from it at night.
+    listener:()=>{const c=encounters.probe();return c.behaviour!=='asleep'?c:undefined;},
     onReplay:newIsland,onEscaped:()=>{gameRun.won();clearInput();rescue.reset();if(document.pointerLockElement===renderer.domElement)document.exitPointerLock();}}):undefined;startupMark('world props');
   // Standing on the cabin's floor, not under it: the colliders are registered by now.
   if(home)player.y=characterSupportAt(player.x,player.z,player.y+.5,heightAt,collisions);
@@ -227,10 +266,10 @@ export async function createGame(container:HTMLElement,hud?:LoadingHud):Promise<
   const objectiveHud=world2?createObjectiveHud(container,{enabled:()=>settings.objectiveHints,setEnabled:on=>{settings.objectiveHints=on;saveSettings();},keyName:()=>keyLabel(settings.bindings.hints)}):undefined;
   // The pack key (I by default): the backpack. Opening it frees the mouse to drag things about (the view stops turning, walking goes on); losing the pointer lock
   // for it is not a pause. Closing it takes the mouse back.
-  const pebbleCount=()=>party?.pebbles.count()??0;
+  const pebbleCount=()=>party?.pebbles.count()??0,flareCount=()=>party?.flares.count()??0;
   let inventoryOpen=false;
   const inventory=world2?createInventory(container,{
-    read:()=>world2.inventory(),pebbles:pebbleCount,
+    read:()=>world2.inventory(),pebbles:pebbleCount,flares:flareCount,
     torch:()=>flashlight.owned,kits:()=>channel.ids.length>1?rescue.state().kits:undefined,
     move:(from,to)=>{world2.moveItem(from,to);},
     drop:slot=>{if(world2.drop(slot))shadowDirty=true;},
@@ -242,12 +281,15 @@ export async function createGame(container:HTMLElement,hud?:LoadingHud):Promise<
   }):undefined;
   // The paper map frees the mouse like the backpack. The game goes on behind it.
   let mapOpen=false,mapAt=-1e9;
+  const compass=world2?createCompassStrip(container,{enabled:()=>settings.compass,reducedMotion:()=>settings.reducedMotion}):undefined;
   const islandMap=world2?createIslandMap(container,{routes,mapKey:()=>keyLabel(settings.bindings.map),onOpenChange:open=>{mapOpen=open;mapAt=-Infinity;clearInput();if(open){if(document.pointerLockElement===renderer.domElement)document.exitPointerLock();}else if(!inventoryOpen&&!grab&&!gameRun.over)start(coarse);}}):undefined;
   const placeBanner=world2?createPlaceBanner(container):undefined,bannerTracker=createBannerTracker();
   // Sprint stamina (game/sim/player/stamina.ts) and its bar, which only shows while stamina is below full (game/ui/stamina-hud.ts).
   const stamina=createStamina(),staminaHud=createStaminaHud(container);
   const interact=(pickupOnly=false)=>{
     if(grab||rescue.mine()||rescue.focus)return false;
+    // In a hide the only thing to do is hold to get out.
+    if(hides?.busy)return true;
     if(bike.mounted||rescue.carried())return !pickupOnly&&flashlight.toggle();
     return world2?world2.activate(pickupOnly)||(!pickupOnly&&flashlight.toggle()):flashlight.interact(pickupOnly);
   };
@@ -275,7 +317,8 @@ export async function createGame(container:HTMLElement,hud?:LoadingHud):Promise<
   // The first encounter is part of the night patrol. The daylight warning never starts a hunt.
   startupMark('player and HUD');const encounters=createEncounters(scene,perfOn('sparseSurvey')?surveyHeightAt:heightAt,audio,collisions,readEncounterView,riverSurfaceAt,{places:creaturePlaces,seed:WORLD_SEED||7741,doorAt:world2?doorAt:undefined,opening:WORLD_V2?'night':false,lair,den:lair,round:creatureRound,
     forest:farForest?{origin:player,trees:()=>listenerTrees,radius:forest.impostorSource.radius}:undefined,
-    buildings:WORLD_V2?creatureBuildings(POI_PLACEMENTS,worldAssets as unknown as Parameters<typeof creatureBuildings>[1]):undefined,doors:world2?.debug.doors});startupMark('creature');
+    buildings:WORLD_V2?creatureBuildings(POI_PLACEMENTS,worldAssets as unknown as Parameters<typeof creatureBuildings>[1]):undefined,doors:world2?.debug.doors,
+    hides:world2?HIDE_SITES:undefined});startupMark('creature');
   // What syncMachines last told the creature and the speakers was running, and when each was last written into the day's noise.
   const machinesOn=new Map<string,{x:number;y:number;z:number;recordIn:number}>();
   /**
@@ -285,7 +328,7 @@ export async function createGame(container:HTMLElement,hud?:LoadingHud):Promise<
    */
   function syncMachines(dt:number){
     for(const [id,m] of machines){
-      const loudness=m.kind==='helicopter'?NOISE.island:NOISE.generator;
+      const loudness=m.kind==='generator'?NOISE.generator:NOISE.island;
       encounters.source(id,{x:m.x,z:m.z,loudness});
       if(m.kind==='generator')audio.engine(id,m,true,id==='pump'||id==='outboard'?id:'generator',
         id==='outboard'&&world2?.objectiveState.repairs.exit==='boat'?1.52:1);
@@ -313,7 +356,14 @@ export async function createGame(container:HTMLElement,hud?:LoadingHud):Promise<
   }
   const creature=scene.getObjectByName('something-between-the-trees')!;
   const velocity=new THREE.Vector3();
-  let jumpVelocity=0, airborne=false, jumpRequested=false;
+  let jumpVelocity=0, airborne=false;
+  // Speeding up and slowing down, the jump's buffer and grace, hard landings and standing up (sim/player/locomotion.ts).
+  const legs=createLocomotion();
+  // With toggle crouch a press latches it here.
+  let crouchLatched=false;
+  // Ctrl+W: held back from the browser in fullscreen, and asked about while the mouse is locked (input-guard.ts).
+  const tabGuard=createTabGuard(window,(navigator as Navigator&{keyboard?:KeyboardLock}).keyboard);
+  let lockKeys=movementKeys(settings.bindings);
   // Last frame's measured ground speed and ladder state: the stamina model decides about sprinting before this frame's movement is known.
   let lastSpeed=0,wasClimbing=false;
   const forward=new THREE.Vector3(0,0,-1);
@@ -370,7 +420,7 @@ export async function createGame(container:HTMLElement,hud?:LoadingHud):Promise<
     if(change)rackHint(change);
   }
   function mountBike(){
-    if(!bikeView?.loaded||bike.mounted||grab||rescue.mine()||rescue.carried()||flying||world2?.climbing||airborne)return false;
+    if(!bikeView?.loaded||bike.mounted||grab||rescue.mine()||rescue.carried()||flying||world2?.climbing||airborne||hides?.busy)return false;
     const stand={x:bike.position.x,z:bike.position.z};
     // In a row keep both wheels in the same lane when mounting from the side.
     let heading=yaw;
@@ -385,7 +435,7 @@ export async function createGame(container:HTMLElement,hud?:LoadingHud):Promise<
     // rattle and slow the rider just like a can strapped on before mounting.
     syncRack();
     bike.place(stand.x,stand.z);player.x=stand.x;player.z=stand.z;player.y=characterSupportAt(stand.x,stand.z,player.y+.3,movementGround,collisions);
-    velocity.set(0,0,0);rideHeading=heading;rideSpeed=0;rideInput={throttle:0,brake:0,steer:0};
+    velocity.set(0,0,0);legs.clearJump();rideHeading=heading;rideSpeed=0;rideInput={throttle:0,brake:0,steer:0};
     return true;
   }
   function dismountBike(){
@@ -464,6 +514,8 @@ export async function createGame(container:HTMLElement,hud?:LoadingHud):Promise<
     caughtBy=cause??'';
     const id=taken??channel.me;
     if(!channel.guest)rescue.host.interrupt(id);
+    if(id===channel.me)hides?.drop();
+    party?.hides.release(id);
     const victim=party?.others.get(id)??pose();
     if(stamp||creature.visible&&Math.hypot(creature.position.x-victim.x,creature.position.z-victim.z)<10)
       capture.begin(id,id===channel.me,channel.slotOf(id),victim,stamp);
@@ -491,6 +543,8 @@ export async function createGame(container:HTMLElement,hud?:LoadingHud):Promise<
   }
   function newIsland(){
     if(reloading)return;reloading=true;
+    // The game leaves the page itself here; the browser must not ask about it.
+    tabGuard.release();
     const next=new URL(location.href);next.hash='';next.searchParams.set('seed',String(1+Math.floor(Math.random()*999998)));
     location.href=next.href;
   }
@@ -517,6 +571,7 @@ export async function createGame(container:HTMLElement,hud?:LoadingHud):Promise<
   function wake(now:number){
     const g=grab!;let door=false;
     capture.clear();rescue.reset();
+    hides?.drop();party?.hides.clear();
     world2?.letGo();
     if(g.kind==='caught'&&channel.guest){
       cardTitle.textContent=taken===channel.me?catchLesson(caughtBy):'A hiker was taken.';
@@ -536,7 +591,7 @@ export async function createGame(container:HTMLElement,hud?:LoadingHud):Promise<
     // The Listener at the door: it is a very loud knock to it (250 m), so it runs to the door from wherever it was put and searches there.
     const doorPoint=door?world2?.doorPoint():undefined;
     if(doorPoint)encounters.hear({loudness:2.5,source:'door',x:doorPoint.x,z:doorPoint.z});
-    wokeAt=now;shadowDirty=true;stamina.reset();resetBike();pebble.reset();pressure=0;
+    wokeAt=now;shadowDirty=true;crouchLatched=false;stamina.reset();resetBike();pebble.reset();pressure=0;party?.flares.douse();
     world2?.time(absHours(),true);
   }
   /** The bed: sleep till dawn if the night allows it, else a line saying why not. */
@@ -544,7 +599,7 @@ export async function createGame(container:HTMLElement,hud?:LoadingHud):Promise<
     if(!world2||grab||bike.mounted||!isActive())return;
     if(channel.ids.length>1){say('Stay awake while your crew is out.');return;}
     const bed=bedPlan();if(!bed)return;
-    const c=encounters.probe(),near=Math.hypot(c.x-bed.x,c.z-bed.z)<=60,restless=['run','trot','prowl','search','strike'].includes(String(c.behaviour));
+    const c=encounters.probe(),near=Math.hypot(c.x-bed.x,c.z-bed.z)<=60,restless=['run','trot','prowl','search','pry','strike'].includes(String(c.behaviour));
     const r=gameRun.sleep({doorBarred:world2.cabinDoorBarred(),quiet:!(near||restless),loudHereToday:dayNoise.loudNear(bed.x,bed.z,40)});
     if(!r.ok){say(r.reason==='daytime'?'Too early to sleep':r.reason==='door-open'?'Bar the door first':r.reason==='not-quiet'?'Not now: it is close':'');return;}
     cardTitle.textContent='';cardLine.textContent='';
@@ -565,9 +620,11 @@ export async function createGame(container:HTMLElement,hud?:LoadingHud):Promise<
   const senses=(dt:number,crouch:boolean,hurry:boolean,inWater:boolean,climbing:boolean):CreatureSenses=>({
     // A teleport is not a velocity.
     ...(Math.hypot(player.x-lastFoot.x,player.z-lastFoot.z)>dt*12?{vx:0,vz:0}:{vx:(player.x-lastFoot.x)/Math.max(dt,.001),vz:(player.z-lastFoot.z)/Math.max(dt,.001)}),
-    sprinting:hurry&&!crouch,crouching:crouch,flashlightOn:flashlight.active,inWater,onLadder:climbing,
+    sprinting:hurry&&!crouch,crouching:crouch,flashlightOn:flashlight.active&&!hides?.busy,inWater,onLadder:climbing,
+    hidden:hides?.id,inHides:party?.hides.list(),
     indoors:world2?.indoors(player)??false,untouchable:flying||!!grab||gameRun.over||sheltered(),blackout:!!grab&&(grab.kind==='lost'||screenOf(grab).black>=1),
     day:gameRun.day,exploring:!mapOpen&&!inventoryOpen&&!reading&&!flying&&!grab&&!gameRun.over&&!rescue.mine(),
+    rings:party?.flares.rings(),
   });
   let cycleSpeed=1,flying=false;
   let disposed=false,raf=0,last=performance.now(),frameAverage=16.67;
@@ -581,22 +638,36 @@ export async function createGame(container:HTMLElement,hud?:LoadingHud):Promise<
   const probe=import.meta.env.DEV?createPerfProbe(renderer):undefined;
   const pace=import.meta.env.DEV&&new URLSearchParams(location.search).has('pacing')?createTravelLog(channel.me):undefined;
   // FPS, lows, CPU and GPU time in the top-right corner; P or the Graphics setting. Costs nothing while hidden.
-  const perfOverlay=createPerfOverlay(container,renderer,{frameCap:()=>settings.frameCap,busy:()=>!!probe?.recording});
+  const perfOverlay=createPerfOverlay(container,renderer,{frameCap:()=>settings.frameCap,timed:()=>gpuTimer.available,note:()=>autoRunning()?auto.note(settings.frameCap):undefined});
   const profileRows:{frame:number,update:number,forest:number,terrain:number,encounter:number,submit:number,calls:number,triangles:number,sunShadow:boolean,creature:boolean}[]=[];
   const coarse=matchMedia('(pointer: coarse)').matches;
   const sheltered=(at:{x:number;z:number}=player)=>!!world2&&(openingGrace(gameRun.day,hours,elapsed,WORLD_SEED)||
     (world2.objectiveState.pad.lit&&Math.hypot(at.x-LANDING_PAD.x,at.z-LANDING_PAD.z)<6.5));
   const groundPebbles=world2?createGroundPebbles({scene,interaction:world2.interaction,heightAt,
     taken:id=>party?.pebbles.taken(id)??false,count:pebbleCount,collect:id=>party?.pebbles.collect(id)}):undefined;
-  const pebble=createPebble(p=>p.y<=movementGround(p.x,p.z)+.035||collisions.nearby(p.x,p.z,.04).some(c=>c.minY<p.y&&p.y<c.maxY&&solidContact(c,p.x,p.z,.035).depth>0));
+  const thrownSolid=(p:{x:number;y:number;z:number})=>p.y<=movementGround(p.x,p.z)+.035||collisions.nearby(p.x,p.z,.04).some(c=>c.minY<p.y&&p.y<c.maxY&&solidContact(c,p.x,p.z,.035).depth>0);
+  const pebble=createPebble(thrownSolid);
+  // Road flares (G): what lies about and what burns. The pockets and the burning are the crew's, in party-game.
+  const flares=world2?createFlares({scene,interaction:world2.interaction,heightAt,taken:id=>party?.flares.taken(id)??false,count:flareCount,
+    collect:id=>party?.flares.collect(id),burning:()=>party?.flares.burning??[],reducedMotion:()=>settings.reducedMotion}):undefined;
   const stone=new THREE.Mesh(new THREE.IcosahedronGeometry(.043,0),new THREE.MeshStandardMaterial({color:0xb4a897,roughness:.89}));
   stone.visible=false;stone.name='Beach pebble';scene.add(stone);
   const toss=()=>{
-    if(!isActive()||grab||rescue.mine()||rescue.carried()||rescue.attending!==undefined||bike.mounted||world2?.climbing)return;
+    if(!isActive()||grab||rescue.mine()||rescue.carried()||rescue.attending!==undefined||bike.mounted||world2?.climbing||hides?.busy)return;
     if(pebble.flying||pebble.cooling>0||mapOpen||inventoryOpen||reading)return;
     if(!party?.pebbles.toss()){field.note('No pebbles · look for pale stones on trails and beaches',2.6);return;}
     pebble.toss(camera.position,camera.getWorldDirection(forward));audio.foley('throw');
     field.note(`Pebbles · ${pebbleCount()}/${PEBBLE_CAPACITY}`,.95);
+  };
+  const strikeFlare=()=>{
+    if(!isActive()||grab||rescue.mine()||rescue.carried()||rescue.attending!==undefined||bike.mounted||world2?.climbing)return;
+    if(mapOpen||inventoryOpen||reading)return;
+    if(!flareCount()){field.note('No flares · look by the huts and the camp',2.6);return;}
+    if(!party?.flares.strike(throwFlare(camera.position,camera.getWorldDirection(forward),thrownSolid)))return;
+    audio.foley('throw');
+    // It tells the Listener where the hand was. A guest's strike is made noise of by the host.
+    if(!channel.guest)noise.emit({type:'noise',source:'flare',x:player.x,z:player.z,loudness:NOISE.flare});
+    field.note(`Flares · ${flareCount()}/${FLARE.carry}`,.95);
   };
   const finger=(a:Action,down:boolean)=>{if(down)keys.add(settings.bindings[a]);else keys.delete(settings.bindings[a]);};
   const markSpot=()=>{
@@ -607,12 +678,12 @@ export async function createGame(container:HTMLElement,hud?:LoadingHud):Promise<
     party?.ping({x:player.x+forward.x*metres,z:player.z+forward.z*metres});field.note('Marked on the map',1.8);
   };
   const jump=()=>{
-    if(!isActive()||grab||rescue.mine()||rescue.carried()||!bike.allows('jump'))return;
-    if(world2?.climbing)world2.letGo();else if(!flying&&!airborne)jumpRequested=true;
+    if(!isActive()||grab||rescue.mine()||rescue.carried()||!bike.allows('jump')||hides?.busy)return;
+    if(world2?.climbing)world2.letGo();else if(!flying)legs.pressJump();
   };
   const field=createFieldHud(container,settings,coarse&&WORLD_V2,{
     map:()=>islandMap?.toggle(),inventory:()=>inventory?.toggle(),menu:()=>admin.show(),mark:markSpot,
-    jump,bell:ringBell,pebble:toss,crouch:on=>finger('crouch',on),leave:dismountBike,
+    jump,bell:ringBell,pebble:toss,flare:strikeFlare,crouch:on=>{if(on&&settings.crouchToggle)crouchLatched=!crouchLatched;finger('crouch',on);},leave:dismountBike,
   });
   audio.onCreatureCue=(kind,at)=>field.heard(kind,at.x-player.x,at.z-player.z,yaw);
   const groundSound=(at:{x:number;y?:number;z:number})=>landingMaterial(collisions,!!world2?.indoors(at),at);
@@ -646,6 +717,8 @@ export async function createGame(container:HTMLElement,hud?:LoadingHud):Promise<
     if(e.type==='helicopter-landed'){field.note('Coming in · board after touchdown');return;}
     // Play replicated gear from the hiker who actually handled it. A dropped
     // part strikes the ground where it came to rest, even for the local player.
+    const jobWords=jobNote(e,channel.me);
+    if(jobWords){field.note(jobWords.text,jobWords.seconds);mapAt=-Infinity;return;}
     if(e.type==='pad-lights'){
       const at=world2.interaction.position('pad:switch');
       if(at)audio.gearCue(e.type,undefined,at);
@@ -688,22 +761,25 @@ export async function createGame(container:HTMLElement,hud?:LoadingHud):Promise<
   const TOUCH_SPRINT_PUSH=44;let touchPushed=false;
   const temp=new THREE.Vector3();
   // Dev measurement only (window.__SILENCE__.perf): run the simulation as if the player were playing, with scripted keys and, optionally, the creature.
-  let benchActive=false,benchCreature=false;const benchHeld=new Set<Action>(),perfHidden:THREE.Object3D[]=[];
+  let benchActive=false,benchCreature=false;let benchHiker:ReadonlyMap<string,{x:number,y:number,z:number}>|undefined;const benchHeld=new Set<Action>(),perfHidden:THREE.Object3D[]=[];
   const isActive=()=>!loading && (entered||benchActive) && (benchActive||!document.hidden) && !admin.open && !world2?.ended&&!party?.waiting;
 
-  const held=(action:Action)=>(import.meta.env.DEV&&benchHeld.has(action))||keys.has(settings.bindings[action])||(settings.bindings[action]==='ShiftLeft'&&keys.has('ShiftRight'))||(settings.bindings[action]==='ControlLeft'&&keys.has('ControlRight'));
+  const pressed=(action:Action)=>(import.meta.env.DEV&&benchHeld.has(action))||actionKeys(settings.bindings,action).some(code=>keys.has(code));
+  // With toggle crouch the body, the hides and the prompts read the latch; flying still goes down only while the key is down.
+  const held=(action:Action)=>action==='crouch'&&settings.crouchToggle?crouchLatched||(import.meta.env.DEV&&benchHeld.has(action)):pressed(action);
+  const guardTab=()=>tabGuard.update({running:!disposed&&!reloading&&isActive(),pointerLocked:document.pointerLockElement===renderer.domElement,fullscreen:!!document.fullscreenElement,keys:lockKeys});
   const start=(touch=false)=>{
     if(!entered||admin.open||reading||mapOpen||inventoryOpen||gameRun.over)return;
     void audio.start();
     const output=audio.outputs;
-    if(output){world2?.debug.runAudio.attach(output.context,output.ambience);bikeAudio.attach(output.context,output.effects);}
+    if(output){world2?.debug.runAudio.attach(output.context,output.ambience);bikeAudio.attach(output.context,output.effects);flares?.attach(output.context,output.effects);}
     void audio.resume();
     renderer.domElement.focus({preventScroll:true});
     if(!touch && !coarse && !pointerLockPending && document.pointerLockElement!==renderer.domElement){
       pointerLockPending=true;
       try {
-        const result=renderer.domElement.requestPointerLock();
-        if(result instanceof Promise)void result.catch(()=>{}).finally(()=>{pointerLockPending=false;});
+        const result=requestLook(renderer.domElement,settings.rawMouse);
+        if(result)void result.catch(()=>{}).finally(()=>{pointerLockPending=false;});
       } catch { pointerLockPending=false; /* Drag controls remain available inside embedded browsers. */ }
     }
   };
@@ -716,8 +792,9 @@ export async function createGame(container:HTMLElement,hud?:LoadingHud):Promise<
     const locked=document.pointerLockElement===renderer.domElement;
     if(locked&&(!pointerWasLocked||e.timeStamp-lockedAt<65))return;
     if(drag)mouseTap.move(locked?Math.hypot(e.movementX,e.movementY):Math.hypot(e.clientX-mouseX,e.clientY-mouseY));
-    if(locked){yaw-=e.movementX*.00165*settings.sensitivity;pitch-=e.movementY*.00165*settings.sensitivity;}
-    else if(drag){yaw-=(e.clientX-mouseX)*.003*settings.sensitivity;pitch-=(e.clientY-mouseY)*.003*settings.sensitivity;}
+    const lift=settings.invertY?-settings.sensitivity:settings.sensitivity;
+    if(locked){yaw-=e.movementX*.00165*settings.sensitivity;pitch-=e.movementY*.00165*lift;}
+    else if(drag){yaw-=(e.clientX-mouseX)*.003*settings.sensitivity;pitch-=(e.clientY-mouseY)*.003*lift;}
     mouseX=e.clientX;mouseY=e.clientY;pitch=THREE.MathUtils.clamp(pitch,-1.28,1.32);
   };
   const keyDown=(e:KeyboardEvent)=>{
@@ -729,7 +806,7 @@ export async function createGame(container:HTMLElement,hud?:LoadingHud):Promise<
     if(e.code==='Escape'&&!e.repeat&&(inventoryOpen||mapOpen)){e.preventDefault();inventory?.close();islandMap?.close();return;}
     if(mapOpen){
       if(e.code===settings.bindings.map){e.preventDefault();if(!e.repeat)islandMap?.close();}
-      else if(!e.repeat&&islandMap?.shortcut(e.code))e.preventDefault();
+      else if((!e.repeat||e.code.startsWith('Arrow'))&&islandMap?.shortcut(e.code))e.preventDefault();
       return;
     }
     if(inventoryOpen){if(e.code===settings.bindings.pack&&!e.repeat)inventory?.close();return;}
@@ -737,12 +814,16 @@ export async function createGame(container:HTMLElement,hud?:LoadingHud):Promise<
     if(rescue.mine()?.carrier)return;
     if(Object.values(settings.bindings).includes(e.code))e.preventDefault();
     keys.add(e.code);
+    if(settings.crouchToggle&&!e.repeat&&isActive()&&actionKeys(settings.bindings,'crouch').includes(e.code))crouchLatched=!crouchLatched;
+    // Running is standing up: with a crouch that stays on, the sprint key takes it off (where there is headroom).
+    if(crouchLatched&&!e.repeat&&isActive()&&actionKeys(settings.bindings,'sprint').includes(e.code))crouchLatched=false;
     if(e.code===settings.bindings.interact&&!e.repeat){start();if(bike.mounted){if(isActive()&&!grab)dismountBike();}else if(isActive()&&interact(true))shadowDirty=true;}
     if(e.code===settings.bindings.bell&&!e.repeat&&isActive()&&!grab&&bike.mounted)ringBell();
     if(e.code===settings.bindings.lure&&!e.repeat)toss();
+    if(e.code===settings.bindings.flare&&!e.repeat)strikeFlare();
     if(e.code===settings.bindings.ping&&!e.repeat)markSpot();
     if(e.code===settings.bindings.rise&&!e.repeat)jump();
-    if(e.code===settings.bindings.drop&&!e.repeat&&isActive()&&!grab&&!rescue.mine()&&(rescue.carry()||world2?.drop()))shadowDirty=true;
+    if(e.code===settings.bindings.drop&&!e.repeat&&isActive()&&!grab&&!rescue.mine()&&!hides?.busy&&(rescue.carry()||world2?.drop()))shadowDirty=true;
     if(e.code===settings.bindings.map&&!e.repeat&&isActive()&&!grab){e.preventDefault();islandMap?.toggle();}
     if(e.code===settings.bindings.hints&&!e.repeat&&isActive()&&!grab)objectiveHud?.toggle();
     if(e.code===settings.bindings.pack&&!e.repeat&&isActive()&&!grab&&!rescue.mine()&&!rescue.carried()){e.preventDefault();inventory?.toggle();}
@@ -754,13 +835,14 @@ export async function createGame(container:HTMLElement,hud?:LoadingHud):Promise<
     if(!e.repeat && [settings.bindings.forward,settings.bindings.back,settings.bindings.left,settings.bindings.right].includes(e.code))start();
   };
   const keyUp=(e:KeyboardEvent)=>keys.delete(e.code);
-  const clearInput=()=>{jumpRequested=false;keys.clear();velocity.set(0,0,0);drag=false;touchMove.set(0,0);touches.clear();mouseTap.cancel();touchTap.cancel();touchTapId=undefined;};
+  const clearInput=()=>{legs.clearJump();keys.clear();velocity.set(0,0,0);drag=false;touchMove.set(0,0);touches.clear();mouseTap.cancel();touchTap.cancel();touchTapId=undefined;};
   const blur=()=>{clearInput();void audio.suspend();};
   const focus=()=>{if(!admin.open&&!document.hidden)void audio.resume();};
-  const visibilityChange=()=>{if(document.hidden)blur();else{clearInput();focus();}};
+  const visibilityChange=()=>{if(document.hidden)blur();else{clearInput();focus();}guardTab();};
   const lockError=()=>{pointerLockPending=false;};
   const lockChange=()=>{
     pointerLockPending=false;
+    guardTab();
     if(document.pointerLockElement===renderer.domElement){
       if(admin.open||mapOpen||inventoryOpen||reading){document.exitPointerLock();return;}
       lockedAt=performance.now();pointerWasLocked=true;
@@ -804,10 +886,20 @@ export async function createGame(container:HTMLElement,hud?:LoadingHud):Promise<
   const resize=()=>{
     const w=Math.max(1,container.clientWidth),h=Math.max(1,container.clientHeight);
     pixelRatio=diagnosticRatio??renderRatio(settings.resolution,w,h,window.devicePixelRatio);
-    scene.userData.graphicsAnisotropy=settings.anisotropy;scene.userData.graphicsWaterDetail=settings.waterDetail;scene.userData.graphicsAA=settings.aa;scene.userData.graphicsFog=settings.fog;scene.userData.graphicsAO=settings.ambientOcclusion;
+    scene.userData.graphicsAnisotropy=picture.anisotropy;scene.userData.graphicsWaterDetail=picture.waterDetail;scene.userData.graphicsAA=picture.aa;scene.userData.graphicsFog=picture.fog;scene.userData.graphicsAO=picture.ambientOcclusion;
+    // The ground's shader, and how far modelled trees and plants reach on this many rows (quality-levels.ts forestReach).
+    scene.userData.graphicsGround=picture.groundDetail;scene.userData.graphicsForest=picture.forestDetail;scene.userData.graphicsRows=Math.floor(h*pixelRatio);
     renderer.getSize(rendererSize);if(rendererSize.x!==w||rendererSize.y!==h||renderer.getPixelRatio()!==pixelRatio)renderer.setDrawingBufferSize(w,h,pixelRatio);camera.aspect=w/h;camera.updateProjectionMatrix();
-    atmosphere.resize(w,h,pixelRatio);terrain.water.setQuality(settings.reflections,settings.waterDetail);
-    shadowDirty=sunShadow.setQuality(settings.shadows)||shadowDirty;
+    atmosphere.resize(w,h,pixelRatio);terrain.water.setQuality(picture.reflections,picture.waterDetail,renderer);
+    shadowDirty=sunShadow.setQuality(picture.shadows)||shadowDirty;
+  };
+  /** A new picture at once: the menu, a dev hook, or behind the veil. */
+  const applyPicture=()=>{picture=wanted=effective();resize();filterTextures();};
+  /** In play one costly thing at a time (auto-quality.ts nextStep). The textures' new filtering comes with the next walk through the
+   *  scene, a slice a frame (walkScene, every few seconds): all of them at once took 10 ms. */
+  const stepPicture=(now:number)=>{
+    if(picture===wanted||now-steppedAt<STEP_MS)return;
+    picture=nextStep(picture,wanted);steppedAt=now;resize();
   };
   // Moving the window to a screen with another pixel density changes devicePixelRatio without always firing a resize.
   let densityQuery:MediaQueryList|undefined;
@@ -816,11 +908,11 @@ export async function createGame(container:HTMLElement,hud?:LoadingHud):Promise<
   window.addEventListener('mouseup',mouseUp);window.addEventListener('mousemove',mouseMove);
   window.addEventListener('keydown',keyDown);window.addEventListener('keyup',keyUp);
   window.addEventListener('blur',blur);window.addEventListener('focus',focus);window.addEventListener('resize',resize);window.visualViewport?.addEventListener('resize',resize);window.addEventListener('orientationchange',clearInput);
-  document.addEventListener('pointerlockchange',lockChange);document.addEventListener('pointerlockerror',lockError);document.addEventListener('visibilitychange',visibilityChange);
+  document.addEventListener('pointerlockchange',lockChange);document.addEventListener('pointerlockerror',lockError);document.addEventListener('visibilitychange',visibilityChange);document.addEventListener('fullscreenchange',guardTab);
   renderer.domElement.addEventListener('touchstart',touchStart,{passive:false});
   renderer.domElement.addEventListener('touchmove',touchUpdate,{passive:false});
   renderer.domElement.addEventListener('touchend',touchEnd);renderer.domElement.addEventListener('touchcancel',touchEnd);
-  const teleport=(x:number,z:number)=>{player.set(x,heightAt(x,z)+(flying?5:0),z);velocity.set(0,0,0);jumpVelocity=0;airborne=false;jumpRequested=false;};
+  const teleport=(x:number,z:number)=>{player.set(x,heightAt(x,z)+(flying?5:0),z);velocity.set(0,0,0);jumpVelocity=0;airborne=false;legs.reset();};
   function placeAtHome(){
     const at=world2?.wakePoint(channel.slot)??startPoint;
     teleport(at.x,at.z);if(!flying)player.y=characterSupportAt(player.x,player.z,player.y+.5,heightAt,collisions);
@@ -828,10 +920,11 @@ export async function createGame(container:HTMLElement,hud?:LoadingHud):Promise<
   }
   let guestPlaced=false;
   const admin=createAdmin(container,{
-    device,settings,volumeChanged:()=>audio.setVolumes(settings),listening:(on)=>audio.listen(on),settingsChanged:()=>{try{localStorage.setItem('silence-settings',JSON.stringify(settings));}catch{}diagnosticRatio=undefined;resize();filterTextures();},
+    settings,picture:()=>wanted,autoNote:()=>autoRunning()?auto.note(settings.frameCap):undefined,volumeChanged:()=>audio.setVolumes(settings),listening:(on)=>audio.listen(on),settingsChanged:()=>{try{localStorage.setItem('silence-settings',JSON.stringify(settings));}catch{}diagnosticRatio=undefined;lockKeys=movementKeys(settings.bindings);if(!settings.crouchToggle)crouchLatched=false;
+      if(settings.resolution!==drawnResolution){drawnResolution=settings.resolution;auto.reset();}applyPicture();},
     getState:()=>({hours,day:gameRun.day,cycleSpeed,flying,position:player.toArray(),fps:Math.round(1000/frameAverage),solids:collisions.stats().solids}),
     setHours:(h)=>{setClock(h);},setSpeed:(speed)=>{cycleSpeed=speed;},
-    setFlying:(value)=>{flying=value;jumpVelocity=0;airborne=false;jumpRequested=false;velocity.set(0,0,0);if(!flying)player.y=characterSupportAt(player.x,player.z,player.y,heightAt,collisions);},
+    setFlying:(value)=>{flying=value;jumpVelocity=0;airborne=false;legs.reset();velocity.set(0,0,0);if(!flying)player.y=characterSupportAt(player.x,player.z,player.y,heightAt,collisions);},
     spawn:(mode)=>{camera.getWorldDirection(forward);encounters.spawn(player,forward,mode);},dismiss:()=>{encounters.dismiss(elapsed);shadowDirty=true;},teleport,
     visibility:(open)=>{
       clearInput();
@@ -840,7 +933,10 @@ export async function createGame(container:HTMLElement,hud?:LoadingHud):Promise<
         pointerWasLocked=false;
         if(document.pointerLockElement===renderer.domElement)document.exitPointerLock();
         void audio.suspend();
+        // With the menu up is the one moment in a session the automatic quality may go back up a level.
+        if(autoAdjusting()){const level=auto.level;auto.menu(performance.now(),settings.frameCap);if(auto.level!==level)applyPicture();}
       }else start(coarse);
+      guardTab();
     },
   });
   const support=(x:number,z:number,y:number)=>characterSupportAt(x,z,y,movementGround,collisions,.05);
@@ -849,7 +945,7 @@ export async function createGame(container:HTMLElement,hud?:LoadingHud):Promise<
   const capture=createCaptureScene({scene,camera,world:collisions,support,groundSound,crew,encounters,audio,torch:flashlight.light});
   const peerPosition=new THREE.Vector3(),peerForward=new THREE.Vector3(),orbitHead=new THREE.Vector3();
   const cm=(n:number)=>Math.round(n*100)/100;
-  const pose=():Pose=>({x:player.x,y:player.y,z:player.z,yaw,pitch,crouch:cameraHeight<1.38,torch:flashlight.active&&!rescue.mine(),torchOwned:flashlight.owned||undefined,bike:bike.mounted,
+  const pose=():Pose=>({x:player.x,y:player.y,z:player.z,yaw,pitch,crouch:cameraHeight<1.38,torch:flashlight.active&&!rescue.mine()&&!hides?.busy,torchOwned:flashlight.owned||undefined,bike:bike.mounted,
     parked:channel.online&&!bike.mounted&&bikeView?.loaded?{x:cm(bike.position.x),y:cm(bikeView.root.position.y),z:cm(bike.position.z),
       yaw:cm(bikeView.yaw),slope:cm(bikeView.root.rotation.x),loaded:bike.loadKind?true:undefined}:undefined,
     riding:bike.mounted&&bikeView?{heading:bike.heading,slope:bikeView.root.rotation.x,lean:bikeView.lean,wheel:bikeView.wheelAngle,crank:bikeView.crankAngle,steer:bikeView.steer}:undefined});
@@ -859,7 +955,7 @@ export async function createGame(container:HTMLElement,hud?:LoadingHud):Promise<
     note:(text,seconds)=>field.note(text,seconds),
     restored(id,at){
       if(id===channel.me){
-        clearInput();world2?.letGo();teleport(at.x,at.z);player.y=at.y;
+        clearInput();crouchLatched=false;world2?.letGo();teleport(at.x,at.z);player.y=at.y;
         lastFoot.copy(player);steps.reset();pitch=-.12;
         blinkUntil=performance.now()+400;shadowDirty=true;
       }else{
@@ -880,7 +976,9 @@ export async function createGame(container:HTMLElement,hud?:LoadingHud):Promise<
     else if(n.source==='stone'||n.source==='water'||n.source==='bicycle'||n.source==='ladder')audio.foley(n.source,at);
     else if(n.source==='footstep')audio.hikerStep(at,n.loudness,!!(hiker&&world2?.indoors(hiker)));
     else if(n.source==='door'){at.y+=.78;audio.foley('door',at);}
+    else if(n.source==='hide'||n.source==='creak')audio.foley(n.source,at,undefined,n.loudness<NOISE.hide/2?.5:1);
     else if(n.source==='bell'){at.y+=.84;bikeAudio.bell(Math.random,at);}
+    else if(n.source==='siren-wind')world2?.jobs.windHeard();
   };
   const inviteButton=document.createElement('button');inviteButton.textContent='Copy room link';inviteButton.hidden=true;
   container.querySelector('.silence-admin header')?.appendChild(inviteButton);
@@ -894,6 +992,11 @@ export async function createGame(container:HTMLElement,hud?:LoadingHud):Promise<
       audio.foley('pickup');
       const action=coarse?'Tap Pebble':`[${keyLabel(settings.bindings.lure)}]`;
       field.note(`Pebbles ${pebbleCount()}/${PEBBLE_CAPACITY} · ${action} to throw`,1.6);
+    },
+    flarePicked(){
+      audio.foley('pickup');
+      const action=coarse?'Tap Flare':`[${keyLabel(settings.bindings.flare)}]`;
+      field.note(`Flares ${flareCount()}/${FLARE.carry} · ${action} to strike`,1.6);
     },
     attending:()=>rescue.attending,incapacitatedAt:id=>{const d=rescue.host.fallen(id);return d&&rescue.location(d);},
     intent(id,serial,request,receipt){
@@ -942,6 +1045,12 @@ export async function createGame(container:HTMLElement,hud?:LoadingHud):Promise<
       inviteButton.hidden=true;arrival?.disconnected(reason);
     },
   });
+  if(world2)hides=createHides({scene,container,interaction:world2.interaction,collisions,heightAt,sites:HIDE_SITES,me:channel.me,rooms:()=>party?.hides,
+    player,camera,stand:(x,z)=>teleport(x,z),turn:(y,p)=>{yaw=lastYaw=y;pitch=p;},
+    noise:(source,loudness,x,z)=>noise.emit({type:'noise',source,loudness,x,z}),
+    sound:(source,quiet)=>audio.foley(source,undefined,undefined,quiet?.5:1),note:(text,seconds)=>field.note(text,seconds),
+    allowed:()=>isActive()&&!grab&&!bike.mounted&&!flying&&!airborne&&!world2.climbing&&!rescue.mine()&&!rescue.carried()&&rescue.attending===undefined,
+    crouched:()=>held('crouch'),reducedMotion:()=>settings.reducedMotion});
   /** All sounds go to one brain. For touch and door reach use the closest eligible hiker.
    * Everybody's beam and view still count, including a friend covering a retreat. */
   const hunt=(dt:number,darkness:number,crouch:boolean,sprinting:boolean,inWater:boolean,climbing:boolean)=>{
@@ -962,7 +1071,7 @@ export async function createGame(container:HTMLElement,hud?:LoadingHud):Promise<
         if(grab ? taken!==key : dist>=closest||sheltered(p))continue;
         closest=dist;id=key;subject=peerPosition.set(p.x,p.y,p.z);
         heading=peerForward.set(-Math.sin(p.yaw)*Math.cos(p.pitch),Math.sin(p.pitch),-Math.cos(p.yaw)*Math.cos(p.pitch));
-        Object.assign(input,{vx:0,vz:0,crouching:p.crouch,indoors:world2?.indoors(p),untouchable:!!grab||gameRun.over});
+        Object.assign(input,{vx:0,vz:0,crouching:p.crouch,indoors:world2?.indoors(p),untouchable:!!grab||gameRun.over,hidden:party.hides.of(key)});
       }
     }
     input.hiker=id;
@@ -972,30 +1081,21 @@ export async function createGame(container:HTMLElement,hud?:LoadingHud):Promise<
   densityChanged();
   let frame=0;
   let filtered=new WeakMap<THREE.Texture,number>(),filteredAt=-1;const anisotropy=renderer.capabilities.getMaxAnisotropy();
-  // Anisotropic filtering is paid on every texture read. The ground and the road, seen at a grazing angle to the horizon,
-  // need all of it and set their own (game/render/world/terrain.ts). Everything else was given the same 16x and it was the largest
-  // per-pixel cost found (1.3 ms of a 12 ms frame on the road): leaf, needle and grass cards face the camera and gain
-  // nothing from it, so they get 2x. Bark, rocks, logs, props and the creature get 8x (16x on a discrete card): trunks and boulders are seen edge-on at a
-  // few metres, where 4x smeared their bark and lichen. alphaHash is not a card: the forest's instanced bark, rocks and logs carry
-  // it for their distance dissolve (forest.ts fadeInstances), and counting it put all of them on the cards' 2x.
-  const filterFor=(material:THREE.Material)=>{
-    const wanted=Math.min(anisotropy,settings.anisotropy);
-    if(!perfOn('filterPolicy'))return wanted;
-    const card=material.alphaTest>0||material.alphaToCoverage||material.transparent;
-    // Solid materials: 8x where it was measured to cost (Apple, shared-memory GPUs), the full setting on a discrete card (device.ts).
-    return Math.min(wanted,card?2:device.policy.solidAnisotropy);
-  };
+  // What each texture gets is in render/gpu/filter-policy.ts (the setting is the most any may have). Streamed textures are set here as they
+  // arrive; the walk through the scene (walkScene) then settles every one, the arrays and the shaders' own included.
+  const mostFilter=()=>Math.min(anisotropy,picture.anisotropy,device.policy.solidAnisotropy);
+  const wantedFilter=(t:THREE.Texture,card:boolean)=>perfOn('filterPolicy')?filterFor(t,card,mostFilter()):Math.min(anisotropy,picture.anisotropy);
   function filterTextures(){
     // A texture shared by two kinds of material keeps the higher of the two; a change of the setting starts over.
-    if(filteredAt!==settings.anisotropy){filtered=new WeakMap();filteredAt=settings.anisotropy;}
-    scene.traverse(o=>{if(!(o instanceof THREE.Mesh))return;for(const material of Array.isArray(o.material)?o.material:[o.material]){const af=filterFor(material);for(const value of Object.values(material))if(value instanceof THREE.Texture&&!value.isRenderTargetTexture&&value.image?.width>0&&value.image?.complete!==false&&(filtered.get(value)??-1)<af){filtered.set(value,af);if(value.anisotropy!==af){value.anisotropy=af;value.needsUpdate=true;}}}});}
+    if(filteredAt!==picture.anisotropy){filtered=new WeakMap();filteredAt=picture.anisotropy;}
+    scene.traverse(o=>{if(!(o instanceof THREE.Mesh))return;for(const material of Array.isArray(o.material)?o.material:[o.material]){const card=isCard(material);for(const value of Object.values(material))if(value instanceof THREE.Texture&&!value.isRenderTargetTexture&&value.image?.width>0&&value.image?.complete!==false){const af=wantedFilter(value,card);if((filtered.get(value)??-1)<af){filtered.set(value,af);if(value.anisotropy!==af)setAnisotropy(renderer,value,af);}}}});}
   // Props stream in with textures of up to 4096 px and their own shader programs. pois.ts hands each model to this queue as it arrives; one
   // texture or one light state's programs is built per step, with a pause that grows with the cost of the last step (game/render/gpu/gpu-warmup.ts).
   // The light states the warm-ups cover: whatever changes the scene's light count, torch on or off and the street lamps lit or not.
   // With a steady torch (flashlight.ts) only the lamps do: half the programs to compile, and switching the torch on swaps none.
   const steadyTorch=perfOn('steadyTorchLight'),torchStates=steadyTorch?1:2;
   const torchOnIn=(state:number)=>steadyTorch||state%2===1,lampsLitIn=(state:number)=>state>=torchStates;
-  const lampStates=()=>torchStates*(!perfOn('steadyStreetLights')&&world2?.debug.streetLights.count?2:1),slicer=createTextureSlicer(renderer),shadowPrograms=createShadowProgramWarmer(renderer),lightSync=new THREE.Object3D();
+  const lampStates=()=>torchStates*(!perfOn('steadyStreetLights')&&world2?.debug.streetLights.count?2:1),slicer=createTextureSlicer(renderer),compressor=createTextureCompressor(renderer),shadowPrograms=createShadowProgramWarmer(renderer),lightSync=new THREE.Object3D();
   // Shader programs where the GPU compiles them off the page's thread (KHR_parallel_shader_compile: ANGLE offers it on Direct3D 11 and
   // on Metal). three.js links a program when a draw first needs it and that draw then waits for the compiler. On Direct3D 11 that is
   // 0.85 s a program on average and up to 13 s for the largest, one after another, with the page and Chrome's whole GPU process stalled
@@ -1018,30 +1118,45 @@ export async function createGame(container:HTMLElement,hud?:LoadingHud):Promise<
       if(perfOn('shadowWarmup'))renderer.compile(lightSync,camera,scene);
     }
   }
-  const linking=new WeakMap<THREE.Object3D,{state:number;programs:(Program|undefined)[]}>();
+  let linking=new WeakMap<THREE.Object3D,{state:number;programs:(Program|undefined)[]}>();
   let programScan=-Infinity,linkedFor=-2;
-  const uploaded=new WeakMap<THREE.Source,number>(),budgetUploads=perfOn('loadBudget');
-  let frameTexels=0,sceneQueued=false;
+  let uploaded=new WeakMap<THREE.Source,number>(),frameTexels=0,sceneQueued=false;
+  const budgetUploads=perfOn('loadBudget'),decodeAhead=createDecodeAhead();
+  compressor?.prime();
+  /** A queued texture's plain upload; 'done' once it is on the GPU with its mips. */
+  const rawUpload=(t:THREE.Texture,urgent:boolean)=>{
+    // Reusing a shared material should not copy each tile of its atlas from the CPU again.
+    // initTexture still registers each view with three.js, including views with different samplers.
+    if(budgetUploads&&uploaded.get(t.source)===t.source.version){decodeAhead.upload(t,()=>renderer.initTexture(t));return 'done' as const;}
+    // Already there (a draw got to it first): slicing it in again would be wasted work.
+    const held=renderer.properties.get(t) as {__webglTexture?:unknown;__version?:number};
+    if(held.__webglTexture&&held.__version===t.version&&!slicer.busy(t)){decodeAhead.drop(t);uploaded.set(t.source,t.source.version);return 'done' as const;}
+    // Behind the veil an <img>'s picture is decoded off this thread first (decode-ahead.ts).
+    if(loading&&!decodeAhead.ready(t))return 'wait' as const;
+    if(loading&&budgetUploads){
+      const pixels=t.image.width*t.image.height;
+      if(frameTexels&&frameTexels+pixels>8*1024*1024)return 'wait' as const;
+      frameTexels+=pixels;
+    }else if(perfOn('slicedUpload')){
+      const status=slicer.upload(t,urgent);
+      if(status==='done'){decodeAhead.drop(t);uploaded.set(t.source,t.source.version);}
+      return status;
+    }
+    decodeAhead.upload(t,()=>renderer.initTexture(t));uploaded.set(t.source,t.source.version);return 'done' as const;
+  };
   const gpuWarmup=createGpuWarmup({
     states:lampStates(),
+    prepare:textures=>{if(loading)decodeAhead.want(textures);},
     upload:(t,urgent)=>{
       if(!(t.image?.width>0)||t.image?.complete===false)return 'wait';
-      // A streamed prop's texture: the filtering pass above settles its final quality once the model is in the scene.
-      const af=Math.min(anisotropy,settings.anisotropy,perfOn('filterPolicy')?device.policy.solidAnisotropy:16);
-      if(!filtered.has(t)){filtered.set(t,af);if(t.anisotropy!==af){t.anisotropy=af;t.needsUpdate=true;}}
-      // Reusing a shared material should not copy each tile of its atlas from the CPU again.
-      // initTexture still registers each view with three.js, including views with different samplers.
-      if(budgetUploads&&uploaded.get(t.source)===t.source.version){renderer.initTexture(t);return 'done';}
-      if(loading&&budgetUploads){
-        const pixels=t.image.width*t.image.height;
-        if(frameTexels&&frameTexels+pixels>8*1024*1024)return 'wait';
-        frameTexels+=pixels;
-      }else if(perfOn('slicedUpload')){
-        const status=slicer.upload(t,urgent);
-        if(status==='done')uploaded.set(t.source,t.source.version);
-        return status;
-      }
-      renderer.initTexture(t);uploaded.set(t.source,t.source.version);return 'done';
+      // A streamed prop's texture comes without any filtering of its own (1): solid until the walk finds what wears it. Given to every
+      // texture and kept as the higher of two, this left leaves and normals at 16x whatever the policy said.
+      if(t.anisotropy===1&&t.minFilter===THREE.LinearMipmapLinearFilter&&!uploaded.has(t.source))t.anisotropy=wantedFilter(t,false);
+      if(!compressor)return rawUpload(t,urgent);
+      // Then block-compressed, one texture at a time so only one is ever held both ways (texture-compressor.ts).
+      if(compressor.claim(t)){decodeAhead.drop(t);return 'done';}
+      if(!compressor.busy(t)){const status=rawUpload(t,urgent);if(status!=='done')return status;}
+      return compressor.step(t,urgent,loading);
     },
     compile:(object,state)=>{
       // In play a streamed prop waits, hidden, until its programs have compiled, so its first draw does not stall on the compiler.
@@ -1054,6 +1169,44 @@ export async function createGame(container:HTMLElement,hud?:LoadingHud):Promise<
     },
   });
   scene.userData.gpuWarmup=gpuWarmup;
+  /** Queues whatever reached the GPU outside the queue (texture arrays, first draws) to be compressed, and gives
+   *  every texture the filtering its use is worth (filter-policy.ts). */
+  function compressScene(){for(sceneWalk=walkScene(()=>false);sceneWalk;)stepWalk();}
+  // In play the walk goes a slice a frame: done at once it took 10 ms, a dropped frame every four seconds.
+  const walkSlice=createSlice(.3),filterSet=new WeakMap<object,number>();let sceneWalk:Generator<void,void,void>|undefined;
+  const stepWalk=()=>{if(sceneWalk&&runSlice(sceneWalk,walkSlice))sceneWalk=undefined;};
+  function* walkScene(over:()=>boolean):Generator<void,void,void>{
+    // What each texture is worth over all its materials. Views of one picture can share one GPU texture: it takes the best of theirs.
+    const wants=new Map<THREE.Texture,number>(),best=new Map<unknown,number>();
+    const each=(t:THREE.Texture,material:THREE.Material)=>{
+      if(t.isRenderTargetTexture||(t as THREE.DepthTexture).isDepthTexture||t.minFilter!==THREE.LinearMipmapLinearFilter)return;
+      // Only a shader's own texture (not one of the material's maps) that its maker wanted plain stays plain.
+      const own=t.anisotropy>1||Object.values(material).includes(t);if(!own)return;
+      const af=Math.max(wants.get(t)??1,wantedFilter(t,isCard(material))),handle=(renderer.properties.get(t) as {__webglTexture?:WebGLTexture}).__webglTexture;
+      wants.set(t,af);if(handle)best.set(handle,Math.max(best.get(handle)??1,af));
+    };
+    let list:THREE.Texture[]=[];
+    // With nothing waiting, the bitmaps of pictures now held as blocks are closed too.
+    if(compressor)list=yield* compressor.scan(scene,()=>gpuWarmup.pending===0&&!loading,over,each);
+    else{const seen=new Set<THREE.Material>();scene.traverse(o=>{const m=(o as THREE.Mesh).material;if(m)for(const material of Array.isArray(m)?m:[m])if(!seen.has(material)){seen.add(material);materialTextures(renderer,material,t=>each(t,material));}});}
+    for(const [t,af] of wants){
+      const handle=(renderer.properties.get(t) as {__webglTexture?:WebGLTexture}).__webglTexture,most=handle?best.get(handle)??af:af;
+      if(filterSet.get(handle??t)!==most||t.anisotropy!==most){filterSet.set(handle??t,most);filtered.set(t,most);setAnisotropy(renderer,t,most);}
+    }
+    if(list.length)gpuWarmup.add({label:'textures',textures:list});
+  }
+  // A lost context (game/render/gpu/context-loss.ts): what was uploaded or linked is gone. Compressed textures are queued again,
+  // and what was drawn once from them (impostor atlases, the far shadow) is drawn again when they are back.
+  const offContextLoss=onContextLoss(renderer,{
+    lost:()=>{uploaded=new WeakMap();linking=new WeakMap();warmupFence=null;},
+    restored:()=>{
+      const again=compressor?.lost()??[];
+      if(again.length){compressor?.prime();gpuWarmup.add({label:'textures',textures:again,onDone:()=>rebuildBaked(renderer)});}
+      else rebuildBaked(renderer);
+      if(loading){warmupDraws=0;sceneQueued=false;}
+      texturesDirty=true;shadowDirty=true;sunDirty=true;
+    },
+  });
   scene.userData.limitLod=(texture:THREE.Texture,min:number)=>limitLod(renderer,texture,min);
   const diagnostic={ready:true,position:player,elapsed:0,darkness:0,fps:60,drawCalls:0,triangles:0,active:false,pace,audio,
     flashlightStatus(){return flashlight.inspect();},
@@ -1068,6 +1221,8 @@ export async function createGame(container:HTMLElement,hud?:LoadingHud):Promise<
       else return 'unknown: screech, grab, hiss, stalk, knock, branch, breath, call, reveal';
       return 'playing '+name;
     },
+    /** Dev: every hide with its place and who is in it; get into one (crouched with `quiet`), and out. */
+    hides(){return hides?.list();},hide(id:string,quiet=false){return hides?.enter(id,quiet);},unhide(){return hides?.leave();},
     creatureModelStatus(){return encounters.modelStatus();},
     creatureVisibility(){return encounters.visibilityStatus();},
     creatureNavigation(){return encounters.navigationStatus();},
@@ -1115,7 +1270,7 @@ export async function createGame(container:HTMLElement,hud?:LoadingHud):Promise<
     rescue(){return structuredClone(rescue.state());},
     creatureStep(dt:number,time:number,speed:number){return encounters.previewStep(dt,time,speed);},
     setRatio(r:number){diagnosticRatio=r;pixelRatio=r;renderer.setPixelRatio(r);resize();},
-    graphics(){const gl=renderer.getContext();return{device:describeDevice(device),policy:device.policy,timer:!!gl.getExtension('EXT_disjoint_timer_query_webgl2'),version:gl.getParameter(gl.VERSION),size:renderer.getDrawingBufferSize(new THREE.Vector2()).toArray(),memory:renderer.info.memory,anisotropy:Math.min(anisotropy,settings.anisotropy),settings:{...settings,bindings:undefined},shadowSize:sunShadow.size,antialias:settings.aa,pacing:'requestAnimationFrame'};},
+    graphics(){const gl=renderer.getContext();return{device:describeDevice(device),policy:device.policy,timer:!!gl.getExtension('EXT_disjoint_timer_query_webgl2'),version:gl.getParameter(gl.VERSION),size:renderer.getDrawingBufferSize(new THREE.Vector2()).toArray(),memory:renderer.info.memory,anisotropy:Math.min(anisotropy,picture.anisotropy),settings:{...settings,bindings:undefined},picture:{...picture},shadowSize:sunShadow.size,antialias:picture.aa,pacing:'requestAnimationFrame'};},
     /** Open, close or (no argument) toggle the paper map; returns whether it is open. */
     map(open?:boolean){if(open===undefined)islandMap?.toggle();else if(open)islandMap?.open();else islandMap?.close();return islandMap?.isOpen;},
     inventory(){const rows:{name:string,triangles:number,instances:number}[]=[];scene.traverse(o=>{if(o instanceof THREE.Mesh){const count=o instanceof THREE.InstancedMesh?o.count:1;rows.push({name:o.name||o.parent?.name||o.type,triangles:((o.geometry.index?.count??o.geometry.attributes.position.count)/3)*count,instances:count});}});return rows.sort((a,b)=>b.triangles-a.triangles).slice(0,25);},
@@ -1171,9 +1326,18 @@ export async function createGame(container:HTMLElement,hud?:LoadingHud):Promise<
       /** Changes whenever the game is rebuilt (a hot update remounts it without reloading the page); a measurement is only valid if it did not change. */
       instance:Math.round(performance.now()*1000),
       drive(on:boolean,creature=false){benchActive=on;benchCreature=creature;if(on){arrival?.hide();entered=true;}if(!on)benchHeld.clear();},
+      /** An unseen hiker standing at (x, z), so that what gives way to one can be watched from outside; none without arguments. */
+      hiker(x?:number,z=0){benchHiker=x===undefined?undefined:new Map([['bench',{x,y:heightAt(x,z),z}]]);},
       hold(...actions:Action[]){benchHeld.clear();for(const a of actions)benchHeld.add(a);},
       start(){probe?.start();},stop(){return probe?.stop()??[];},
       switches:perfSwitches,on:perfOn,
+      /** The automatic quality: what runs and why. quality('low') holds a level and quality('auto') lets go; {gpuLoad:ms} adds a made-up
+       *  GPU cost (ms at High), and {live:true} lets it adjust while the bench drives or the window has no focus. */
+      quality(ask?:QualityLevel|'auto'|{gpuLoad?:number;live?:boolean}){
+        if(typeof ask==='string'){auto.force(ask==='auto'?undefined:ask);applyPicture();}
+        else if(ask){if(ask.gpuLoad!==undefined)auto.load=ask.gpuLoad;if(ask.live!==undefined)auto.live=ask.live;}
+        return{setting:settings.quality,running:autoRunning(),picture:{...picture},...auto.state(settings.frameCap)};
+      },
       setSpeed(speed:number){cycleSpeed=speed;},
       /** True once nothing is still streaming in: loading done, no asset in flight, terrain chunks cut, props loaded. */
       settled(){return !loading&&forest.ready&&pendingAssets===0&&terrain.streamingStats.pendingChunks===0&&(world2?world2.debug.pois.ready():true)&&!!scene.getObjectByName('Photographic forest understory')?.userData.ready&&gpuWarmup.pending===0;},
@@ -1190,6 +1354,8 @@ export async function createGame(container:HTMLElement,hud?:LoadingHud):Promise<
       torch(on:boolean){const s=flashlight.inspect();if(s.owned&&s.on!==on)flashlight.toggle();},
       /** GPU texture memory estimate by source file, with duplicate uploads called out. */
       textures(){return textureReport(scene);},
+      /** Decodes every compressed texture on the GPU and compares it with its image (game/dev/texture-check.ts). */
+      textureCheck(options?:{limit?:number}){return import('../dev/texture-check').then(m=>m.checkTextures(renderer,scene,compressor,options));},
       /** What the GPU warm-up queue has done so far and what is left. */
       warmup(){return{pending:gpuWarmup.pending,log:gpuWarmup.log()};},
       /** What the camera would submit, grouped by mesh name (frustum and layer tests only). */
@@ -1210,6 +1376,8 @@ export async function createGame(container:HTMLElement,hud?:LoadingHud):Promise<
       startup(){return startupMarks.slice();},
       /** The terrain height cache on this thread: blocks held, and how many were built from scratch and how long that took. */
       heights(){return terrainHeightStats();},
+      /** Programs three.js looked up again over the next `frames` frames, per frame and by material (none on a settled frame). */
+      async programLookups(frames=60){const count=countProgramLookups(renderer);for(let i=0;i<frames;i++)await new Promise(requestAnimationFrame);const rows=count.stop();return{perFrame:rows.reduce((a,r)=>a+r[1],0)/frames,rows};},
       /** Names of the compiled shader programs, to see which ones appeared between two moments. */
       programNames(){return (renderer.info.programs??[]).map(p=>`${p.name}#${(p as unknown as {id:number}).id}`);},
       renderInfo(){const i=renderer.info;return{programs:i.programs?.length??0,textures:i.memory.textures,geometries:i.memory.geometries,lights:(()=>{let n=0;scene.traverse(o=>{if((o as THREE.Light).isLight&&o.visible)n++;});return n;})(),buffer:renderer.getDrawingBufferSize(new THREE.Vector2()).toArray()};},
@@ -1219,6 +1387,8 @@ export async function createGame(container:HTMLElement,hud?:LoadingHud):Promise<
   };
   if(import.meta.env.DEV)(window as unknown as {__SILENCE__:typeof diagnostic}).__SILENCE__=diagnostic;
 
+  // __WORLD__.flares: give(n) fills the pocket, light(x,z) sets one burning (by default 4 m toward -z of you), stats().
+  if(import.meta.env.DEV&&world2)Object.assign(world2.debug,{flares:{give:(n=FLARE.carry)=>party?.flares.give(n),light:(x=player.x,z=player.z-4)=>party?.flares.light(x,z),stats:()=>flares?.stats()}});
   if(import.meta.env.DEV&&world2)(window as unknown as {__WORLD__:typeof world2.debug}).__WORLD__=world2.debug;
   let stepping=false;
   const testPage=window as Window&{render_game_to_text?:()=>string;advanceTime?:(ms:number)=>void};
@@ -1267,7 +1437,10 @@ export async function createGame(container:HTMLElement,hud?:LoadingHud):Promise<
       const d=t as unknown as {isRenderTargetTexture?:boolean;isDepthTexture?:boolean;isCubeTexture?:boolean;isData3DTexture?:boolean;isCompressedTexture?:boolean};
       if(d.isRenderTargetTexture||d.isDepthTexture||d.isCubeTexture||d.isData3DTexture||d.isCompressedTexture)return;
       if(!(t.image?.width>0)||t.image?.complete===false)return;
-      if((renderer.properties.get(t) as {__webglTexture?:unknown}).__webglTexture)return;
+      // On the GPU as it stands. One sent before its filtering was settled (the distant forest's bake takes the trees' maps early) is
+      // queued again here, rather than decoded and sent anew by the warm-up draw.
+      const sent=renderer.properties.get(t) as {__webglTexture?:unknown;__version?:number};
+      if(sent.__webglTexture&&sent.__version===t.version)return;
       if(queued){filtered.set(t,t.anisotropy);pending.push(t);}else renderer.initTexture(t);
     };
     scene.traverse(o=>{
@@ -1275,8 +1448,14 @@ export async function createGame(container:HTMLElement,hud?:LoadingHud):Promise<
       for(const material of Array.isArray(m)?m:[m]){
         for(const v of Object.values(material))add(v);
         const uniforms=(material as THREE.ShaderMaterial).uniforms;if(uniforms)for(const key of Object.keys(uniforms))add(uniforms[key]?.value);
+        // The pictures a patched material's shader reads (the ground's, the creature's skin) are only in its compiled uniforms;
+        // left out, each was decoded and uploaded in the middle of the first draw that used it.
+        const compiled=(renderer.properties.get(material) as {uniforms?:Record<string,{value:unknown}>}).uniforms;
+        if(compiled)for(const key in compiled){const v=compiled[key]?.value as THREE.Texture|undefined;if(v?.isTexture&&v.image instanceof HTMLImageElement)add(v);}
       }
     });
+    // The forest's own maps too, rather than all in the warm-up draw's frame (forest.ts warmupTextures).
+    for(const t of forest.impostorSource.textures)add(t);
     if(pending.length)gpuWarmup.add({label:'scene',textures:pending});
   }
   const warmupTotal=()=>perfOn('lampWarmup')?lampStates():torchStates;
@@ -1284,7 +1463,7 @@ export async function createGame(container:HTMLElement,hud?:LoadingHud):Promise<
     // Draw the rig and its depth material with every light configuration while
     // the loading veil still covers the canvas. A compile alone would leave
     // skin buffers, bone textures, and texture uploads to the first encounter.
-    if(warmupDraws===0){forest.warmupTextures(renderer);farForest?.update();farScatter?.update();farPlants?.update();if(perfOn('streamWarmup'))uploadSceneTextures();if(perfOn('slicedUpload'))slicer.prime();}
+    if(warmupDraws===0){forest.warmupTextures(renderer);farForest?.update();farScatter?.update();farPlants?.update();if(perfOn('streamWarmup'))uploadSceneTextures();if(perfOn('slicedUpload'))slicer.prime();if(perfOn('streamWarmup'))compressScene();}
     const light=flashlight.light,wasVisible=creature.visible,beamWasVisible=light.visible,intensityWas=light.intensity,flashWas=scene.userData.flashlight;
     const listener=scene.getObjectByName('The Listener'),listenerWasVisible=listener?.visible;
     if(listener)listener.visible=true;
@@ -1300,6 +1479,7 @@ export async function createGame(container:HTMLElement,hud?:LoadingHud):Promise<
     // are first bound here and not on the night the player switches it on.
     if(light.visible){light.intensity=14;scene.userData.flashlight=light;}
     const unlit=lampsLitIn(warmupDraws)?world2?.debug.streetLights.warm():undefined;
+    const unstruck=flares?.warm();
     // Direct3D 11 (ANGLE) builds part of each program only at its first real draw, for the vertex layout and the render target it
     // meets there; a compile alone leaves that to whichever frame first shows the thing. So the warm-up draws draw the whole world,
     // not just the view from the start: the cabin, the far props, everything in every light state, behind the veil.
@@ -1309,15 +1489,26 @@ export async function createGame(container:HTMLElement,hud?:LoadingHud):Promise<
     try{atmosphere.render(elapsed,darkness);}finally{
       restoreHands();if(stars)stars.visible=!!starsVisible;
       for(const o of culled)o.frustumCulled=true;
-      unlit?.();creature.visible=wasVisible;if(listener)listener.visible=!!listenerWasVisible;light.visible=beamWasVisible;light.intensity=intensityWas;scene.userData.flashlight=flashWas;shadowDirty=true;
+      unlit?.();unstruck?.();creature.visible=wasVisible;if(listener)listener.visible=!!listenerWasVisible;light.visible=beamWasVisible;light.intensity=intensityWas;scene.userData.flashlight=flashWas;shadowDirty=true;
     }
     if(++warmupDraws===warmupTotal()){
       warmupFence=gl.fenceSync(gl.SYNC_GPU_COMMANDS_COMPLETE,0);gl.flush();
+      if(perfOn('streamWarmup'))compressScene();
       // Everything already in the scene, in every light state it can meet, shadow passes included: materials that were out of view
       // during the warm-up draws too. Queued now, it is worked off behind the veil (the drain below keeps loading on until it is),
       // instead of in 15 to 30 ms steps while the veil fades.
+      startupMark('warm-up drawn');
       if(perfOn('streamWarmup'))gpuWarmup.add({label:'scene',textures:[],object:scene});
     }
+  }
+
+  // The game starts indoors, which costs far less than the forest does: the frames the automatic quality times behind the veil
+  // are drawn from just outside the cabin door, looking away from it.
+  const outside=world2?.doorPoint();
+  function renderOutside(darkness:number){
+    const position=camera.position.clone(),turn=camera.quaternion.clone();
+    camera.position.set(outside!.x,heightAt(outside!.x,outside!.z)+1.69,outside!.z);camera.rotation.set(-.15,outside!.yaw+Math.PI,0,'YXZ');camera.updateMatrixWorld();
+    try{atmosphere.render(elapsed,darkness);}finally{camera.position.copy(position);camera.quaternion.copy(turn);camera.updateMatrixWorld();}
   }
 
   const mayDraw=createFrameLimit();
@@ -1337,11 +1528,12 @@ export async function createGame(container:HTMLElement,hud?:LoadingHud):Promise<
     // step ran the clock, the fades and the camera's easing backwards (the camera left the world, measurements and stills went wrong).
     const rawDelta=Math.max(0,Math.min(frameDuration/1000,.1));last=now;
     if(benchmarking)return;
+    guardTab();
     if(document.hidden&&!stepping)return;
     party?.tick(now,isActive()&&!grab);
     if(world2?.finished){void audio.suspend();world2.debug.runAudio.update(0,{position:camera.position,forward},false);return;}
     if(channel.guest)waiting.style.display=entered&&party?.waiting?'grid':'none';
-    if(!loading&&admin.open){admin.update(now);return;}
+    if(!loading&&admin.open){if(!cap)auto.idle(frameDuration,performance.now()-startCPU);admin.update(now);return;}
     const dt=Math.min(rawDelta,.04);
     frameAverage=frameAverage*.98+rawDelta*1000*.02;
     // One complete, continuous day every 24 active minutes; test tools can accelerate it.
@@ -1351,9 +1543,10 @@ export async function createGame(container:HTMLElement,hud?:LoadingHud):Promise<
       elapsed+=dt;
       // Shorten the first quiet afternoon. Timed repairs and any running machinery use the normal
       // one-minute hour so an objective's displayed seconds always match play time.
-      const rate=world2?runClockRate(gameRun.day,hours,machines.size,world2.objectiveState.repairs.pulls,cycleSpeed):cycleSpeed;
+      const rate=world2?runClockRate(gameRun.day,hours,machines.size+Number(world2.jobs.busy),world2.objectiveState.repairs.pulls,cycleSpeed):cycleSpeed;
       if(!channel.guest&&(!grab||grab.kind==='caught')){hours=(hours+dt*rate/60)%24;onRunEvents(gameRun.advance(hours));}
       if(!channel.guest)world2?.time(absHours());
+      party?.flares.update(dt);
       const hit=pebble.update(dt);
       stone.visible=pebble.flying;
       if(stone.visible)stone.position.copy(pebble.pos);
@@ -1400,7 +1593,10 @@ export async function createGame(container:HTMLElement,hud?:LoadingHud):Promise<
     const down=rescue.mine(),carrying=!!rescue.carried();
     const helping=rescue.state().down.find(d=>d.help?.by===channel.me);
     const watching=grab?.kind==='caught'&&taken&&taken!==channel.me&&!grab.respawned;
-    const locked=!!down||!!grab&&!watching;
+    // In a hide: no walking, no footsteps, hands and torch away.
+    if(down)hides?.drop();
+    hides?.update(active?dt:0,camera);
+    const tucked=!!hides?.busy,locked=!!down||!!grab&&!watching||tucked;
     if(bike.mounted&&(locked||flying))dismountBike();
     if(down){
       const at=rescue.location(down);
@@ -1409,35 +1605,46 @@ export async function createGame(container:HTMLElement,hud?:LoadingHud):Promise<
     }
     const directionZ=locked?0:(held('forward')?1:0)-(held('back')?1:0)-touchMove.y;
     const directionX=locked?0:(held('right')?1:0)-(held('left')?1:0)+touchMove.x;
-    const crouch=!locked&&!carrying&&!flying&&!world2?.climbing&&bike.allows('crouch')&&(!!helping||held('crouch'));
+    // A latched crouch is let go by whatever takes the body over.
+    if(down||bike.mounted||world2?.climbing)crouchLatched=false;
+    // Let go under something lower than standing height, the crouch stays until there is room (locomotion.ts).
+    const crouch=legs.stance(collisions,player,!!helping||held('crouch'),!locked&&!carrying&&!flying&&!world2?.climbing&&bike.allows('crouch'));
     // Asked to sprint: the key, or on touch a firm push on the stick. Whether the player really sprints is up to the stamina model
     // (game/sim/player/stamina.ts): it needs breath, movement and no crouching, flying or ladder, and it drives speed, field of view, noise and breathing.
     // A full jerry can is carried at a walk (objectives.ts canSprint).
     const heavy=world2?!canSprint(world2.objectiveState,world2.localPlayer):false;
-    const hurry=!locked&&!carrying&&!heavy&&bike.allows('sprint')&&((touchMove.lengthSq()>0&&touchPushed)||held('sprint'));
-    const run=stamina.update(active?dt:0,hurry&&!crouch&&!flying&&!wasClimbing,lastSpeed);
+    const sprintAsked=!locked&&!carrying&&!heavy&&bike.allows('sprint')&&((touchMove.lengthSq()>0&&touchPushed)||held('sprint'));
+    // Sideways or backwards the wish counts as walking.
+    const run=stamina.update(active?dt:0,sprintAsked&&sprintsToward(directionX,directionZ)&&!crouch&&!flying&&!wasClimbing,lastSpeed);
     const waterDistance=WORLD_V2?channelOffset(player.x,player.z):Math.abs(player.x-riverX(player.z));
-    let moveSpeed=carrying?1.65:crouch?.95:gaitSpeed(run.blend);
     const waterY=riverSurfaceAt(player.x,player.z);
     const inWater=waterY!==undefined&&player.y<waterY+.10;
     const swimming=!flying&&waterY!==undefined&&waterY-heightAt(player.x,player.z)>1.2&&player.y<waterY+.1;
-    if(inWater)moveSpeed*=wadeSpeedFactor(waterDepthAt(player.x,player.z));
     // Walking through dense living ground cover gives soft resistance; its thin stems
     // bend rather than behaving like rigid posts. Leaf litter and twigs remain stepable.
     const offTrail=exclusion(player.x,player.z);
-    if(!flying&&offTrail<.25)moveSpeed*=.88;
-    if(flying)moveSpeed=hurry?36:10;
     temp.set(directionX,0,-directionZ);if(temp.length()>1)temp.normalize();
-    if(flying)temp.applyEuler(new THREE.Euler(pitch,yaw,0,'YXZ'));
-    else temp.applyAxisAngle(THREE.Object3D.DEFAULT_UP,yaw);
-    if(flying&&!locked)temp.y+=(held('rise')?1:0)-(held('crouch')?1:0);
-    temp.multiplyScalar(active?moveSpeed:0);
-    const ease=1-Math.exp(-dt*(temp.lengthSq()>0?6:10));velocity.lerp(temp,ease);
+    // Run every frame, whatever moves the body, so a landing's recovery does not wait for the next walk.
+    const recovery=legs.recovery(active?dt:0);
+    let stride={x:0,z:0};
+    if(flying){
+      temp.applyEuler(new THREE.Euler(pitch,yaw,0,'YXZ'));
+      if(!locked)temp.y+=(held('rise')?1:0)-(pressed('crouch')?1:0);
+      temp.multiplyScalar(active?sprintAsked?36:10:0);
+      velocity.lerp(temp,1-Math.exp(-dt*(temp.lengthSq()>0?6:10)));
+    }else{
+      temp.applyAxisAngle(THREE.Object3D.DEFAULT_UP,yaw);
+      const wade=inWater?wadeSpeedFactor(waterDepthAt(player.x,player.z)):1;
+      // No slope in the air, in water or on a ladder; the bicycle has its own.
+      const slope=airborne||inWater||bike.mounted||world2?.climbing?1:slopeAlong(collisions,player,temp.x,temp.z,movementGround);
+      temp.multiplyScalar(active?targetSpeed({blend:run.blend,inputX:directionX,inputZ:directionZ,cover:offTrail,crouching:crouch,carrying,wade,slope,recovery})*(perfOn('stemBend')?yieldingPace(collisions,player):1):0);
+      stride=legs.steer(velocity,temp.x,temp.z,dt,airborne);
+    }
     const oldX=player.x,oldZ=player.z;
     // WORLD_V2 ladders: while attached the climber holds the player on the line (no gravity, strafing or collision) and normal movement is skipped.
     const climb=world2?.climb({dt:active?dt:0,forward:active?THREE.MathUtils.clamp(directionZ,-1,1):0,player,enabled:!flying});
-    if(down)jumpRequested=false;
-    else if(climb){jumpVelocity=0;airborne=false;jumpRequested=false;player.set(climb.x,climb.y,climb.z);velocity.set(0,0,0);}
+    if(down)legs.clearJump();
+    else if(climb){jumpVelocity=0;airborne=false;legs.clearJump();player.set(climb.x,climb.y,climb.z);velocity.set(0,0,0);}
     else if(flying)player.addScaledVector(velocity,dt);
     else if(bike.mounted){
       // On the bicycle: W pedals, S brakes (and, held at a standstill, backs up slowly), A and D steer (positive is left, as the heading is); the bicycle decides speed and heading.
@@ -1466,16 +1673,20 @@ export async function createGame(container:HTMLElement,hud?:LoadingHud):Promise<
       velocity.set(0,0,0);
     }
     else{
-      const next=moveCharacter(player,velocity.x*dt,velocity.z*dt,crouch?1.05:1.69,movementGround,collisions);
+      // On foot a hiker pushes past the thinnest trunks (collision.ts yields); the bicycle above does not.
+      const next=moveCharacter(player,stride.x,stride.z,crouch?1.05:1.69,movementGround,collisions,LOCOMOTION.bodyRadius,perfOn('stemBend'));
       if(inWater||waterY!==undefined){const wade=limitWading(oldX,oldZ,next.x,next.z);next.x=wade.x;next.z=wade.z;}
       player.x=next.x;player.z=next.z;
-      if(jumpRequested&&active&&!airborne&&!crouch&&!swimming){jumpVelocity=4.3;airborne=true;}jumpRequested=false;
+      // A press waits .12 s for the ground, and the ground still counts for .1 s after an edge.
+      if(legs.jump(active?dt:0,!airborne,active&&!locked&&!crouch&&!swimming)){jumpVelocity=LOCOMOTION.jumpSpeed;airborne=true;}
       if(airborne||player.y-next.y>.32){
-        airborne=true;jumpVelocity-=12*dt;let y=player.y+jumpVelocity*dt;
-        if(jumpVelocity>0)for(const c of collisions.nearby(player.x,player.z,.24)){
-          if(c.minY>=player.y+1.69-.02&&c.minY<y+1.69&&solidContact(c,player.x,player.z,.24).depth>0){y=c.minY-1.69-.01;jumpVelocity=0;}
+        airborne=true;jumpVelocity-=LOCOMOTION.gravity*dt;let y=player.y+jumpVelocity*dt;
+        if(jumpVelocity>0){
+          const ceiling=lowestCeiling(collisions,player.x,player.z,player.y+1.69-.02,y+1.69);
+          if(ceiling!==undefined){y=ceiling-1.69-.01;jumpVelocity=0;}
         }
         if(jumpVelocity<=0&&y<=next.y){
+          legs.land(velocity,-jumpVelocity);
           if(simulate&&jumpVelocity< -2&&!grab){
             landing=Math.min(1,-jumpVelocity/6);
             audio.foley('landing',undefined,groundSound(next),-jumpVelocity);
@@ -1501,8 +1712,9 @@ export async function createGame(container:HTMLElement,hud?:LoadingHud):Promise<
         if(loudness>0)noise.emit({type:'noise',loudness,source:'footstep',x:player.x,z:player.z});
       }
     }
+    if(tucked&&active)({yaw,pitch}=hides!.look(yaw,pitch,dt));
     const walkingPhase=steps.phase;
-    cameraHeight=THREE.MathUtils.damp(cameraHeight,carrying?1.51:crouch&&!swimming?1.05:1.69,7,dt);
+    cameraHeight=THREE.MathUtils.damp(cameraHeight,carrying?1.51:(crouch||tucked&&held('crouch'))&&!swimming?1.05:1.69,7,dt);
     const motion=flying||swimming||airborne||bike.mounted?0:THREE.MathUtils.clamp(speed/1.8,0,1);
     const motionScale=settings.reducedMotion?0:1;
     lean=THREE.MathUtils.damp(lean,THREE.MathUtils.clamp(angleDelta(yaw,lastYaw)/Math.max(dt,.005),-3,3)*.008-directionX*.012,9,dt);
@@ -1521,6 +1733,7 @@ export async function createGame(container:HTMLElement,hud?:LoadingHud):Promise<
     const awakening=loading?0:Math.min(THREE.MathUtils.smoothstep((now-loadCompleteAt)/1000,0,3.2),THREE.MathUtils.smoothstep((now-wokeAt)/1000,0,3.2));
     camera.rotation.set(THREE.MathUtils.lerp(-1.18,pitch,settings.reducedMotion?1:awakening)+motionScale*(Math.sin(walkingPhase)*.0028*motion-.032*landing),
       yaw,motionScale*(Math.cos(walkingPhase)*.006*motion+lean+(bikeView?.roll??0)),'YXZ');
+    hides?.camera(camera);
     // The settings' field of view eases in as before; sprinting adds a few degrees on top, eased by the stamina model's own blend.
     // The projection matrix is rebuilt only on a frame where the value really changed.
     baseFov=Math.abs(baseFov-settings.fov)<.001?settings.fov:THREE.MathUtils.damp(baseFov,settings.fov,2,dt);
@@ -1532,6 +1745,8 @@ export async function createGame(container:HTMLElement,hud?:LoadingHud):Promise<
     camera.getWorldDirection(forward);
     const startTerrain=performance.now(),terrainChanged=terrain.update(elapsed,player,darkness),startForest=performance.now(),forestChanged=forest.update(elapsed,player),endForest=performance.now();farForest?.update();farScatter?.update();farPlants?.update();
     if(probe){const m=probe.marks;m.terrain0=startTerrain;m.forest0=startForest;m.forest1=endForest;}
+    // Growth gives way to every hiker of the crew, with a soft brush of leaves at a stem newly met.
+    for(const brush of forest.walk(simulate?dt:0,hikersAbout(channel.me,flying||tucked?undefined:{x:player.x,y:player.y,z:player.z,crouch,bike:bike.mounted},(import.meta.env.DEV&&benchHiker)||party?.others,party?.hides.list()),camera.position,settings.reducedMotion))audio.stemBrush(brush,brush.strength);
     const storyChanged=story.update(player);
     // Both hands follow the footfalls, landing and breath that already move this camera.
     handPose.phase=walkingPhase;handPose.motion=climb?0:motion;handPose.running=run.blend;
@@ -1544,12 +1759,13 @@ export async function createGame(container:HTMLElement,hud?:LoadingHud):Promise<
     if(!bike.mounted)syncRack();
     handPose.landing=landing;handPose.rack=!!bike.loadKind;handPose.reduced=settings.reducedMotion;handPose.slot=channel.slot;
     const free=active&&!grab&&!mapOpen&&!inventoryOpen&&!reading;
-    rescue.frame(free,!bike.mounted&&!airborne&&!climb&&!swimming&&!flying,held('interact'));
+    rescue.frame(free,!bike.mounted&&!airborne&&!climb&&!swimming&&!flying&&!tucked,held('interact'));
     handPose.leftBusy=handPose.rightBusy=false;
     wearer.update(player,camera,velocity,handPose,perfOn('fieldBody')&&!loading&&!locked&&!flying&&!swimming&&!climb&&!world2?.ended,airborne,bike.mounted?bikeView:undefined);
     groundPebbles?.update(player);
+    flares?.update(dt,elapsed,darkness,player,renderer.domElement.height);
     const worldChanged=world2?world2.update({dt,time:elapsed,player,darkness,active:free&&!down&&!carrying&&!rescue.focus,simulate,handsHidden:locked||carrying||!!helping,
-      work:!bike.mounted&&(held('interact')||drag||touchTapId!==undefined)}):false;
+      work:!bike.mounted&&(hides?hides.work(held('interact'),drag||touchTapId!==undefined):held('interact')||drag||touchTapId!==undefined)}):false;
     if(world2?.ended)camera.getWorldDirection(forward);
     syncMachines(simulate?dt:0);
     // The backpack panel follows what is carried (a pickup or a drop with it open), and goes away with play (a menu, being taken).
@@ -1574,11 +1790,12 @@ export async function createGame(container:HTMLElement,hud?:LoadingHud):Promise<
         }):[];
         islandMap.update({x:player.x,z:player.z,yaw,items:parts,crew:crewMarks,mark:party?.mark,dropped,
           day:`Day ${gameRun.day} of ${RUN.days}`,clock:clockText(hours),
-          checks:route?routeProgress(state,channel.me,route,parts):[],searched:state.searched,slip:note});
+          checks:route?routeProgress(state,channel.me,route,parts):[],searched:state.searched,slip:note,seen:world2.jobs.marks()});
         if(active&&!locked&&!reading&&!mapOpen&&bannerTracker.update(here?.id,now/1000)&&here){placeBanner?.show(here.title);pace?.mark(here.title);}
       }
       objectiveHud?.update({now,allowed:active&&!locked&&!reading&&!mapOpen&&!inventoryOpen&&!helping&&!carrying&&!rescue.focus,text:guide,
         day:`Day ${gameRun.day}/${RUN.days}   ·   ${clockText(hours)}${hudRoute?'   ·   '+EXIT_NAME[hudRoute]:''}${coarse?'':'   ·   ['+keyLabel(settings.bindings.map)+'] Map'}`});
+      compass?.update({now,allowed:active&&!grab&&!locked&&!reading&&!mapOpen&&!inventoryOpen,x:player.x,z:player.z,yaw,pin:islandMap?.pin});
     }
     placeStrapped();if(probe)probe.marks.world1=performance.now();
     const creatureWasVisible=creature.visible;
@@ -1589,7 +1806,7 @@ export async function createGame(container:HTMLElement,hud?:LoadingHud):Promise<
     if(import.meta.env.DEV&&spiderLab&&!loading)spiderLab.update(rawDelta);
     if(grab?.kind==='caught'&&!grab.respawned)capture.beforePose(grab.t);
     rescue.view.prepare(rescue.state());
-    if(party)crew.update(party.others,channel.ids,dt,camera.position,world2?.objectiveState);
+    if(party){crew.tucked(new Set(party.hides.list().map(h=>h.hiker)));crew.update(party.others,channel.ids,dt,camera.position,world2?.objectiveState);}
     rescue.view.draw(rescue.state(),dt);
     const replica=party?.snapshot?.body;
     if(simulate&&(!benchActive||benchCreature)){
@@ -1599,7 +1816,7 @@ export async function createGame(container:HTMLElement,hud?:LoadingHud):Promise<
       // Resolve limbs that entered the player during this tick against the new
       // pose, before drawing. The movement sweep above uses the previous pose.
       if(active&&!flying&&!climb&&!locked&&creature.visible&&player.distanceToSquared(creature.position)<36){
-        const separated=moveCharacter(player,0,0,crouch?1.05:1.69,heightAt,collisions);
+        const separated=moveCharacter(player,0,0,crouch?1.05:1.69,heightAt,collisions,LOCOMOTION.bodyRadius,perfOn('stemBend'));
         camera.position.x+=separated.x-player.x;camera.position.z+=separated.z-player.z;
         player.x=separated.x;player.z=separated.z;
       }
@@ -1617,18 +1834,22 @@ export async function createGame(container:HTMLElement,hud?:LoadingHud):Promise<
     wearer.arms(handPose.leftBusy||assisting!==undefined,handPose.rightBusy,carrying);
     if(world2?.ended||capture.mine)wearer.root.visible=false;
     scene.userData.fieldLens=WORLD_V2&&!settings.reducedMotion&&perfOn('fieldLens');
+    // The glare in the walker's glasses (post/sun-flare.ts) shows only where the walker's own eyes are the camera, in play: not in
+    // a menu or on the map or the pack, not while taken, down or watching another, not on the way off the island.
+    scene.userData.lensFlare=settings.lensFlare&&entered&&!loading&&!admin.open&&!mapOpen&&!inventoryOpen&&!reading&&!grab&&!down&&!world2?.ended&&!party?.waiting;
+    scene.userData.calmFlare=settings.reducedMotion;
     scene.userData.shock=Math.min(1,impact+landing*.12);
     const hostile=replica??encounters.probe(),tell=replica??encounters.feedback(),dx=hostile.x-player.x,dz=hostile.z-player.z,d=Math.hypot(dx,dz)||.01;
-    const nearby=hostile.visible&&hostile.behaviour!=='asleep'&&!sheltered()&&!locked;
+    const nearby=hostile.visible&&hostile.behaviour!=='asleep'&&!sheltered()&&(!locked||tucked);
     pressure=THREE.MathUtils.damp(pressure,nearby?1-THREE.MathUtils.smoothstep(d,3,23):0,8,dt);
     pace?.tick(dt,player,route,!active||grab||flying?'away':reading||mapOpen||inventoryOpen?'reading':
       pressure>.16?'danger':world2?.interaction.progress?'working':bike.mounted?'riding':'walking');
-    const listen=hostile.behaviour==='search'||hostile.behaviour==='drift'||hostile.behaviour==='wait';
+    const listen=hostile.behaviour==='search'||hostile.behaviour==='pry'||hostile.behaviour==='drift'||hostile.behaviour==='wait';
     // A friend's torch on the other side of the island cannot tell us where the Listener is.
     const lightInView=hostile.visible&&d<30&&dx*forward.x+dz*forward.z>0;
     field.update({active:active&&!locked&&!reading&&!inventoryOpen&&!mapOpen,dt,now,threat:pressure,
       assisting:!!helping||carrying||!!rescue.focus||!!grab,
-      phase:lightInView?hostile.stun:'none',pin:lightInView&&flashlight.active?tell.pin:0,left:tell.left,listening:listen,heldLight:flashlight.owned,bike:bike.mounted,bikeSpeed:bike.speed,online:channel.online,pebbles:pebbleCount(),cooldown:pebble.flying?1:pebble.cooling,impact,hint:settings.objectiveHints});
+      phase:lightInView?hostile.stun:'none',pin:lightInView&&flashlight.active?tell.pin:0,left:tell.left,listening:listen,heldLight:flashlight.owned,bike:bike.mounted,bikeSpeed:bike.speed,online:channel.online,pebbles:pebbleCount(),flares:flareCount(),cooldown:pebble.flying?1:pebble.cooling,impact,hint:settings.objectiveHints});
     if(grab?.kind==='caught'&&!grab.respawned)capture.light(darkness);
     // The sun's shadow in two maps blended by the sun's progress between them (shadows.ts), or one map redrawn on a cadence (the dev switch off).
     const blend=perfOn('sunBlend');
@@ -1646,11 +1867,11 @@ export async function createGame(container:HTMLElement,hud?:LoadingHud):Promise<
     // under the softness of its own edge. A moving caster (the creature) gets 30 a second. Anything that changes what
     // casts (a door, a streamed-in tree, a dropped item) still redraws at once.
     const sunGap=!perfOn('sunCadence')?0:animatedCaster?1000/30:skyState.sunElevation<.18?1000/15:1000/8;
-    const drawSun=blend?sunShadow.frame({position:player,direction:skyState.sunDirection,casters:castersChanged,animated:animatedCaster,active:darkness<.975||skyState.moonLight>0,now,minGap:settings.shadowRate?1000/settings.shadowRate:0,spread:perfOn('sunSpread')?3:1})
-      :(darkness<.975||skyState.moonLight>0)&&sunDirty&&(castersChanged||!sun.shadow.map||cycleSpeed>1||(now-lastSunDraw>=sunGap&&(settings.shadowRate===0||now-lastSunDraw>=1000/settings.shadowRate)));
+    const drawSun=blend?sunShadow.frame({position:player,direction:skyState.sunDirection,casters:castersChanged,animated:animatedCaster,active:darkness<.975||skyState.moonLight>0,now,minGap:picture.shadowRate?1000/picture.shadowRate:0,spread:perfOn('sunSpread')?3:1})
+      :(darkness<.975||skyState.moonLight>0)&&sunDirty&&(castersChanged||!shadowDrawn(sun.shadow)||cycleSpeed>1||(now-lastSunDraw>=sunGap&&(picture.shadowRate===0||now-lastSunDraw>=1000/picture.shadowRate)));
     if(!blend)sun.shadow.needsUpdate=drawSun;
     if(drawSun){lastSunDraw=now;sunDirty=false;}
-    flashlight.updateShadow(castersChanged||animatedCaster);
+    flashlight.updateShadow(castersChanged||animatedCaster||forest.bending);
     renderer.shadowMap.needsUpdate=drawSun||flashlight.light.shadow.needsUpdate;
     shadowDirty=false;
     if(probe)probe.marks.shadow1=performance.now();
@@ -1680,6 +1901,7 @@ export async function createGame(container:HTMLElement,hud?:LoadingHud):Promise<
     // state of the next whole-scene warm-up draw once the files are in, and nothing is drawn while any program is still compiling. A
     // draw then would wait for the compiler on this thread, one program at a time, and freeze the page and the browser with it.
     let programsBusy=false;
+    if(loading){gate('files in',pendingAssets===0&&forest.ready);gate('ground ready',groundPending===0);gate('buildings in',!world2||world2.debug.pois.ready());gate('textures up',warming===0&&frame>8);gate('quiet',loadingQuiet);}
     if(loading&&parallelCompile&&perfOn('asyncPrograms')){
       // Once the files are in, every light state still to be drawn is linked at once, so they compile side by side instead of a
       // state at a time (four passes took 90 s one after another); never left to the draw itself.
@@ -1689,26 +1911,42 @@ export async function createGame(container:HTMLElement,hud?:LoadingHud):Promise<
         if(next>=0)for(let state=next;state<warmupTotal();state++)linkPrograms(scene,state);
         else linkPrograms(scene,!steadyTorch&&flashlight.light.visible?1:0);
       }
-      programsBusy=!allProgramsReady();
+      programsBusy=!allProgramsReady();gate('programs compiled',loadingQuiet&&!programsBusy);
     }
     if(probe){probe.marks.render0=startRender;probe.beginRender();}
-    perfOverlay.setVisible(settings.perfOverlay);perfOverlay.beginGpu();
-    if(programsBusy||(loading&&!loadingQuiet&&fastLoad)){/* Avoid a full invisible scene and post pass behind the veil. */}
+    perfOverlay.setVisible(settings.perfOverlay);
+    const drawn=!(programsBusy||(loading&&!loadingQuiet&&fastLoad));
+    // The GPU's time: every frame for the overlay and behind the veil (after the warm-up draws), one in four for the automatic quality.
+    const timing=loading&&warmupDraws>=warmupTotal()&&autoAdjusting()&&gpuTimer.available;
+    if(drawn&&!(loading&&warmupDraws<warmupTotal())&&!probe?.recording&&(perfOverlay.visible||timing||autoAdjusting()&&frame%4===0))gpuTimer.begin();
+    if(!drawn){/* Avoid a full invisible scene and post pass behind the veil. */auto.idle(frameDuration,performance.now()-startCPU);}
     else if(loadingQuiet&&warmupDraws<warmupTotal())warmupRender(darkness);
     else{
-      atmosphere.render(elapsed,darkness);
+      if(timing&&outside)renderOutside(darkness);else atmosphere.render(elapsed,darkness);
       if(loadingQuiet&&(!warmupFence||gl.clientWaitSync(warmupFence,0,0)!==gl.TIMEOUT_EXPIRED)){
         if(warmupFence){gl.deleteSync(warmupFence);warmupFence=null;}
-        loading=false;loadCompleteAt=now;loadingHud.update(loadingProgress.finish(),now);loadingHud.finish();startupMark('first playable frame');arrival?.ready();
+        // A few frames are timed behind the veil, so the first seconds already run at a level the machine holds (auto-quality.ts).
+        const level=auto.level,more=autoAdjusting()&&auto.calibrate(now,settings.frameCap);
+        if(auto.level!==level)applyPicture();
+        if(!more){loading=false;loadCompleteAt=now;loadingHud.update(loadingProgress.finish(),now);loadingHud.finish();startupMark('first playable frame');arrival?.ready();decodeAhead.clear();}
       }
     }
-    perfOverlay.endGpu();
+    gpuTimer.end();
+    gpuTimer.poll(ms=>{auto.sample(ms);perfOverlay.pushGpu(ms);});
     if(probe)probe.marks.render1=performance.now();
     if(!loading&&veil.isConnected){veil.style.opacity=String(1-THREE.MathUtils.smoothstep((now-loadCompleteAt)/1000,0,2.8));if(now-loadCompleteAt>3300){veil.remove();loadingHud.dispose();}}
     if(profile)profileRows.push({frame:frameDuration,update:startRender-startCPU,forest:endForest-startForest,terrain:startForest-startTerrain,encounter:encounterCost,submit:performance.now()-startRender,calls:renderer.info.render.calls,triangles:renderer.info.render.triangles,sunShadow:drawSun,creature:creature.visible});
     if(!loading&&perfOn('streamWarmup'))gpuWarmup.update();
+    // What streamed in past the queue (a first draw, a late texture array) is found every few seconds.
+    if(!loading&&perfOn('streamWarmup')){if(frame%240===120)sceneWalk??=walkScene(()=>walkSlice.over());stepWalk();}
     if(probe)probe.endFrame(frameDuration,drawSun);
     perfOverlay.frame(now,frameDuration,performance.now()-startCPU);
+    // The automatic quality judges played frames only: not the menu, loading, another window, or frames a measurement drives.
+    if(autoAdjusting()&&isActive()&&!stepping&&(auto.live||!benchActive&&!probe?.recording&&diagnosticRatio===undefined&&document.hasFocus())){
+      const level=auto.level;auto.frame(now,frameDuration,performance.now()-startCPU,settings.frameCap);
+      if(auto.level!==level)wanted=effective();
+    }
+    stepPicture(now);
     frame++;admin.update(now);
     if(frame%120===0){
       diagnostic.elapsed=elapsed;diagnostic.darkness=darkness;diagnostic.fps=Math.round(1000/frameAverage);diagnostic.active=active;
@@ -1720,13 +1958,13 @@ export async function createGame(container:HTMLElement,hud?:LoadingHud):Promise<
   return ()=>{
     if(import.meta.env.DEV){delete testPage.advanceTime;delete testPage.render_game_to_text;}
     waiting.remove();party?.dispose();capture.dispose();rescue.dispose();wearer.dispose();firstAid.dispose();crew.dispose();arrival?.dispose();
-    offFeedback?.();field.dispose();groundPebbles?.dispose();stone.removeFromParent();stone.geometry.dispose();stone.material.dispose();
+    offFeedback?.();field.dispose();hides?.dispose();groundPebbles?.dispose();flares?.dispose();stone.removeFromParent();stone.geometry.dispose();stone.material.dispose();
     disposed=true;veil.remove();loadingHud.dispose();if(warmupFence)gl.deleteSync(warmupFence);manager.onStart=oldStart;manager.onLoad=oldLoad;manager.onProgress=oldProgress;cancelAnimationFrame(raf);if(document.pointerLockElement===renderer.domElement)document.exitPointerLock();
     window.removeEventListener('mouseup',mouseUp);window.removeEventListener('mousemove',mouseMove);window.removeEventListener('keydown',keyDown);window.removeEventListener('keyup',keyUp);window.removeEventListener('blur',blur);window.removeEventListener('focus',focus);window.removeEventListener('resize',resize);window.visualViewport?.removeEventListener('resize',resize);densityQuery?.removeEventListener('change',densityChanged);window.removeEventListener('orientationchange',clearInput);
-    document.removeEventListener('pointerlockchange',lockChange);document.removeEventListener('pointerlockerror',lockError);document.removeEventListener('visibilitychange',visibilityChange);
+    document.removeEventListener('pointerlockchange',lockChange);document.removeEventListener('pointerlockerror',lockError);document.removeEventListener('visibilitychange',visibilityChange);document.removeEventListener('fullscreenchange',guardTab);tabGuard.release();
     renderer.domElement.removeEventListener('mousedown',mouseDown);renderer.domElement.removeEventListener('touchstart',touchStart);renderer.domElement.removeEventListener('touchmove',touchUpdate);renderer.domElement.removeEventListener('touchend',touchEnd);renderer.domElement.removeEventListener('touchcancel',touchEnd);
-    unsubscribeNoise();blackout.remove();notice.remove();banner.remove();objectiveHud?.dispose();inventory?.dispose();islandMap?.dispose();placeBanner?.dispose();staminaHud.dispose();world2?.dispose();bikeView?.dispose();bikeAudio.dispose();admin.dispose();slicer.dispose();perfOverlay.dispose();flashlight.dispose();sunShadow.dispose();sky.dispose();audio.dispose();encounters.dispose();forest.dispose();farForest?.dispose();farScatter?.dispose();farPlants?.dispose();farShadow?.dispose();story.dispose();terrain.dispose();atmosphere.dispose();
+    unsubscribeNoise();blackout.remove();notice.remove();banner.remove();objectiveHud?.dispose();inventory?.dispose();islandMap?.dispose();compass?.dispose();placeBanner?.dispose();staminaHud.dispose();world2?.dispose();bikeView?.dispose();bikeAudio.dispose();admin.dispose();slicer.dispose();skyField?.dispose();offContextLoss();compressor?.dispose();gpuTimer.dispose();perfOverlay.dispose();flashlight.dispose();sunShadow.dispose();sky.dispose();audio.dispose();encounters.dispose();forest.dispose();farForest?.dispose();farScatter?.dispose();farPlants?.dispose();farShadow?.dispose();story.dispose();terrain.dispose();atmosphere.dispose();
     scene.traverse(object=>{if(object instanceof THREE.Mesh){object.geometry.dispose();const mats=Array.isArray(object.material)?object.material:[object.material];for(const mat of mats){for(const v of Object.values(mat))if(v instanceof THREE.Texture)v.dispose();mat.dispose();}}});
-    gpuWarmup.clear();renderer.dispose();renderer.domElement.remove();
+    gpuWarmup.clear();decodeAhead.clear();renderer.dispose();renderer.domElement.remove();
   };
 }

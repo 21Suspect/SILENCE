@@ -6,7 +6,7 @@ import { ROAD, roadArc, roadBeside, roadUAtArc } from './road-geometry';
 import { branchPathWidth, pathWidth, structureClearance, vegetationExclusion } from './world';
 import { WORLD_SEED, WORLD_V2 } from './world-flags';
 import { landSlope } from './world-landform';
-import { MAIN_TRAIL_BOUNDS, POI_PLACEMENTS, ROAD_CROSSING, ROAD_ENDS, SCATTER_PLACEMENTS, SITE_OFFSETS, TRAIL_LINES, placeLocal } from './world-layout';
+import { MAIN_TRAIL_BOUNDS, POI_PLACEMENTS, ROAD_CROSSING, ROAD_ENDS, HIDE_PLACEMENTS, SCATTER_PLACEMENTS, SITE_OFFSETS, TRAIL_LINES, placeLocal } from './world-layout';
 import { channelOffset, pathX } from './world-noise';
 
 export type PebbleSite = { id: string; x: number; z: number; yaw: number; size: number };
@@ -29,6 +29,7 @@ function scatter() {
   const pad = POI_PLACEMENTS.find(p => p.id === 'landing-pad')!;
   const hut = POI_PLACEMENTS.find(p => p.id === 'relay-hut')!;
   const blocked: { x: number; z: number; r: number }[] = [];
+  for (const p of HIDE_PLACEMENTS) blocked.push({ x: p.x, z: p.z, r: p.clearing! });
   for (const p of SCATTER_PLACEMENTS) {
     const radius = assets[p.asset as keyof typeof assets]?.radius ?? 1;
     blocked.push({ x: p.x, z: p.z, r: radius * (p.scale ?? 1) + .25 });

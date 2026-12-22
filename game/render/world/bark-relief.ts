@@ -1,7 +1,7 @@
 import * as THREE from 'three';
 
 /**
- * Relief on bark (varyDirectionalTexture in texture-variation.ts): the scan's height map, packed by tools/assets/trees/pack.py
+ * Relief on bark (varyBark in bark-shading.ts): the scan's height map, packed by tools/assets/trees/pack.py
  * (high-passed, black = deepest bark, white = the top of the relief), read three ways.
  *  - Parallax occlusion: the view ray is marched down into the relief, so fissures hide what lies behind their lips as the
  *    eye moves and the colour, normal and roughness are all read where the ray meets the surface.
@@ -64,16 +64,16 @@ export function barkReach(distance: number, facing: number) {
 }
 
 /**
- * Shader side. The globals are set once in the map_fragment replacement (barkReliefBegin) and read by barkReliefShade (called per
- * directional light) and the cavity term after the lights. Marching is in uv of the unrotated base coordinates; the dominant
- * texture patch is read at (tap uv + rotated shift), and the same shift, rotated, is added to all three patches afterwards.
+ * Shader side. The globals are set once per pixel by the bark's colour read (bark-shading.ts): barkTap the uv of the crop that
+ * shows, barkGx and barkGy its screen derivatives, barkEdge 0 where two crops hand over. barkReliefBegin marches the view ray
+ * from there and leaves the shift in barkShift; barkReliefShade is called per directional light and the cavity after the lights.
  */
 export const barkReliefGLSL = `
   uniform sampler2D uBarkHeight;
   uniform vec3 uBarkRelief;   // depth in metres, self-shadow strength, cavity strength
   uniform float uBarkOn,uBarkLod;
-  vec3 barkDp1,barkDp2,barkN;vec2 barkDuv1,barkDuv2,barkTap,barkTurn,barkGx,barkGy;
-  float barkReach=0.,barkH=.5,barkCavity=1.;
+  vec3 barkDp1,barkDp2,barkN;vec2 barkDuv1,barkDuv2;
+  float barkReach=0.,barkCavity=1.;
   // Twin of planeToUv in bark-relief.ts.
   vec2 barkPlaneUv(vec3 s){
     vec3 c2=cross(barkDp2,barkN),c1=cross(barkN,barkDp1);
@@ -90,51 +90,45 @@ export const barkReliefGLSL = `
     float blocked=0.;
     for(int i=1;i<=6;i++){
       float climb=depth*float(i*i)/40.;   // 2.5 % to 90 % of the relief depth, closer steps near the point
-      float hs=textureGrad(uBarkHeight,barkTap+patchRotate(perClimb*climb,barkTurn),barkGx,barkGy).r;
+      float hs=textureGrad(uBarkHeight,barkTap+perClimb*climb,barkGx,barkGy).r;
       blocked=max(blocked,(hs-barkH)*depth-climb);
     }
     return 1.-barkReach*uBarkRelief.y*smoothstep(0.,depth*.25,blocked);
   }
 `;
 
-/** Placed after the grain patch is made: marches the view ray and moves the three patches to where it meets the relief. */
+/** Placed once the crop is chosen: marches the view ray and moves the reads to where it meets the relief. */
 export const barkReliefBegin = `
   #ifdef BARK_RELIEF
   {
-    barkDp1=-dFdx(vViewPosition);barkDp2=-dFdy(vViewPosition);barkDuv1=grainPatch.dx;barkDuv2=grainPatch.dy;
+    barkDp1=-dFdx(vViewPosition);barkDp2=-dFdy(vViewPosition);barkDuv1=barkGx;barkDuv2=barkGy;
     barkN=normalize(vNormal);
     #ifdef DOUBLE_SIDED
       barkN*=gl_FrontFacing?1.:-1.;
     #endif
     vec3 barkV=normalize(vViewPosition);
     float barkFacing=dot(barkN,barkV);
-    barkReach=uBarkOn*(1.-smoothstep(${BARK_RELIEF_NEAR}.,${BARK_RELIEF_FAR}.,length(vViewPosition)))*smoothstep(.1,.3,barkFacing);
-    barkTap=grainPatch.a;barkTurn=grainPatch.ra;
-    if(grainPatch.w.y>grainPatch.w.x&&grainPatch.w.y>=grainPatch.w.z){barkTap=grainPatch.b;barkTurn=grainPatch.rb;}
-    else if(grainPatch.w.z>grainPatch.w.x&&grainPatch.w.z>grainPatch.w.y){barkTap=grainPatch.c;barkTurn=grainPatch.rc;}
-    // Only the strongest patch is marched, so where two patches share a point (the thin seams of the blend) the relief fades to nothing:
-    // there the marched patch would change from one side of the seam to the other and tear the picture along it.
-    barkReach*=smoothstep(.45,.8,max(grainPatch.w.x,max(grainPatch.w.y,grainPatch.w.z)));
-    barkGx=patchRotate(grainPatch.dx,barkTurn);barkGy=patchRotate(grainPatch.dy,barkTurn);
+    // Only the crop that shows is marched, so where the two hand over the relief fades to nothing: there the marched crop
+    // would change from one side of the seam to the other and tear the picture along it.
+    barkReach=uBarkOn*(1.-smoothstep(${BARK_RELIEF_NEAR}.,${BARK_RELIEF_FAR}.,length(vViewPosition)))*smoothstep(.1,.3,barkFacing)*barkEdge;
     if(barkReach>.01){
       // The ray's uv travel over the whole relief depth, then equal steps down into the height field: ${BARK_RELIEF_STEPS} of them up
       // close, ${BARK_RELIEF_FAR_STEPS} from ${BARK_RELIEF_STEPS_FADE[1]} m (where the relief is a few pixels deep, uBarkLod: perfOn('barkReliefSteps')).
       // The relief is a slab centred on the mesh (mid grey is the surface itself): the ray enters its top, half a depth up the ray.
       float steps=mix(${BARK_RELIEF_STEPS}.,uBarkLod>0.?${BARK_RELIEF_FAR_STEPS}.:${BARK_RELIEF_STEPS}.,smoothstep(${BARK_RELIEF_STEPS_FADE[0]}.,${BARK_RELIEF_STEPS_FADE[1]}.,length(vViewPosition))),stepDepth=1./steps;
       vec2 perDepth=barkPlaneUv(-barkV/max(barkFacing,.2))*uBarkRelief.x,stepUv=perDepth*stepDepth,shift=-.5*perDepth;
-      float h=textureGrad(uBarkHeight,barkTap+patchRotate(shift,barkTurn),barkGx,barkGy).r,lastH=h,depth=0.,lastDepth=0.;
+      float h=textureGrad(uBarkHeight,barkTap+shift,barkGx,barkGy).r,lastH=h,depth=0.,lastDepth=0.;
       for(int i=0;i<${BARK_RELIEF_STEPS};i++){
         if(1.-h<=depth||float(i)>=steps)break;
         lastH=h;lastDepth=depth;shift+=stepUv;depth+=stepDepth;
-        h=textureGrad(uBarkHeight,barkTap+patchRotate(shift,barkTurn),barkGx,barkGy).r;
+        h=textureGrad(uBarkHeight,barkTap+shift,barkGx,barkGy).r;
       }
       // Where the ray's line crosses the surface's, between the last step above the relief and the first below it.
       float below=depth-(1.-h),above=1.-lastH-lastDepth,t=above/max(above+below,1e-4);
       vec2 hit=depth>0.?shift-stepUv*(1.-t):shift;
       barkH=depth>0.?mix(lastH,h,t):h;
-      vec2 move=hit*barkReach;
-      grainPatch.a+=patchRotate(move,grainPatch.ra);grainPatch.b+=patchRotate(move,grainPatch.rb);grainPatch.c+=patchRotate(move,grainPatch.rc);
-      barkTap+=patchRotate(move,barkTurn);
+      barkShift=hit*barkReach;
+      barkTap+=barkShift;
       // Cavity from how far this point lies below its close surroundings: the height map read over at least 8 of its texels (a
       // fixed patch of bark, whatever the distance or the screen's resolution) minus the height here. A fissure floor is lower than
       // the bark round it, a plate's lip higher: the fissures keep the sky out, the lips catch more of it. It was read 5 and 20

@@ -7,6 +7,10 @@ const { createPois, worldColliders, worldHook, worldLadder, placePoint, seatPlac
 const { solidContact, createCollisionWorld } = await import('../../../game/sim/world/collision.ts');
 
 const flat = h => () => h;
+/** The scattered props are listed for a camera as it is about to draw (scatter-batches.ts): one high above that sees it all. */
+const overhead = new THREE.OrthographicCamera(-3000, 3000, 3000, -3000, 1, 2000);
+overhead.position.set(0, 500, 0); overhead.lookAt(0, 0, 0); overhead.updateMatrixWorld();
+const render = scene => scene.onBeforeRender({ shadowMap: { render() {} } }, scene, overhead, null);
 const hut = { url: '/world/hut.glb', radius: 5,
   colliders: [
     { kind: 'box', x: 2, z: -1, halfX: 3, halfZ: .5, yaw: .4, minY: 0, maxY: 2.5, tag: 'wall' },
@@ -194,15 +198,14 @@ test('a missing GLB is logged once, keeps its colliders, and the rest carries on
   } finally { console.warn = original; }
 });
 
-test('scatter: one InstancedMesh per GLB primitive, packed to what is in range, no clones', async () => {
+test('scatter: instanced per GLB primitive, packed to what is in range, no clones', async () => {
   const { load } = fakeLoader(), scene = new THREE.Scene();
   const scatter = Array.from({ length: 40 }, (_, i) => ({ id: `s${i}`, asset: 'hut', x: i * 10, z: 0, yaw: i * .3, scale: 1 + (i % 3) * .5, draw: 60 }));
   const pois = createPois(scene, flat(2), undefined, { assets: { hut: { ...hut, radius: 0 } }, placements: [], scatter, load });
   assert.equal(pois.solidColliders.length, 80, 'every scatter piece blocks, loaded or not');
-  pois.update(new THREE.Vector3(0, 0, 0)); await wait(); pois.update(new THREE.Vector3(0, 0, 0));
-  const instanced = []; scene.traverse(o => { if (o.isInstancedMesh) instanced.push(o); });
+  pois.update(new THREE.Vector3(0, 0, 0)); await wait(); pois.update(new THREE.Vector3(0, 0, 0)); render(scene);
+  const instanced = []; scene.traverse(o => { if (o.isInstancedMesh && !o.castShadow) instanced.push(o); });
   assert.equal(instanced.length, 2, 'two primitives, two draws, however many pieces');
-  assert.equal(scene.children[0].children.filter(c => c.isInstancedMesh).length, 2);
   assert.ok(instanced.every(m => m.count === 6 && m.visible), 'draw 60 from x=0 reaches pieces at 0..50');
   assert.equal(pois.object('s0'), undefined, 'no per-piece object');
   // The first instance is piece 0 on the ground at (0,2,0): translation straight from placement x/z and ground.
@@ -215,9 +218,11 @@ test('scatter: one InstancedMesh per GLB primitive, packed to what is in range, 
   // Walking away repacks, throttled by distance, and reports a real change only when the set changed.
   assert.equal(pois.update(new THREE.Vector3(.5, 0, 0)), false);
   assert.equal(pois.update(new THREE.Vector3(200, 0, 0)), true);
+  render(scene);
   assert.ok(instanced.every(i => i.count === 11 && i.boundingSphere.center.x > 140), `count ${instanced[0].count}`);
   assert.equal(pois.update(new THREE.Vector3(200.2, 0, 0)), false);
   assert.equal(pois.update(new THREE.Vector3(2000, 0, 0)), true);
+  render(scene);
   assert.ok(instanced.every(i => i.count === 0 && !i.visible), 'nothing in range, nothing drawn');
   pois.dispose();
 });
@@ -319,6 +324,7 @@ test('createPois with seating: colliders, hooks, the model and the scatter insta
   assert.ok(world4.elements.every((v, i) => Math.abs(v - matrix.elements[i]) < 1e-6), 'the model is placed with the seat matrix');
   // The scatter instance is the same matrix, with the primitive's own transform inside the model on top.
   pois.update(new THREE.Vector3(30, 0, 10)); await wait(); pois.update(new THREE.Vector3(30.5, 0, 10)); pois.update(new THREE.Vector3(33, 0, 10));
+  render(scene);
   const instanced = []; scene.traverse(o => { if (o.isInstancedMesh && o.count) instanced.push(o); });
   assert.ok(instanced.length, 'the scatter piece is drawn');
   const got = new THREE.Matrix4(), want = seatMatrix({ ...stand, x: 30, z: 10 }, seatPlacement(crate, { ...stand, id: 's1', x: 30, z: 10 }, terrain));

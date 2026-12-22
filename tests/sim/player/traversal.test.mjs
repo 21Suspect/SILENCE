@@ -6,16 +6,17 @@ import '../../helpers/register-ts-hooks.mjs';
 const { createCollisionWorld, moveCharacter, characterSupportAt, solidContact } = await import('../../../game/sim/world/collision.ts');
 const { worldColliders, worldLadder, placePoint } = await import('../../../game/render/props/pois.ts');
 const { createLadderClimber, ladderBody, ladderFront, ladderAim, ladderReachable, ladderLength, LADDER_SPEED } = await import('../../../game/sim/player/ladders.ts');
+const { createLocomotion } = await import('../../../game/sim/player/locomotion.ts');
 const assets = (await import('../../../game/data/world-assets.json')).default;
 
 /*
  * Can the player actually walk and climb the new world? These run the real moveCharacter, characterSupportAt and the real
- * colliders from game/data/world-assets.json on flat ground, with a player driven the way game/core/engine.ts drives one: the velocity
- * eases toward the wanted velocity, moveCharacter moves it, and the visible height chases the support under the feet.
+ * colliders from game/data/world-assets.json on flat ground, with a player driven the way game/core/engine.ts drives one: the player's
+ * own acceleration (game/sim/player/locomotion.ts), moveCharacter, and the visible height chasing the support under the feet.
  */
 
 // What game/core/engine.ts does each frame. The first test below reads engine.ts and collision.ts to keep these honest.
-const ENGINE = { height: 1.69, radius: .24, yDamp: 18, accel: 6, decel: 10, walk: 1.8, hurry: 5.6 };
+const ENGINE = { height: 1.69, radius: .24, yDamp: 18, walk: 1.8, hurry: 5.6 };
 const SPEEDS = [ENGINE.walk, ENGINE.hurry], FRAME_RATES = [60, 30];
 const flat = () => 0;
 // The model at its own origin, and the model placed somewhere with a yaw, as world-layout places it.
@@ -33,23 +34,22 @@ function scene(assetName, placement) {
     local: p => { const dx = p.x - place.x, dz = p.z - place.z; return `(${(dx * c - dz * n).toFixed(2)}, ${p.y.toFixed(2)}, ${(dx * n + dz * c).toFixed(2)})`; } };
 }
 
-/** One simulated player: the engine's walking update (velocity easing, moveCharacter, damped height). */
+/** One simulated player: the engine's walking update (the shared acceleration, moveCharacter, damped height). */
 function createPlayer(sc, start, speed, fps) {
-  const dt = 1 / fps, p = { ...start }; let vx = 0, vz = 0, time = 0;
+  const dt = 1 / fps, p = { ...start }, legs = createLocomotion(), v = { x: 0, z: 0 }; let time = 0;
   return {
     p, dt, get time() { return time; },
     /** The lowest and highest the visible height has been; a player that popped onto a rail or sank through a floor shows here. */
     range: { min: start.y, max: start.y },
     /** One frame of holding W toward (dx, dz): a unit vector, or zero for no input. */
     walk(dx, dz) {
-      const ease = 1 - Math.exp(-dt * (dx || dz ? ENGINE.accel : ENGINE.decel));
-      vx += (dx * speed - vx) * ease; vz += (dz * speed - vz) * ease;
-      const next = moveCharacter(p, vx * dt, vz * dt, ENGINE.height, flat, sc.world);
+      const stride = legs.steer(v, dx * speed, dz * speed, dt);
+      const next = moveCharacter(p, stride.x, stride.z, ENGINE.height, flat, sc.world);
       p.x = next.x; p.z = next.z; p.y += (next.y - p.y) * (1 - Math.exp(-ENGINE.yDamp * dt)); time += dt;
       this.range.min = Math.min(this.range.min, p.y); this.range.max = Math.max(this.range.max, p.y);
     },
     /** What the engine does while a ladder holds the player: set the position, drop the velocity. */
-    hold(x, y, z) { p.x = x; p.y = y; p.z = z; vx = vz = 0; time += dt; },
+    hold(x, y, z) { p.x = x; p.y = y; p.z = z; v.x = v.z = 0; time += dt; },
     stand(seconds) { for (let i = 0; i < Math.round(seconds * fps); i++) this.walk(0, 0); },
     /** Steer straight at (x, z) until `arrived()`; returns false after `limit` seconds without getting there. */
     goTo(x, z, arrived, limit) {
@@ -124,11 +124,10 @@ test('the traversal simulation uses the movement constants game/core/engine.ts a
   // The walking and sprint speeds live in the stamina model (game/sim/player/stamina.ts); the engine steers between them with its blend.
   const stamina = readFileSync(new URL('../../../game/sim/player/stamina.ts', import.meta.url), 'utf8');
   assert.deepEqual(number(stamina, /walkSpeed: ([\d.]+),\s*sprintSpeed: ([\d.]+)/, 'the walking and sprint speeds'), [ENGINE.walk, ENGINE.hurry]);
-  assert.ok(/moveSpeed=carrying\?1\.65:crouch\?[\d.]+:gaitSpeed\(run\.blend\)/.test(engine), 'the engine no longer takes its ground speed from the stamina model; update this test');
-  assert.deepEqual(number(engine, /moveCharacter\(player,velocity\.x\*dt,velocity\.z\*dt,crouch\?[\d.]+:([\d.]+),movementGround,collisions\)/, 'the standing height passed to moveCharacter'), [ENGINE.height]);
+  assert.ok(/targetSpeed\(\{blend:run\.blend,/.test(engine) && /stride=legs\.steer\(velocity,temp\.x,temp\.z,dt,airborne\)/.test(engine), 'the engine no longer moves by game/sim/player/locomotion.ts; update this test');
+  assert.deepEqual(number(engine, /moveCharacter\(player,stride\.x,stride\.z,crouch\?[\d.]+:([\d.]+),movementGround,collisions,LOCOMOTION\.bodyRadius,/, 'the standing height passed to moveCharacter'), [ENGINE.height]);
   assert.deepEqual(number(engine, /damp\(player\.y,next\.y,(\d+),dt\)/, 'the height damping'), [ENGINE.yDamp]);
-  assert.deepEqual(number(engine, /Math\.exp\(-dt\*\(temp\.lengthSq\(\)>0\?([\d.]+):([\d.]+)\)\)/, 'the velocity easing'), [ENGINE.accel, ENGINE.decel]);
-  assert.deepEqual(number(collision, /world:ReturnType<typeof createCollisionWorld>,radius=([\d.]+)\)/, "moveCharacter's default radius"), [ENGINE.radius]);
+  assert.deepEqual(number(collision, /world:ReturnType<typeof createCollisionWorld>,radius=([\d.]+),soft=false\)/, "moveCharacter's default radius"), [ENGINE.radius]);
 });
 
 // ---------------------------------------------------------------------------------------------------------------------

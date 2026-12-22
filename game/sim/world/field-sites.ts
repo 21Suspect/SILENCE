@@ -1,6 +1,6 @@
-import { coastZ } from './coastal-geography';
+import { skiffSpot } from './coastal-geography';
 import { MAIN_TRAIL_BOUNDS, placeLocal, POI_PLACEMENTS } from './world-layout';
-import { channelOffset, pathX } from './world-noise';
+import { pathX } from './world-noise';
 
 // The printed survey and the path planner need the same spine as vegetationExclusion and the
 // ground shader. The main trail is analytic, so it isn't one of the generated spur polylines.
@@ -11,20 +11,7 @@ MAIN_PATH.push([pathX(MAIN_TRAIL_BOUNDS.north), MAIN_TRAIL_BOUNDS.north]);
 // Follow the main trail to the sea, then west along the strand. Keep the two noisy engine
 // stations distinct and stay clear of the stream. Set the outboard in the shallows
 // while the starting handle stays within reach from the waterline.
-export const SKIFF = (() => {
-  const [end] = MAIN_PATH;
-  const pump = POI_PLACEMENTS.find(p => p.id === 'pumphouse');
-  let best = Infinity, at = { x: end[0] - 25, z: end[1] - 14 };
-  for (let x = end[0] - 24; x >= end[0] - 67; x -= 2) {
-    const z = coastZ(x) - 3.55;
-    const gradient = Math.abs(coastZ(x + 2) - coastZ(x - 2)) / 4;
-    const clear = pump ? Math.hypot(x - pump.x, z - pump.z) : Infinity;
-    const cost = Math.hypot(x - end[0], z - end[1]) + gradient * 22 +
-      5 * Math.max(0, 40 - clear) + 10 * Math.max(0, 30 - channelOffset(x, z));
-    if (cost < best) { best = cost; at = { x, z }; }
-  }
-  return at;
-})();
+export const SKIFF = skiffSpot(MAIN_PATH[0], POI_PLACEMENTS.find(p => p.id === 'pumphouse'));
 
 // Keep the plan view, the physical assembly and its prompt on one set of anchors.
 function fixture(id: string, side: number, along: number, reach: number) {

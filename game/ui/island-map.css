@@ -59,7 +59,9 @@
 .sl-map-drop::before,.sl-map-mark::before,.sl-map-crew::before {width:8px;height:8px;background:#793720}
 .sl-map-crew::before {background:#205f76;border-radius:50%}
 .sl-map-mark::before {background:#224f60;transform:rotate(45deg)}
+.sl-map-legend .sl-map-seen::before {width:13px;height:13px;border:1.8px solid #264876;border-radius:50%;background:radial-gradient(circle,#264876 2px,transparent 2.6px)}
 .sl-map-legend .sl-map-aid::before {content:'+';background:#653724;color:var(--paper);font:700 13px/1 var(--mono);padding:0 2px}
+.sl-map-legend .sl-map-pin::before {content:'×';width:15px;height:15px;border:1.5px solid #3e3934;border-radius:50%;font:700 14px/11px var(--serif);text-align:center;color:#3e3934}
 .sl-map button.sl-map-zoom {
   flex:none;white-space:pre;padding-inline:clamp(12px,1.5vw,25px);
   color:#213c33;border-left:1px solid #786e5366;font:600 clamp(12px,.89vw,15px)/1 system-ui;

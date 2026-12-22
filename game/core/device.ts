@@ -61,17 +61,21 @@ function apiOf(renderer: string): GraphicsApi {
 function vendorOf(renderer: string): GpuVendor {
   if (/NVIDIA|GeForce|Quadro|RTX/i.test(renderer)) return 'nvidia';
   if (/Apple/i.test(renderer)) return 'apple';
-  if (/AMD|Radeon|ATI/i.test(renderer)) return 'amd';
+  if (/AMD|Radeon|\bATI\b/i.test(renderer)) return 'amd';
   if (/Intel/i.test(renderer)) return 'intel';
   if (/Mali|Adreno|PowerVR|Immortalis|Xclipse/i.test(renderer)) return 'mobile';
   return 'other';
 }
 
-/** A card with its own memory. AMD's integrated parts are named "Radeon(TM) Graphics" or "Radeon Vega N Graphics"; Intel's discrete ones Arc. */
+/**
+ * A card with its own memory. AMD's integrated parts are named "Radeon(TM) Graphics", "Radeon(TM) 890M Graphics",
+ * "Radeon(TM) 8060S Graphics" or "Vega N Graphics". "Arc" alone does not make an Intel part discrete: the cards are A3xx, A5xx,
+ * A7xx, B5xx and B7xx (and the Pro A and B ones), while "Arc(TM) Graphics", 140V, 140T and B390 share the processor's memory.
+ */
 function discreteOf(vendor: GpuVendor, renderer: string) {
   if (vendor === 'nvidia') return true;
-  if (vendor === 'amd') return !/Radeon\s*\(TM\)\s*Graphics|Radeon Graphics|Vega \d+ Graphics|Radeon \d{3}M/i.test(renderer);
-  if (vendor === 'intel') return /\bArc\b/i.test(renderer);
+  if (vendor === 'amd') return !/Radeon(\s*\(TM\))?\s+(Graphics|\d{3}M\b|80[56]0S\b|R\d\b[^,)]*Graphics|Vega\b)|Vega\s*\d+\s+Graphics/i.test(renderer);
+  if (vendor === 'intel') return /\bArc(\s*\(TM\))?\s+(Pro\s+)?(A\d{2,3}M?|B[57]\d{2}M?|B[5-7]\d)\b/i.test(renderer);
   return false;
 }
 
@@ -85,12 +89,11 @@ export function classifyDevice(input: DeviceInput): Device {
   };
 }
 
-/** On Apple Metal the multisampled scene and its depth resolve cost about
+/** The anti-aliasing a quality level gets on this device. On Apple Metal the multisampled scene and its depth resolve cost about
  * 4 ms on a 1080p forest walk. Retain the final edge and sharpening pass.
  * A custom AA choice always takes precedence over a preset. */
-export function presetAA(device: Device, quality: 'low' | 'medium' | 'high') {
-  if (device.vendor === 'apple' && device.api === 'metal') return 1;
-  return quality === 'high' ? 4 : quality === 'medium' ? 2 : 1;
+export function deviceAA(device: Device, aa: number) {
+  return device.vendor === 'apple' && device.api === 'metal' ? Math.min(1, aa) : aa;
 }
 
 /** A one-line description: "Windows, NVIDIA GeForce RTX 5070 Ti (0x00002C05), Direct3D 11". */

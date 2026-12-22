@@ -1,57 +1,14 @@
 {
- "looseParts": 692,
- "connectedGroups": 5,
+ "looseParts": 1698,
+ "connectedGroups": 2,
  "groupsOnGround": 2,
- "floatingGroups": 3,
- "floating": [
-  {
-   "parts": 4,
-   "centre": [
-    -1.89,
-    0.94,
-    -2.27
-   ],
-   "size": [
-    0.36,
-    0.03,
-    0.36
-   ],
-   "lowest": 0.76
-  },
-  {
-   "parts": 4,
-   "centre": [
-    1.89,
-    0.94,
-    -2.29
-   ],
-   "size": [
-    0.36,
-    0.03,
-    0.36
-   ],
-   "lowest": 0.76
-  },
-  {
-   "parts": 1,
-   "centre": [
-    2.28,
-    6.0,
-    -0.0
-   ],
-   "size": [
-    0.02,
-    0.06,
-    0.05
-   ],
-   "lowest": 5.98
-  }
- ],
+ "floatingGroups": 0,
+ "floating": [],
  "sizeMetres": [
   5.48,
-  19.46,
+  19.57,
   5.48
  ],
- "triangles": 24412,
- "fileMB": 7.68
+ "triangles": 63004,
+ "fileMB": 5.71
 }

@@ -17,14 +17,22 @@ import { MeshoptSimplifier } from 'meshoptimizer';
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '../..');
 const assets = JSON.parse(fs.readFileSync(path.join(ROOT, 'game/data/world-assets.json'), 'utf8'));
 const MANIFEST = path.join(ROOT, 'game/data/prop-lod.json');
-/** Errors in metres for the levels: half a pixel at 1080 lines and 69 degrees at about 16, 47, 157, 470 and 1570 m. */
-const ERRORS = [.01, .03, .1, .3, 1];
+/** Errors in metres for the levels: half a pixel at 1080 lines and 69 degrees at about 5, 16, 47, 157, 470 and 1570 m. The 3 mm
+ *  level is the one most buildings are looked at with: from the 1 cm one on, a level came in only past 16 m and the prop's reach,
+ *  so within that every building was drawn whole (the cabin's 244 thousand triangles; 180 thousand at 3 mm). */
+const ERRORS = [.003, .01, .03, .1, .3, 1];
+/** Buildings made of hundreds of small and thin parts (boards, braces, lattice, nail heads). The thin-part guard below left
+ *  them almost whole at every distance, so their far levels also drop whole parts smaller than the error and, from half a
+ *  pixel at 470 m on, stop guarding thin parts and weighing normals and UVs. None of them has a lit room to bleed in. */
+const PARTED = new Set(['chapel', 'door_chapel', 'door_chapel_r', 'hut', 'lookout', 'mast', 'mine', 'tunnel']);
 /** Below this a prop is cheap enough whole (2000: the scattered ones, a power pole of 2900 triangles, come by the dozen). */
 const MIN_TRIANGLES = 2000;
 /** A level is kept only if it has at most this share of the previous level's triangles. */
 const KEEP = .8;
 /** Normals weigh in at this many metres per unit of change, times the level's error: about 11 degrees of turn costs one error. */
 const NORMAL_WEIGHT = 1 / .2;
+/** A sculpted rock's share of that weight: its faceted normals differ at every vertex and are noise at the range a level is used. */
+const ROCK_NORMALS = .25;
 
 function readGlb(file) {
   const b = fs.readFileSync(file);
@@ -116,13 +124,37 @@ for (const [name, def] of Object.entries(assets)) {
   const triangles = prims.reduce((n, p) => n + json.accessors[p.indices].count / 3, 0);
   if (triangles < MIN_TRIANGLES) { if (manifest[name]) { delete manifest[name]; fs.rmSync(path.join(ROOT, 'public/world/lod', `${name}.bin`), { force: true }); } continue; }
   const source = prims.map(p => {
-    const positions = read(p.attributes.POSITION), indices = Uint32Array.from(read(p.indices)), vertices = positions.length / 3;
+    let positions = read(p.attributes.POSITION), indices = Uint32Array.from(read(p.indices)), vertices = positions.length / 3;
+    const total = vertices, full = indices.length;
+    let normals = p.attributes.NORMAL !== undefined ? read(p.attributes.NORMAL) : undefined, back;
+    const rock = !!(json.materials?.[p.material]?.extras?.vmacro && normals);
+    // A sculpted rock (`vmacro`: no UVs, its macro data in vertex colours) is split only along its hard edges, which no level
+    // needs: thinned with one vertex per place (the one whose normal is nearest the place's mean), then pointed back at the
+    // prop's own vertices. It is one solid lump of rough stone, so its normals also weigh less (ROCK_NORMALS) and nothing is
+    // locked as a thin sheet: with the buildings' rules it stopped at a quarter of its triangles, with these at about 6 %.
+    if (rock) {
+      const places = new Map(), of = new Uint32Array(total);
+      for (let v = 0; v < total; v++) {
+        const key = `${positions[v * 3]},${positions[v * 3 + 1]},${positions[v * 3 + 2]}`;
+        let at = places.get(key); if (!at) places.set(key, at = { id: places.size, mine: [], sum: [0, 0, 0] });
+        at.mine.push(v); for (let k = 0; k < 3; k++) at.sum[k] += normals[v * 3 + k];
+        of[v] = at.id;
+      }
+      back = new Uint32Array(places.size);
+      for (const at of places.values()) {
+        const facing = v => normals[v * 3] * at.sum[0] + normals[v * 3 + 1] * at.sum[1] + normals[v * 3 + 2] * at.sum[2];
+        back[at.id] = at.mine.reduce((a, b) => facing(b) > facing(a) ? b : a);
+      }
+      const pick = data => Float32Array.from({ length: back.length * 3 }, (_, i) => data[back[Math.floor(i / 3)] * 3 + i % 3]);
+      positions = pick(positions); normals = pick(normals);
+      indices = indices.map(v => of[v]); vertices = back.length;
+    }
     // What the simplifier must also keep: the normals, and both UV sets measured in metres on the surface (texture units per
     // metre, the median over the primitive's edges), so moving a texture by a centimetre costs what moving the surface does.
     // Without the UVs, collapses let roof triangles stretch across the cabin's baked macro map into its lamp-lit interior
     // texels, and the roof glowed with the lamp from 16 m out.
     const channels = [], weights = [];
-    if (p.attributes.NORMAL !== undefined) channels.push({ data: read(p.attributes.NORMAL), size: 3, weight: error => NORMAL_WEIGHT * error });
+    if (normals) channels.push({ data: normals, size: 3, weight: error => NORMAL_WEIGHT * (rock ? ROCK_NORMALS : 1) * error });
     for (const uv of ['TEXCOORD_0', 'TEXCOORD_1']) {
       if (p.attributes[uv] === undefined) continue;
       const data = read(p.attributes[uv]), ratios = [];
@@ -137,24 +169,29 @@ for (const [name, def] of Object.entries(assets)) {
     }
     const stride = channels.reduce((n, c) => n + c.size, 0), attributes = new Float32Array(vertices * stride);
     for (let v = 0; v < vertices; v++) { let o = v * stride; for (const c of channels) for (let k = 0; k < c.size; k++) attributes[o++] = c.data[v * c.size + k]; }
-    const normals = p.attributes.NORMAL !== undefined ? read(p.attributes.NORMAL) : undefined;
-    return { positions, indices, vertices, normals, attributes, stride, weights: error => channels.flatMap(c => Array(c.size).fill(c.weight(error))) };
+    return { positions, indices, vertices, normals, attributes, stride, total, full, back, rock, weights: error => channels.flatMap(c => Array(c.size).fill(c.weight(error))) };
   });
   const thick = thicknesses(source, THIN * Math.max(...ERRORS.filter(e => e <= .1)));
   const simplify = (s, error, prim) => {
+    const prune = PARTED.has(name) && error >= .03, far = PARTED.has(name) && error >= .3;
     const lock = new Uint8Array(s.vertices); let locked = 0;
-    thick[prim].forEach((t, v) => { if (t < THIN * error) { lock[v] = 1; locked++; } });
-    return MeshoptSimplifier.simplifyWithAttributes(s.indices, s.positions, 3, s.stride ? s.attributes : new Float32Array(s.vertices), s.stride || 1, s.stride ? s.weights(error) : [0], locked ? lock : null, 0, error, ['ErrorAbsolute'])[0];
+    if (!far && !s.rock) thick[prim].forEach((t, v) => { if (t < THIN * error) { lock[v] = 1; locked++; } });
+    const weights = !s.stride ? [0] : far ? s.weights(error).map(() => 0) : s.weights(error);
+    return MeshoptSimplifier.simplifyWithAttributes(s.indices, s.positions, 3, s.stride ? s.attributes : new Float32Array(s.vertices), s.stride || 1, weights, locked ? lock : null, 0, error, prune ? ['ErrorAbsolute', 'Prune'] : ['ErrorAbsolute'])[0];
   };
   const kept = [], payload = [];
-  let at = 0, previous = triangles;
+  let at = 0, previous = triangles, close = Infinity;
   for (const error of ERRORS) {
     const lists = source.map((s, prim) => simplify(s, error, prim)), count = lists.reduce((n, l) => n + l.length / 3, 0);
     if (count > previous * KEEP) continue;
-    previous = count;
+    // The 3 mm level stands beside the ladder from 1 cm on, which is judged without it (or a far level near its count would be
+    // lost); a coarser level with no fewer triangles than it (it may move thin parts the 1 cm one must hold) is left out.
+    if (error < .01) close = count;
+    else { previous = count; if (count >= close) continue; }
     const level = { error, triangles: count, prims: [] };
-    lists.forEach((indices, i) => {
-      const wide = source[i].vertices > 65535, data = wide ? indices : Uint16Array.from(indices), bytes = Buffer.from(data.buffer, data.byteOffset, data.byteLength);
+    lists.forEach((thinned, i) => {
+      const { back, total } = source[i], indices = back ? thinned.map(v => back[v]) : thinned;
+      const wide = total > 65535, data = wide ? indices : Uint16Array.from(indices), bytes = Buffer.from(data.buffer, data.byteOffset, data.byteLength);
       level.prims.push({ offset: at, count: indices.length, wide });
       payload.push(bytes); at += bytes.length;
       if (at % 4) { const pad = 4 - at % 4; payload.push(Buffer.alloc(pad)); at += pad; }
@@ -164,7 +201,7 @@ for (const [name, def] of Object.entries(assets)) {
   // Nothing it can drop without moving a thin part: drawn whole.
   if (!kept.length) { delete manifest[name]; fs.rmSync(path.join(ROOT, 'public/world/lod', `${name}.bin`), { force: true }); continue; }
   fs.writeFileSync(path.join(ROOT, 'public/world/lod', `${name}.bin`), Buffer.concat(payload));
-  manifest[name] = { url: `/world/lod/${name}.bin`, prims: source.map(s => ({ vertices: s.vertices, indices: s.indices.length })), levels: kept };
+  manifest[name] = { url: `/world/lod/${name}.bin`, prims: source.map(s => ({ vertices: s.total, indices: s.full })), levels: kept };
   console.log(`${name.padEnd(14)} ${String(triangles).padStart(7)} tris -> ${kept.map(l => `${l.error} m: ${l.triangles}`).join(', ')}  (${(at / 1024).toFixed(0)} KB)`);
 }
 // Merged into the manifest as it is on disk now, changing only the props this run looked at: another run (another prop's build

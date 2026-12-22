@@ -1,10 +1,15 @@
 import * as THREE from 'three';
+import { onContextLoss } from '../gpu/context-loss';
 
 /**
  * A texture array filled from one image per layer, all the same size. three.js allocates the storage (Source.dataReady =
  * false); each layer is copied in as its image arrives, and the mip chain is built once all are in. Colour arrays (sRGB) go
  * through a small staging texture and a GPU copy, because writing into part of an sRGB texture is 10-20x slower than a whole
  * upload in Chrome on Metal (see game/render/gpu/texture-slicer.ts). Images are decoded off the main thread (ImageBitmap).
+ *
+ * The layers are copied in here, not by three.js, so after a lost context three.js would allocate the array again and leave
+ * it black: the layers are fetched again (their bitmaps are closed once copied, to hold no second copy of them).
+ * `userData.layered` says they are all in, which is when texture-compressor.ts may take the array.
  */
 export function loadTextureArray(renderer: THREE.WebGLRenderer, urls: readonly string[], options: { size: number; srgb?: boolean; anisotropy?: number }) {
   const gl = renderer.getContext() as WebGL2RenderingContext, { size, srgb = false } = options;
@@ -17,9 +22,16 @@ export function loadTextureArray(renderer: THREE.WebGLRenderer, urls: readonly s
   texture.source.dataReady = false; texture.needsUpdate = true;
   const loader = new THREE.ImageBitmapLoader();
   loader.setOptions({ premultiplyAlpha: 'none', colorSpaceConversion: 'none', imageOrientation: 'none' });
-  let staging: WebGLTexture | null = null, readBuffer: WebGLFramebuffer | null = null, remaining = urls.length;
-  const ready = new Promise<THREE.DataArrayTexture>((resolve, reject) => {
+  texture.userData.layered = false; texture.userData.urls = [...urls];
+  let staging: WebGLTexture | null = null, readBuffer: WebGLFramebuffer | null = null, remaining = 0, generation = 0;
+  let done!: (t: THREE.DataArrayTexture) => void, failed!: (error: unknown) => void;
+  const ready = new Promise<THREE.DataArrayTexture>((resolve, reject) => { done = resolve; failed = reject; });
+  function fill() {
+    const mine = ++generation;
+    remaining = urls.length; staging = readBuffer = null; texture.userData.layered = false;
     urls.forEach((url, layer) => loader.load(url, bitmap => {
+      // A load from before a context loss: the newer round copies this layer.
+      if (mine !== generation || gl.isContextLost()) { bitmap.close(); return; }
       try {
         renderer.initTexture(texture);
         const target = (renderer.properties.get(texture) as { __webglTexture?: WebGLTexture }).__webglTexture!;
@@ -45,11 +57,17 @@ export function loadTextureArray(renderer: THREE.WebGLRenderer, urls: readonly s
           renderer.state.bindTexture(gl.TEXTURE_2D_ARRAY, target);
           gl.generateMipmap(gl.TEXTURE_2D_ARRAY);
           if (staging) gl.deleteTexture(staging); if (readBuffer) gl.deleteFramebuffer(readBuffer); staging = null; readBuffer = null;
-          resolve(texture);
+          texture.userData.layered = true;
+          done(texture);
         }
         renderer.state.unbindTexture();
-      } catch (error) { reject(error); }
-    }, undefined, reject));
+      } catch (error) { failed(error); }
+    }, undefined, error => { if (mine === generation) failed(error); }));
+  }
+  fill();
+  onContextLoss(renderer, {
+    lost: () => { generation++; staging = readBuffer = null; texture.userData.layered = false; },
+    restored: () => { texture.needsUpdate = true; fill(); },
   });
   return { texture, ready };
 }

@@ -11,7 +11,7 @@ import { loadTextureArray } from './texture-array';
 export const GROUND_LAYERS = [
   { name: 'floor', size: 2.5 },    // Ground068 (ambientCG): moss mats with lanes of needle litter, the damp conifer floor
   { name: 'litter', size: 3 },     // forest_leaves_02: leaves, sticks and moss under broadleaf trees
-  { name: 'roots', size: 1.67 },   // roots: root mats round trunk bases
+  { name: 'needles', size: 1.67 }, // the needle bed under conifers and at trunk feet (tools/assets/needles.py, over the roots scan)
   { name: 'moss', size: 1.5 },     // Moss003 (ambientCG): moss carpet on damp, level ground
   { name: 'path', size: 2.5 },     // brown_mud_leaves_01: worn trails and trodden pads, red-brown earth
   { name: 'rocky', size: 2 },      // rocky_trail: stony ground on slopes, gravel at path edges

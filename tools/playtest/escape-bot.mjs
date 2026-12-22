@@ -28,6 +28,8 @@ const P = await import('../../game/sim/world/places.ts');
 const { WORLD_SEED } = await import('../../game/sim/world/world-flags.ts');
 const { waterDepthAt } = await import('../../game/sim/world/water-depth.ts');
 const LAD = await import('../../game/sim/player/ladders.ts');
+const { LOCOMOTION } = await import('../../game/sim/player/locomotion.ts');
+const { defaultBindings, keyLabel } = await import('../../game/core/settings.ts');
 const V = game.v2, R = game.run, L = game.layout;
 
 // A repeatable search strategy for --search. Only the walker chooses an order.
@@ -78,7 +80,7 @@ export async function playEscape({ seed, pace = 'sprint', luck = 'seeded', creat
   const world = await createHeadlessWorld({
     creatureSeed: seed, creature, opening: 'night', collectTorch: true,
     routes: { current: () => route, choose: () => {} },
-    crouch: { held: () => crouching, label: () => '[Ctrl]' },
+    crouch: { held: () => crouching, label: () => '[' + keyLabel(defaultBindings.crouch) + ']' },
     watch: until => { watchAt = until; },
     onMachine(id, at, kind) {
       if (at) machines.set(id, { at, kind });
@@ -181,7 +183,7 @@ export async function playEscape({ seed, pace = 'sprint', luck = 'seeded', creat
       if (body.visible || wasVisible) collisions.replace('creature', encounters.solidColliders());
       wasVisible = body.visible;
       if (!grab && body.visible && !body.grabbing && !world2.climbing && flat(body, pos) < 6) {
-        const separated = game.collision.moveCharacter(pos, 0, 0, 1.69, heightAt, collisions);
+        const separated = game.collision.moveCharacter(pos, 0, 0, LOCOMOTION.standHeight, heightAt, collisions);
         pos.x = separated.x; pos.z = separated.z; walker.syncCamera();
       }
       if (trace) traceHunt(body, pos);

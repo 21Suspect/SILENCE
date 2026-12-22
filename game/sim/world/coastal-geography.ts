@@ -1,7 +1,7 @@
 /** Original coastal watershed shared by terrain, rendering, placement and physics.
  * +Z is inland: alpine headwaters feed a lake, whose outlet reaches the southern sea.
  */
-import { noise, fbm, riverX, waterHeightAt, smooth } from './world-noise';
+import { noise, fbm, riverX, waterHeightAt, smooth, channelOffset } from './world-noise';
 import { gradientNoise, erodeMetres, EROSION_DEFAULTS, type ErosionResult } from './mountain-noise';
 
 export const SEA_LEVEL = -5.2;
@@ -225,3 +225,21 @@ export const lakeOutlineGLSL = `
     return shore-h*h*${(JOIN_REACH*.25).toFixed(2)}*(1.-smoothstep(2.,12.,shore))*smoothstep(-8.,0.,shore);
   }
 `;
+
+/**
+ * Where the skiff lies (field-sites.ts SKIFF; the layout also needs it to set the upturned boat near it): west from the
+ * south end of the main trail `end`, in the shallows, clear of the pump house and the stream, so the two engine stations
+ * stay distinct.
+ */
+export function skiffSpot(end: readonly [number, number], pump?: { x: number; z: number }) {
+  let best = Infinity, at = { x: end[0] - 25, z: end[1] - 14 };
+  for (let x = end[0] - 24; x >= end[0] - 67; x -= 2) {
+    const z = coastZ(x) - 3.55;
+    const gradient = Math.abs(coastZ(x + 2) - coastZ(x - 2)) / 4;
+    const clear = pump ? Math.hypot(x - pump.x, z - pump.z) : Infinity;
+    const cost = Math.hypot(x - end[0], z - end[1]) + gradient * 22 +
+      5 * Math.max(0, 40 - clear) + 10 * Math.max(0, 30 - channelOffset(x, z));
+    if (cost < best) { best = cost; at = { x, z }; }
+  }
+  return at;
+}

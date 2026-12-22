@@ -230,6 +230,21 @@
     "Rico Cilliers"
    ],
    "physical_width_m": 2.0
+  },
+  {
+   "layer": "needles",
+   "asset": "drawn needle litter over Poly Haven roots",
+   "provider": "Poly Haven (soil), SILENCE (needles)",
+   "source": "https://polyhaven.com/a/roots",
+   "license": "CC0-1.0",
+   "license_url": "https://polyhaven.com/license",
+   "maps": {},
+   "files": {
+    "color": "needles-color.webp",
+    "surface": "needles-surface.jpg"
+   },
+   "built_by": "tools/assets/needles.py (needles, twigs and scales drawn over roots-color.webp; the roots layer is its source only and is no longer loaded)",
+   "physical_width_m": 1.67
   }
  ],
  "providers": {

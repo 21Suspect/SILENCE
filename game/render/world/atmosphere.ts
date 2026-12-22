@@ -8,11 +8,19 @@ import { mistField, type IslandHeights } from './mist-field';
 import { createFinalImage, type Grade, type ToneMapper } from '../post/final-image';
 import { perfOn } from '../../core/perf-flags';
 import { createAmbientOcclusion } from '../post/ambient-occlusion';
-import { aoQuality, AO_STRENGTH, SUNLIT_KEEP, AO_FADE_NEAR, AO_FADE_FAR } from '../post/ambient-occlusion-math';
+import { aoQuality, AO_FADE_NEAR, AO_FADE_FAR } from '../post/ambient-occlusion-math';
+import { ambientLightGLSL, ambientUniforms, type AmbientLight } from '../post/ambient-light';
+import type { FarShadow } from './far-shadow';
+import type { SkyField } from './sky-field';
+import { bodyShadowUniforms, gatherBodies } from './body-shadows';
+import { CLOUD_SHADOW_GLSL, cloudShadowUniforms } from './cloud-map';
+import {onContextLoss} from '../gpu/context-loss';
+import { leafCover } from './foliage-shading';
+import { comparedShadow, packedShadow } from '../gpu/shadow-depth';
 
 // Integrate the participating medium at half resolution, then reconstruct it
 // against full-resolution surface depth. Scene textures and silhouettes stay sharp.
-export function createAtmosphere(renderer:THREE.WebGLRenderer,scene:THREE.Scene,camera:THREE.PerspectiveCamera,water:ReturnType<typeof createRiver>,sun:THREE.DirectionalLight,heights?:IslandHeights|Promise<IslandHeights|undefined>){
+export function createAtmosphere(renderer:THREE.WebGLRenderer,scene:THREE.Scene,camera:THREE.PerspectiveCamera,water:ReturnType<typeof createRiver>,sun:THREE.DirectionalLight,heights?:IslandHeights|Promise<IslandHeights|undefined>,farShadow?:FarShadow,skyField?:SkyField){
   const target=new THREE.WebGLRenderTarget(1,1,{type:THREE.HalfFloatType,samples:Math.min(4,renderer.capabilities.maxSamples),minFilter:THREE.LinearFilter,magFilter:THREE.LinearFilter});
   target.depthTexture=new THREE.DepthTexture(1,1,THREE.UnsignedIntType);
   // Only the water is drawn here. Its shader tests the opaque depth itself;
@@ -46,7 +54,7 @@ export function createAtmosphere(renderer:THREE.WebGLRenderer,scene:THREE.Scene,
     t.format=THREE.RedFormat;t.type=THREE.UnsignedByteType;t.minFilter=t.magFilter=THREE.LinearFilter;t.wrapS=t.wrapT=t.wrapR=THREE.RepeatWrapping;t.unpackAlignment=1;t.needsUpdate=true;
     return t;
   })();
-const uniforms={
+const bodies=bodyShadowUniforms(),uniforms={
     tColor:{value:target.texture},tDepth:{value:target.depthTexture},tWater:{value:waterTarget.texture},tWaterDepth:{value:waterTarget.depthTexture},
     tFog:{value:fogTarget.texture},hasWater:{value:false},fogEnabled:{value:true},fogSize:{value:new THREE.Vector2()},fogSteps:{value:24},
     inverseProjection:{value:new THREE.Matrix4()},cameraWorld:{value:camera.matrixWorld},cameraPositionWorld:{value:camera.position},
@@ -57,9 +65,12 @@ const uniforms={
     sunLevel:{value:1},canopyCover:{value:null as THREE.Texture|null},canopyBox:{value:new THREE.Vector4(0,0,96,0)},canopyHeight:{value:12},
     // The torch as the spot light itself has it: shadow camera near and far, cone and penumbra cosines, decay, and its cookie.
     flashRange:{value:new THREE.Vector2(.06,48)},flashCone:{value:new THREE.Vector2(.866,.9945)},flashDecay:{value:1.35},flashCookie:{value:null as THREE.Texture|null},flashHasCookie:{value:0},
-    // Ambient occlusion (post/ambient-occlusion.ts): r visibility, g direct-sun fraction, b linear depth, at aoSize.
+    // The fine occlusion (post/ambient-occlusion.ts): r visibility, b linear depth, at aoSize; and the light it closes off (post/ambient-light.ts).
+    // The clouds' shadows (cloud-map.ts), on surfaces and on the sun's shafts.
+    ...ambientUniforms(),...bodies,...cloudShadowUniforms,...(skyField?.uniforms??{skyField:{value:null as THREE.Texture|null},skyFieldBox:{value:new THREE.Vector2(0,1)}}),
+    ...(farShadow?.uniforms??{uFarShadowMap:{value:null},uFarShadowMatrix:{value:new THREE.Matrix4()},uFarShadowMatrixB:{value:new THREE.Matrix4()},uFarShadowOn:{value:0},uFarShadowMix:{value:0}}),
     tAO:{value:null as THREE.Texture|null},aoSize:{value:new THREE.Vector2(1,1)},aoOn:{value:0},
-    sunShadow:{value:null as THREE.Texture|null},sunMatrix:{value:new THREE.Matrix4().copy(sun.shadow.matrix)},sunAtlas:{value:new THREE.Vector2(0,1)},shadowTexel:{value:1/sun.shadow.mapSize.x},
+    sunShadow:{value:null as THREE.Texture|null},sunMatrix:{value:new THREE.Matrix4().copy(sun.shadow.matrix)},sunAtlas:{value:new THREE.Vector2(0,1)},sunDepth:{value:null as THREE.Texture|null},sunOtherMatrix:{value:new THREE.Matrix4()},sunOtherAtlas:{value:new THREE.Vector2(.5,.5)},sunOtherShare:{value:0},shadowTexel:{value:1/sun.shadow.mapSize.x},
     // The sky model's view table (game/render/world/sky-model.ts): the haze takes the sky's own colour towards the horizon.
     skyLut:{value:null as THREE.Texture|null},hazeNeutral:{value:0},fogAmbient:{value:.8},fogDensity:{value:1},aerialDensity:{value:1/11000},
     // The ground mist is lit by the whole sky dome (and the ground below it), not by the bright horizon: its colour comes from the sky model.
@@ -158,7 +169,7 @@ const uniforms={
     }
     vec3 viewAt(vec2 uv,float d){vec4 p=inverseProjection*vec4(uv*2.-1.,d*2.-1.,1.);return p.xyz/p.w;}
   `;
-  const fogMaterial=new THREE.ShaderMaterial({uniforms,vertexShader,depthTest:false,depthWrite:false,fragmentShader:common+`
+  const fogMaterial=new THREE.ShaderMaterial({uniforms,vertexShader,depthTest:false,depthWrite:false,fragmentShader:common+CLOUD_SHADOW_GLSL+`
     float noise(vec3 p){vec3 i=floor(p),f=fract(p);f=f*f*(3.-2.*f);return mix(mix(mix(hash(i),hash(i+vec3(1,0,0)),f.x),mix(hash(i+vec3(0,1,0)),hash(i+vec3(1,1,0)),f.x),f.y),mix(mix(hash(i+vec3(0,0,1)),hash(i+vec3(1,0,1)),f.x),mix(hash(i+vec3(0,1,1)),hash(i+vec3(1,1,1)),f.x),f.y),f.z);}
     float sunlight(vec3 p){
       vec4 projected=sunMatrix*vec4(p,1.);vec3 uv=projected.xyz/projected.w;
@@ -206,10 +217,15 @@ const uniforms={
       }
       // Store optical quantities and path length together. Reconstruction needs
       // just four reads, without re-reading/reconstructing four depth samples.
+      // A cloud over the wood takes its shafts too: one look, part of the way along the ray.
+      illuminatedFog*=cloudShadow(cameraPositionWorld+ray*min(distanceToSurface*.5,40.));
       gl_FragColor=vec4(exp(-opticalDepth),illuminatedFog,distanceToSurface,beamFog);
     }`});
   const resolveHead=`
     uniform sampler2D tAO;uniform vec2 aoSize;uniform float aoOn;
+    ${ambientLightGLSL()}
+    // The mist takes the sky's light where it hangs: dim under a closed canopy, bright in a glade.
+    float mistLight(vec3 ray,float reach){return ambTune.y>.5?.66+.7*skySeen(cameraPositionWorld+ray*min(reach*.5,30.),vec2(0.)):1.;}
     vec3 aces(vec3 x){return clamp((x*(2.51*x+.03))/(x*(2.43*x+.59)+.14),0.,1.);}
     vec3 linearSrgb(vec3 c){return mix(c*12.92,1.055*pow(max(c,vec3(0.)),vec3(1./2.4))-.055,step(vec3(.0031308),c));}
     void main(){
@@ -222,27 +238,34 @@ const uniforms={
       vec3 view=viewAt(vUv,depth);
       vec3 ray=normalize(mat3(cameraWorld)*view);
       float distanceToSurface=min(length(view),mistReach(ray));
-      // Ambient occlusion, before fog so haze still covers it. Joint-bilateral upsample from half resolution: the four nearest texels,
-      // weighted by bilinear distance and by how close their own depth is to this pixel's, relative to the best match (as the fog does).
-      if(aoOn>.5&&!waterVisible&&depth<1.){
-        float z=-view.z;vec2 pixel=vUv*aoSize-.5,base=floor(pixel),f=fract(pixel);
-        vec4 taps[4];float costs[4];float lowest=1e9;
-        for(int i=0;i<4;i++){
-          vec2 offset=vec2(float(i-i/2*2),float(i/2));
-          taps[i]=texture2D(tAO,clamp((base+offset+.5)/aoSize,vec2(.0001),vec2(.9999)));
-          float rel=(taps[i].b-z)/z;costs[i]=rel*rel*400.;lowest=min(lowest,costs[i]);
+      // The light that is not the sun (post/ambient-light.ts), before fog so haze still covers it.
+      if(ambTune.y>.5&&!waterVisible&&depth<1.){
+        float z=-view.z,crease=1.;
+        // The fine occlusion, joint-bilateral from half resolution: the four nearest texels, weighted by bilinear distance and by how
+        // close their own depth is to this pixel's, relative to the best match (as the fog does).
+        if(aoOn>.5&&z<${AO_FADE_FAR.toFixed(1)}){
+          vec2 pixel=vUv*aoSize-.5,base=floor(pixel),f=fract(pixel);
+          vec2 taps[4];float costs[4];float lowest=1e9;
+          for(int i=0;i<4;i++){
+            vec2 offset=vec2(float(i-i/2*2),float(i/2));
+            taps[i]=textureLod(tAO,clamp((base+offset+.5)/aoSize,vec2(.0001),vec2(.9999)),0.).rb;
+            float rel=(taps[i].y-z)/z;costs[i]=rel*rel*400.;lowest=min(lowest,costs[i]);
+          }
+          float open=0.,weights=0.;
+          for(int i=0;i<4;i++){
+            vec2 offset=vec2(float(i-i/2*2),float(i/2));vec2 w2=mix(1.-f,f,offset);
+            float weight=max(w2.x*w2.y,.002)*exp(lowest-costs[i]);
+            open+=taps[i].x*weight;weights+=weight;
+          }
+          crease=mix(open/max(weights,1e-6),1.,smoothstep(${AO_FADE_NEAR.toFixed(1)},${AO_FADE_FAR.toFixed(1)},z));
         }
-        vec3 ao=vec3(0.);float weights=0.;
-        for(int i=0;i<4;i++){
-          vec2 offset=vec2(float(i-i/2*2),float(i/2));vec2 w2=mix(1.-f,f,offset);
-          float weight=max(w2.x*w2.y,.002)*exp(lowest-costs[i]);
-          ao+=taps[i].rgb*weight;weights+=weight;
-        }
-        ao/=max(weights,1e-6);
-        // Only the ambient part of the light is occluded and it cannot be pulled out of the finished colour, so the occlusion is
-        // weakened where the pixel is mostly direct sun (ao.g), and left at ${SUNLIT_KEEP} of its strength at full sun (see ambient-occlusion-math.ts).
-        float fade=1.-smoothstep(${AO_FADE_NEAR.toFixed(1)},${AO_FADE_FAR.toFixed(1)},z);
-        color*=1.-${AO_STRENGTH.toFixed(2)}*(1.-(1.-${SUNLIT_KEEP.toFixed(2)})*ao.g)*fade*(1.-ao.r);
+        // The surface's turn, from the nearer neighbour on each axis (never across a silhouette).
+        vec2 px=1./vec2(textureSize(tDepth,0));
+        vec3 l=viewAt(vUv-vec2(px.x,0.),textureLod(tDepth,vUv-vec2(px.x,0.),0.).r),r=viewAt(vUv+vec2(px.x,0.),textureLod(tDepth,vUv+vec2(px.x,0.),0.).r);
+        vec3 d=viewAt(vUv-vec2(0.,px.y),textureLod(tDepth,vUv-vec2(0.,px.y),0.).r),u=viewAt(vUv+vec2(0.,px.y),textureLod(tDepth,vUv+vec2(0.,px.y),0.).r);
+        vec3 dx=abs(l.z-view.z)<abs(r.z-view.z)?view-l:r-view,dy=abs(d.z-view.z)<abs(u.z-view.z)?view-d:u-view,n=cross(dx,dy);
+        n=dot(n,n)>0.?normalize(n):vec3(0.,0.,1.);if(dot(n,view)>0.)n=-n;
+        color=ambientLight(color,cameraPositionWorld+mat3(cameraWorld)*view,mat3(cameraWorld)*n,crease);
       }
       // Aerial perspective: the air between the eye and anything far. Its light is the sky's own colour at the horizon in that
       // direction (sky-model.ts): pale blue away from the sun, bright and warm towards it, not a grey; and it thins blue first, as
@@ -312,7 +335,7 @@ const uniforms={
     // Distance where slice u (0..1) starts. Close to the camera slices are short, far away long.
     float rayStart(float u){return RAYS_NEAR+(RAYS_FAR-RAYS_NEAR)*u*u;}
   `;
-  const fogMaterial2=new THREE.ShaderMaterial({uniforms,vertexShader,depthTest:false,depthWrite:false,fragmentShader:common+raysCommon+`
+  const fogMaterial2=new THREE.ShaderMaterial({uniforms,vertexShader,depthTest:false,depthWrite:false,fragmentShader:common+raysCommon+CLOUD_SHADOW_GLSL+`
     uniform highp sampler3D tNoise;uniform float noiseTable;
     float noise(vec3 p){vec3 i=floor(p),f=fract(p);f=f*f*(3.-2.*f);float n=0.;if(noiseTable>.5){n=texture(tNoise,(i+f+.5)/${NOISE_CELLS}.).r;}else{n=mix(mix(mix(hash(i),hash(i+vec3(1,0,0)),f.x),mix(hash(i+vec3(0,1,0)),hash(i+vec3(1,1,0)),f.x),f.y),mix(mix(hash(i+vec3(0,0,1)),hash(i+vec3(1,0,1)),f.x),mix(hash(i+vec3(0,1,1)),hash(i+vec3(1,1,1)),f.x),f.y),f.z);}return n;}
     uniform sampler2D terrainSun;uniform mat4 terrainSunMatrix;uniform float terrainSunOn;uniform vec2 terrainSunBias;
@@ -383,7 +406,9 @@ const uniforms={
         float pool=(1.-smoothstep(.0,3.8,above-(billow-.5)*3.2))*smoothstep(.18,.72,field.r);
         float pockets=smoothstep(.29,.72,bank*.52+billow*.48);
         float density=(.016+billow*.031)*fogDensity*heightDensity*smoothstep(1.5,16.,distanceAlongRay)*field.r*mix(.36,1.52,smoothstep(.25,.75,bank));
-        density+=pool*pockets*sqrt(fogDensity)*.040*smoothstep(3.,11.,distanceAlongRay);
+        // The pools burn off with the rest as the sun climbs. By the square root alone a third of the night's lay in every hollow at
+        // noon, a flat blue veil between the trunks that hid where they meet the ground; the root only tames a foggy hour.
+        density+=pool*pockets*min(fogDensity,sqrt(fogDensity))*.040*smoothstep(3.,11.,distanceAlongRay);
         float extinction=density*sliceLength;
         float scatter=exp(-opticalDepth)*(1.-exp(-extinction));
         if(sunLevel>.01){
@@ -431,6 +456,8 @@ const uniforms={
         // A torch beam shows in the dark and is lost in daylight.
         beamFog*=mix(.12,1.,smoothstep(.2,.85,darkness));
       }
+      // A cloud over the wood takes its shafts too: one look, part of the way along the ray.
+      illuminatedFog*=cloudShadow(cameraPositionWorld+ray*min(surfaceDistance*.5,40.));
       gl_FragColor=vec4(exp(-opticalDepth),illuminatedFog,surfaceDistance,beamFog);
     }`});
   // Depth-aware separable blur at fog resolution. Removes the jitter noise without ever crossing a depth edge.
@@ -478,7 +505,7 @@ const uniforms={
         }
         fog/=max(weights,1e-6);
         float forwardScatter=.19+1.38*pow(max(dot(ray,sunDirection),0.),4.);
-        color=color*fog.r+mistColor*(1.-fog.r);
+        color=color*fog.r+mistColor*mistLight(ray,distanceToSurface)*(1.-fog.r);
         color+=vec3(1.,.94,.86)*fog.z;
         // As strong as the sun's direct light is: nothing once it is down, still full at a low golden sun.
         color+=sunScatterColor*fog.g*forwardScatter*.79*pow(sunLevel,.6);
@@ -502,6 +529,8 @@ const uniforms={
     const isTerrain=(o:THREE.Object3D):o is THREE.Mesh=>(o.name==='Streamed forest terrain'||o.name==='Distant mountain basin')&&(o as THREE.Mesh).isMesh&&o.visible;
     return {
       texture:depth as THREE.Texture,matrix:new THREE.Matrix4(),
+      /** The map's picture is gone (a lost context): draw it at the next update. */
+      invalidate(){signature=NaN;},
       /** Returns true when the map was redrawn. */
       update(sun:THREE.Vector3,player:THREE.Vector3,bias:THREE.Vector2){
         let sig=0;for(const o of scene.children)if(isTerrain(o))sig=(sig*31+o.id)|0;
@@ -530,6 +559,7 @@ const uniforms={
       dispose(){map.dispose();depth.dispose();material.dispose();proxyScene.clear();}
     };
   })();
+  const offContextLoss=onContextLoss(renderer,{restored:()=>terrainSun?.invalidate()});
   const ao=createAmbientOcclusion(renderer,camera,uniforms);
   let aoLevel=2;
   const fogBlurTarget=new THREE.WebGLRenderTarget(1,1,{type:THREE.HalfFloatType,depthBuffer:false,minFilter:THREE.NearestFilter,magFilter:THREE.NearestFilter});
@@ -560,7 +590,7 @@ const uniforms={
     resize(width:number,height:number,ratio:number){
       const w=Math.round(width*ratio),h=Math.round(height*ratio);
       hdrTarget.setSize(w,h);finalImage.resize(w,h);
-      const requested=scene.userData.graphicsAA??4;const samples=Math.min(requested<=1?0:requested,4,renderer.capabilities.maxSamples);if(target.samples!==samples){target.samples=samples;target.dispose();}
+      const requested=scene.userData.graphicsAA??4;const samples=Math.min(requested<=1?0:requested,4,renderer.capabilities.maxSamples);leafCover.value=samples>1?0:.5;if(target.samples!==samples){target.samples=samples;target.dispose();}
       // The edge pass (light FXAA, then sharpening that follows how far the browser stretches the picture: post/sharpen.ts) runs on
       // top of every MSAA level; "Off" is the only setting without it.
       useFxaa=requested!==0;
@@ -596,13 +626,19 @@ const uniforms={
       if(scene.userData.mistColor)uniforms.mistColor.value.copy(scene.userData.mistColor as THREE.Color);
       water.prepare(camera);uniforms.hasWater.value=water.visible;
       stage('opaque',()=>{renderer.setRenderTarget(target);renderer.render(scene,camera);});
+      // The opaque pass has placed everything: the water's passes need not work out every object's matrices again (nothing
+      // moves between them, and each pass was another walk of the whole tree).
+      const matrices=scene.matrixWorldAutoUpdate;
+      if(perfOn('oneMatrixPass'))scene.matrixWorldAutoUpdate=false;
       if(water.visible)stage('water',()=>{
         const mask=camera.layers.mask,background=scene.background,shadowAuto=renderer.shadowMap.autoUpdate,alpha=renderer.getClearAlpha();
         renderer.getClearColor(clearColor);renderer.setRenderTarget(waterTarget);renderer.setClearColor(0,0);renderer.clear();
         renderer.autoClear=false;renderer.shadowMap.autoUpdate=false;scene.background=null;camera.layers.set(1);
+        water.reflect(renderer,camera);
         renderer.render(scene,camera);
         camera.layers.mask=mask;scene.background=background;renderer.autoClear=true;renderer.shadowMap.autoUpdate=shadowAuto;renderer.setClearColor(clearColor,alpha);
       });
+      scene.matrixWorldAutoUpdate=matrices;
       // Hills shade the fog (see terrainSun). Needs the sun up; night fog takes no sun at all.
       if(terrainSun&&darkness<.975){
         stage('terrainSun',()=>{terrainSun.update(uniforms.sunDirection.value,camera.position,uniforms.terrainSunBias.value);});
@@ -612,15 +648,23 @@ const uniforms={
       canopy.update(camera.position);
       const flash=scene.userData.flashlight as THREE.SpotLight|null;
       uniforms.flashPower.value=flash?.intensity??0;
-      if(flash){uniforms.flashShadow.value=flash.shadow.map?.texture??null;uniforms.flashMatrix.value.copy(flash.shadow.matrix);uniforms.flashPosition.value.copy(flash.position);uniforms.flashDirection.value.copy(flash.target.position).sub(flash.position).normalize();
+      if(flash){uniforms.flashShadow.value=packedShadow(flash.shadow);uniforms.flashMatrix.value.copy(flash.shadow.matrix);uniforms.flashPosition.value.copy(flash.position);uniforms.flashDirection.value.copy(flash.target.position).sub(flash.position).normalize();
         const cam=flash.shadow.camera as THREE.PerspectiveCamera;uniforms.flashRange.value.set(cam.near,cam.far);
         uniforms.flashCone.value.set(Math.cos(flash.angle),Math.cos(flash.angle*(1-flash.penumbra)));uniforms.flashDecay.value=flash.decay;
         uniforms.flashCookie.value=flash.map??null;uniforms.flashHasCookie.value=flash.map?1:0;}
-      // The map that counts more at this moment of the sun's blend between two (shadows.ts); the shafts and the occlusion are too soft for the other to show.
-      const sunSlot=sun.userData.shadowSlot as {map:THREE.Texture|null,matrix:THREE.Matrix4,offset:number}|undefined;
-      uniforms.sunShadow.value=sunSlot?sunSlot.map:sun.shadow.map?.texture??null;uniforms.sunMatrix.value.copy(sunSlot?sunSlot.matrix:sun.shadow.matrix);uniforms.sunAtlas.value.set(sunSlot?sunSlot.offset:0,sunSlot?.5:1);uniforms.shadowTexel.value=1/sun.shadow.mapSize.x;
+      // The map that counts more at this moment of the sun's blend between two (shadows.ts); the shafts are too soft for the other to show.
+      // The ambient light takes both, as the ground did.
+      const sunSlot=sun.userData.shadowSlot as {map:THREE.Texture|null,matrix:THREE.Matrix4,offset:number,otherMatrix:THREE.Matrix4,otherOffset:number,otherShare:number}|undefined;
+      uniforms.sunShadow.value=sunSlot?sunSlot.map:packedShadow(sun.shadow);uniforms.sunMatrix.value.copy(sunSlot?sunSlot.matrix:sun.shadow.matrix);uniforms.sunAtlas.value.set(sunSlot?sunSlot.offset:0,sunSlot?.5:1);uniforms.shadowTexel.value=1/sun.shadow.mapSize.x;
+      uniforms.sunDepth.value=comparedShadow(sun.shadow);uniforms.sunOtherShare.value=sunSlot?.otherShare??0;if(sunSlot){uniforms.sunOtherMatrix.value.copy(sunSlot.otherMatrix);uniforms.sunOtherAtlas.value.set(sunSlot.otherOffset,.5);}
       uniforms.fogEnabled.value=!(import.meta.env.DEV&&scene.userData.profileSkipFog);
       uniforms.aoOn.value=aoQuality(aoLevel).on&&perfOn('ambientOcclusion')?1:0;
+      const ambient=scene.userData.ambient as AmbientLight|undefined;
+      if(ambient){uniforms.ambEvenUp.value.copy(ambient.evenUp);uniforms.ambEvenDown.value.copy(ambient.evenDown);uniforms.ambOpen.value.copy(ambient.open);uniforms.ambLeaf.value.copy(ambient.leaf);}
+      uniforms.keyLight.value.copy(sun.color).multiplyScalar(sun.intensity);
+      uniforms.ambTune.value.y=ambient&&perfOn('ambientLight')?1:0;
+      if(perfOn('bodyShadows'))gatherBodies(scene,camera.position,bodies);else bodies.bodyCount.value=0;
+      if(skyField&&!skyField.ready)stage('skyField',()=>skyField.update());
       if(uniforms.aoOn.value>.5)stage('ao',()=>ao.render());
       stage('fog',()=>{if(uniforms.fogEnabled.value){
         quad.material=WORLD_V2?fogMaterial2:fogMaterial;renderer.setRenderTarget(fogTarget);renderer.render(quadScene,quadCamera);
@@ -633,11 +677,11 @@ const uniforms={
       stage('resolve',()=>{quad.material=WORLD_V2?resolveMaterial2:resolveMaterial;renderer.setRenderTarget(hdrTarget);renderer.render(quadScene,quadCamera);});
       const now=performance.now(),dt=lastFrame<0?0:(now-lastFrame)/1000;lastFrame=now;
       const grade=scene.userData.grade as Grade|undefined;
-      if(grade)stage('final',()=>{finalImage.render(hdrTarget.texture,useFxaa?resolvedTarget:null,grade,dt,toneMapper,scene.userData.fieldLens,scene.userData.shock);});
+      if(grade)stage('final',()=>{finalImage.render(hdrTarget.texture,useFxaa?resolvedTarget:null,grade,dt,(scene.userData.toneMapper as ToneMapper|undefined)??toneMapper,scene.userData.fieldLens,scene.userData.shock,{scene,camera,depth:target.depthTexture!,mist:fogTarget.texture});});
       stage('antialias',()=>{if(useFxaa){quad.material=aaMaterial;renderer.setRenderTarget(null);renderer.render(quadScene,quadCamera);}});
     },
     /** The eye starts adapting afresh (teleports, loading). */
     /** Dev: the eye's adapted state target (log2 of the metered luminance in .r), for reading back. */
-    dispose(){disposed=true;uniforms.mistCover.value?.dispose();ao.dispose();canopy.dispose();noiseTable.dispose();resolvedTarget.dispose();hdrTarget.dispose();finalImage.dispose();aaMaterial.dispose();target.dispose();waterTarget.dispose();fogTarget.dispose();fogBlurTarget.dispose();terrainSun?.dispose();fogMaterial.dispose();fogMaterial2.dispose();fogBlurMaterial.dispose();resolveMaterial.dispose();resolveMaterial2.dispose();quad.geometry.dispose();}
+    dispose(){disposed=true;offContextLoss();uniforms.mistCover.value?.dispose();ao.dispose();canopy.dispose();noiseTable.dispose();resolvedTarget.dispose();hdrTarget.dispose();finalImage.dispose();aaMaterial.dispose();target.dispose();waterTarget.dispose();fogTarget.dispose();fogBlurTarget.dispose();terrainSun?.dispose();fogMaterial.dispose();fogMaterial2.dispose();fogBlurMaterial.dispose();resolveMaterial.dispose();resolveMaterial2.dispose();quad.geometry.dispose();}
   };
 }
